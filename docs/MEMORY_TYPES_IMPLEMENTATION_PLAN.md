@@ -1,5 +1,7 @@
 # Phoenix — Full Agentic Memory Implementation Plan (per memory type)
 
+> **Current roadmap:** See [AGENTIC_MEMORY_COMPLETE_IMPLEMENTATION_PLAN.md](AGENTIC_MEMORY_COMPLETE_IMPLEMENTATION_PLAN.md) for the complete taxonomy, checkout gap assessment, SurrealDB 4 alignment, staged delivery order, and acceptance gates. This document is an earlier detailed design draft; its schema/query sketches must be checked against the current `memory_item` implementation and pinned SurrealDB 4 engine before use.
+
 **Goal:** Implement **every important agentic memory type** in Phoenix on the SurrealDB 4 substrate — concretely, type by type: storage shape, write path, read path, the existing Phoenix plugin that becomes its strategy, the SurrealDB features used, failure modes & edge cases, and the exit gate.
 
 **Foundation (already spec'd in `docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §2):** One canonical table `memory_item` (with backward-compatible extension for pillar, category, source_kind/source_ref/source_span, confidence/trust/salience, asserted_at/valid_from/valid_until, supersedes, about, state, owner/workspace/project, embedding HNSW + BM25 FTS) + `RELATE` edges (`linked_to`, `recalled` trace edges, `uncertain_about`, `corroborated_by`) + owner-scoped isolation. Everything below builds on it.

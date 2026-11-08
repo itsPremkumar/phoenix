@@ -38,7 +38,7 @@
 //!   directory.
 //! * `g4-unused-workspace-deps.json` — `{"unused": {"phoenix-agent": ["phoenix-brain"],
 //!   ...}}`: the declared-but-unused `phoenix-*` dependencies per crate.
-//! * `g5-surrealdb-versions.json` — `{"requirements": {"=3.3.5": ["workspace",
+//! * `g5-surrealdb-versions.json` — `{"requirements": {"=4.0.0": ["workspace",
 //!   "phoenix-cli"], ...}}`: every `surrealdb` version requirement in the workspace and
 //!   the crates declaring it; the `[workspace.dependencies]` pin is listed under the
 //!   name `workspace`.
@@ -889,7 +889,7 @@ aliased = { package = \"phoenix-core\", workspace = true }
     #[test]
     fn default_features_default_to_kept_unless_overridden() {
         let workspace_entry = WorkspaceDependency {
-            version: Some("=3.3.5".to_string()),
+            version: Some("=4.0.0".to_string()),
             default_features: Some(false),
         };
         let mut inherited = DependencySpec::default();
@@ -1142,12 +1142,12 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
         let workspace = BTreeMap::from([(
             "surrealdb".to_string(),
             WorkspaceDependency {
-                version: Some("=3.3.5".to_string()),
+                version: Some("=4.0.0".to_string()),
                 default_features: Some(false),
             },
         )]);
         let requirements = surrealdb_requirements(&members, &workspace);
-        assert_eq!(requirements["=3.3.5"], BTreeSet::from(["workspace".to_string()]));
+        assert_eq!(requirements["=4.0.0"], BTreeSet::from(["workspace".to_string()]));
         assert_eq!(
             requirements["3.3.4"],
             BTreeSet::from(["phoenix-member".to_string()])
@@ -1158,13 +1158,13 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
     fn a_new_version_requirement_is_a_violation() {
         let baseline = SurrealVersionsBaseline {
             requirements: BTreeMap::from([(
-                "=3.3.5".to_string(),
+                "=4.0.0".to_string(),
                 BTreeSet::from(["workspace".to_string()]),
             )]),
         };
         let current = BTreeMap::from([
             (
-                "=3.3.5".to_string(),
+                "=4.0.0".to_string(),
                 BTreeSet::from(["workspace".to_string()]),
             ),
             (
@@ -1223,7 +1223,7 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
 
         let versions = SurrealVersionsBaseline {
             requirements: BTreeMap::from([(
-                "=3.3.5".to_string(),
+                "=4.0.0".to_string(),
                 BTreeSet::from(["workspace".to_string(), "phoenix-cli".to_string()]),
             )]),
         };

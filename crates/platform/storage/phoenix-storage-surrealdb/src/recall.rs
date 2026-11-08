@@ -19,19 +19,14 @@
 //! # Why the weighted blend runs in Rust, not in the statement
 //!
 //! The plan's illustrative statement blends scores with an arithmetic expression
-//! inside `ORDER BY`. SurrealDB 3.3.5 (the engine this crate is pinned to, and the
-//! floor this file must work on) has two in-database fusion helpers — `search::rrf()`
-//! for rank fusion, used by [`crate::repositories::memory::SurrealMemoryStore::recall`]
-//! — but no way to *weight and normalize* heterogeneous scales (unbounded BM25,
-//! `[0, 2]` cosine distance) across two candidate sets inside one expression without
-//! per-row subquery joins. Rather than risk engine-specific expression support, the
-//! statement returns the two candidate arrays plus the hydrated, graph-annotated
-//! records, and [`recall_hybrid`] applies a documented, deterministic weighted blend
-//! in Rust. It still reads as one logical recall: one statement, one round-trip, and
-//! the caller receives one ranked hit list.
+//! inside `ORDER BY`. This implementation returns BM25/vector candidate arrays and
+//! hydrated graph records, then [`recall_hybrid`] applies a documented, deterministic
+//! weighted blend in Rust. This avoids relying on an unverified query shape for
+//! Phoenix's calibrated fusion while keeping retrieval to one statement and one
+//! engine round-trip.
 //!
-//! Every SurrealDB feature used here exists in 3.3.5 and is verified by this crate's
-//! tests: `DEFINE ANALYZER ... snowball(...)` and `FULLTEXT ... BM25` indexes
+//! The query and schema features used here target the workspace-pinned SurrealDB
+//! 4.0.0 engine: `DEFINE ANALYZER ... snowball(...)` and `FULLTEXT ... BM25` indexes
 //! (Play 7), the HNSW index and the `<|K,EF|>` KNN operator (prefiltered by `WHERE`),
 //! and `TYPE RELATION` traversal with `<-`/`->`/`<->` arrows.
 //!
@@ -351,7 +346,7 @@ fn record_key(value: Value) -> Option<String> {
 /// Run the hybrid recall.
 ///
 /// See the [module documentation](self) for the statement shape, the blend model,
-/// and the 3.3.5 compatibility notes. One statement, one round-trip; the weighted
+/// and the SurrealDB 4 query notes. One statement, one round-trip; the weighted
 /// blend runs in Rust on the statement's candidate arrays.
 ///
 /// # Errors

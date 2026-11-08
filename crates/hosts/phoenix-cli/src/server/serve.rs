@@ -1,8 +1,8 @@
 //! `phoenix serve` — the local HTTP server (default command).
 
+use std::net::ToSocketAddrs;
 use std::sync::Arc;
 use std::time::Duration;
-use std::net::ToSocketAddrs;
 
 use crate::setup;
 use crate::usage;
@@ -110,11 +110,13 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Construct the optional graph capability once, before plugin composition, so its
     // lifecycle-managed service and API routes share the same engine and datastore handle.
     let graph_engine = if config.graph.enabled {
-        let engine = build_graph_engine(&config, &repos, &models).await.map_err(|error| {
-            anyhow::anyhow!(
-                "graph.enabled is true but the graph engine could not be opened: {error}"
-            )
-        })?;
+        let engine = build_graph_engine(&config, &repos, &models)
+            .await
+            .map_err(|error| {
+                anyhow::anyhow!(
+                    "graph.enabled is true but the graph engine could not be opened: {error}"
+                )
+            })?;
         Some(engine)
     } else {
         None
@@ -164,7 +166,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::AuditRecorderPlugin::new(audit_recorder),
     ));
     if let Some(engine) = graph_engine.as_ref() {
-        host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::new(engine.clone())));
+        host_plugins.push(Arc::new(phoenix_graph_engine::GraphPlugin::new(
+            engine.clone(),
+        )));
     } else if config
         .plugins
         .contains_key(phoenix_graph_engine::GraphPlugin::ID)
@@ -200,8 +204,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let msg_repo_for_mentions = messages_repo.clone();
     let bot_service_for_mentions = bot_service.clone();
     let models_for_mentions = models.clone();
-    let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> =
-        Arc::new(move |room, sender, bot, content| {
+    let mention_handler: Arc<dyn Fn(&str, &str, &str, &str) + Send + Sync> = Arc::new(
+        move |room, sender, bot, content| {
             let repo = msg_repo_for_mentions.clone();
             let bots = bot_service_for_mentions.clone();
             let router = models_for_mentions.clone();
@@ -227,14 +231,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                         vec![phoenix_core::Message::user(prompt)],
                     )
                     .with_max_tokens(512);
-                    if let Ok(resp) = router.complete_auxiliary(&req, Some(model_id.as_str())).await {
+                    if let Ok(resp) = router
+                        .complete_auxiliary(&req, Some(model_id.as_str()))
+                        .await
+                    {
                         reply_text = resp.content.trim().to_string();
                     }
                 }
                 if reply_text.is_empty() {
-                    reply_text = format!(
-                        "@{s} Acknowledged by {persona}: processing \"{c}\" in #{r}."
-                    );
+                    reply_text =
+                        format!("@{s} Acknowledged by {persona}: processing \"{c}\" in #{r}.");
                 }
                 let id = format!("msg-{}", uuid::Uuid::new_v4());
                 let msg = phoenix_messages::ChatMessage::new(&id, &b, &reply_text, "bot_reply")
@@ -247,10 +253,10 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                     "bot mentioned in messages room; posted autonomous bot reply"
                 );
             });
-        });
+        },
+    );
     let messages_service = Arc::new(
-        phoenix_messages::MessagesService::new(messages_repo)
-            .with_mention_handler(mention_handler),
+        phoenix_messages::MessagesService::new(messages_repo).with_mention_handler(mention_handler),
     );
     let kanban_repo = Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
     let kanban_service = Arc::new(
@@ -258,18 +264,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     );
     let projects_repo = Arc::new(phoenix_projects::SurrealProjectStore::new(store.clone()));
     let projects_service = Arc::new(
-        phoenix_projects::ProjectService::new(projects_repo)
-            .with_broadcaster(broadcaster.clone()),
+        phoenix_projects::ProjectService::new(projects_repo).with_broadcaster(broadcaster.clone()),
     );
     let company_repo = Arc::new(phoenix_company::SurrealCompanyStore::new(store.clone()));
     let company_service = Arc::new(phoenix_company::CompanyService::new(company_repo));
-    let kanban_dispatcher: Arc<dyn phoenix_proactive::CardDispatcher> = Arc::new(
-        phoenix_bot::superagent::KanbanCardDispatcher::new(
+    let kanban_dispatcher: Arc<dyn phoenix_proactive::CardDispatcher> =
+        Arc::new(phoenix_bot::superagent::KanbanCardDispatcher::new(
             kanban_service.clone(),
             "default",
             "phoenix.proactive",
-        ),
-    );
+        ));
     let models_for_proactive = models.clone();
     let proactive_model_call: phoenix_proactive::ModelCall = Arc::new(move |prompt: String| {
         let router = models_for_proactive.clone();
@@ -299,23 +303,27 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             .with_policy(phoenix_api::auth::build_policy(&config)?),
     );
     let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
-    let kanban_plugin = Arc::new(
-        phoenix_kanban::KanbanPlugin::new().with_service(kanban_service.clone()),
-    );
-    let projects_plugin = Arc::new(
-        phoenix_projects::ProjectsPlugin::new().with_service(projects_service.clone()),
-    );
-    let messages_plugin = Arc::new(
-        phoenix_messages::MessagesPlugin::new().with_service(messages_service.clone()),
-    );
-    let company_plugin = Arc::new(
-        phoenix_company::CompanyPlugin::new().with_service(company_service.clone()),
-    );
-    let superagent_cfg = super::superagent_runtime::configured_superagent(&config).map_err(std::io::Error::other)?;
+    let kanban_plugin =
+        Arc::new(phoenix_kanban::KanbanPlugin::new().with_service(kanban_service.clone()));
+    let projects_plugin =
+        Arc::new(phoenix_projects::ProjectsPlugin::new().with_service(projects_service.clone()));
+    let messages_plugin =
+        Arc::new(phoenix_messages::MessagesPlugin::new().with_service(messages_service.clone()));
+    let company_plugin =
+        Arc::new(phoenix_company::CompanyPlugin::new().with_service(company_service.clone()));
+    let superagent_cfg =
+        super::superagent_runtime::configured_superagent(&config).map_err(std::io::Error::other)?;
     let superagent_composition = {
         let EngineRepos::Surreal(repositories) = &repos;
-        super::superagent_runtime::compose_superagent(&config, superagent_cfg.clone(), repositories, &models, &projects_service)
-            .await.map_err(std::io::Error::other)?
+        super::superagent_runtime::compose_superagent(
+            &config,
+            superagent_cfg.clone(),
+            repositories,
+            &models,
+            &projects_service,
+        )
+        .await
+        .map_err(std::io::Error::other)?
     };
     let superagent_plugin = superagent_composition.plugin.clone();
 
@@ -695,6 +703,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     spawn_skill_curator(&config, cancellation.clone());
     if config.memory.consolidation_enabled {
+        spawn_memory_lifecycle(&config, memory_repository.clone(), cancellation.clone());
         match plugin_host.service::<phoenix_memory::ConsolidationService>(
             phoenix_memory::MemoryPlugin::CONSOLIDATION_ENGINE_SERVICE,
         ) {
@@ -830,18 +839,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         // seam; this host composes it like any other plugin. An explicit plugin disable
         // leaves the subagent verification worker out entirely instead of letting model
         // prose certify task success.
-        let executor = match plugin_host.service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
-            phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
-        ) {
+        let executor = match plugin_host
+            .service::<phoenix_orchestrator::acceptance::AcceptanceTaskVerifier>(
+                phoenix_orchestrator::plugin::AcceptanceVerifierPlugin::SERVICE,
+            ) {
             Ok(verifier) => {
                 let verifier: Arc<dyn phoenix_orchestrator::TaskVerifier> = verifier;
-                let executor = phoenix_orchestrator::AgentTaskExecutor::new(
-                    agent,
-                    verifier,
-                    store.clone(),
-                )
-                .with_task_repository(task_repository.clone())
-                .with_swarm_repository(repos.swarms());
+                let executor =
+                    phoenix_orchestrator::AgentTaskExecutor::new(agent, verifier, store.clone())
+                        .with_task_repository(task_repository.clone())
+                        .with_swarm_repository(repos.swarms());
                 let executor = match repos.artifacts() {
                     Some(repository) => executor.with_artifact_repository(repository),
                     None => executor,
@@ -954,16 +961,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     for contribution in plugin_host.route_contributions() {
         let plugin_id = contribution.plugin_id().to_owned();
         let required = contribution.required();
-        let mounted =
-            phoenix_api::PluginApiRoutes::from_contribution(contribution)
-                .and_then(|routes| extras.register_plugin_routes(routes));
+        let mounted = phoenix_api::PluginApiRoutes::from_contribution(contribution)
+            .and_then(|routes| extras.register_plugin_routes(routes));
         if let Err(error) = mounted {
             let reason = format!("its API route surface could not be mounted: {error}");
             if required {
-                return Err(anyhow::anyhow!(
-                    "plugin {plugin_id} is required but {reason}"
-                )
-                .into());
+                return Err(anyhow::anyhow!("plugin {plugin_id} is required but {reason}").into());
             }
             if let Some(status) = plugin_statuses.iter_mut().find(|s| s.id == plugin_id) {
                 status.state = phoenix_plugins::PluginState::Failed;
@@ -1021,31 +1024,61 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // Select the canonical loop through its reversible plugin service. The
     // assignment adapter never falls back to an auxiliary completion summary.
     setup::mount_additional_plugin(
-        &mut plugin_host, &mut plugin_statuses, &config,
-        Arc::new(phoenix_agent::AgentRunnerPlugin::new(Arc::new(autonomous_agent.clone()))),
+        &mut plugin_host,
+        &mut plugin_statuses,
+        &config,
+        Arc::new(phoenix_agent::AgentRunnerPlugin::new(Arc::new(
+            autonomous_agent.clone(),
+        ))),
         &["services.register"],
-    ).await?;
+    )
+    .await?;
     if superagent_cfg.enabled {
-        let service = plugin_host.service::<phoenix_agent::AgentLoopService>(phoenix_agent::AGENT_LOOP_SERVICE)?;
+        let service = plugin_host
+            .service::<phoenix_agent::AgentLoopService>(phoenix_agent::AGENT_LOOP_SERVICE)?;
         for executor in &superagent_composition.executors {
-            executor.attach(service.clone(), tools.clone()).map_err(std::io::Error::other)?;
+            executor
+                .attach(service.clone(), tools.clone())
+                .map_err(std::io::Error::other)?;
         }
         let context_memory = tools.memory_service();
         let context_graph = if config.graph.enabled {
-            Some(plugin_host.service::<phoenix_graph_engine::GraphEngine>(phoenix_graph_engine::GraphPlugin::SERVICE)?)
-        } else { None };
-        for (coordinator, executor) in superagent_composition.coordinators.iter().zip(&superagent_composition.executors) {
-            coordinator.attach_context_provider(executor.context_provider(context_memory.clone(), context_graph.clone())).map_err(std::io::Error::other)?;
+            Some(plugin_host.service::<phoenix_graph_engine::GraphEngine>(
+                phoenix_graph_engine::GraphPlugin::SERVICE,
+            )?)
+        } else {
+            None
+        };
+        for (coordinator, executor) in superagent_composition
+            .coordinators
+            .iter()
+            .zip(&superagent_composition.executors)
+        {
+            coordinator
+                .attach_context_provider(
+                    executor.context_provider(context_memory.clone(), context_graph.clone()),
+                )
+                .map_err(std::io::Error::other)?;
         }
-        if config.plugins.get(phoenix_decisions::DecisionsPlugin::ID).is_none_or(|activation| activation.enabled) {
-            let cache = plugin_host.service::<phoenix_decisions::DecisionCacheService>(phoenix_decisions::DecisionsPlugin::SERVICE)?;
+        if config
+            .plugins
+            .get(phoenix_decisions::DecisionsPlugin::ID)
+            .is_none_or(|activation| activation.enabled)
+        {
+            let cache = plugin_host.service::<phoenix_decisions::DecisionCacheService>(
+                phoenix_decisions::DecisionsPlugin::SERVICE,
+            )?;
             let reuse = Arc::new(super::superagent_runtime::AdmissionReuseAdapter(cache));
             for coordinator in &superagent_composition.coordinators {
-                coordinator.attach_admission_reuse(reuse.clone()).map_err(std::io::Error::other)?;
+                coordinator
+                    .attach_admission_reuse(reuse.clone())
+                    .map_err(std::io::Error::other)?;
             }
         }
     }
-    let checker = plugin_host.health_checker().with_seam_inventory(plugin_host.kernel().seams.inventory());
+    let checker = plugin_host
+        .health_checker()
+        .with_seam_inventory(plugin_host.kernel().seams.inventory());
     extras.plugin_health_checker = Some(match tools.external_plugin_health_checker() {
         Some(external) => checker.merge(external),
         None => checker,
@@ -1102,11 +1135,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         extras,
     );
     tracing::info!("startup checkpoint 7: router built");
-    let server = phoenix_api::server::serve(
-        listener,
-        router,
-        cancellation.clone().cancelled_owned(),
-    );
+    let server =
+        phoenix_api::server::serve(listener, router, cancellation.clone().cancelled_owned());
     tracing::info!("startup checkpoint 8: entering supervise");
     let server_result = phoenix_runtime::supervise(
         server,
@@ -1360,14 +1390,17 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
             ticket.description.as_deref().unwrap_or("(no description)")
         );
         let thread_id = deterministic_worker_thread_id(&format!("kanban:{}", ticket.card_id));
-        if self.conversations.get_thread(thread_id).await.ok().flatten().is_none() {
+        if self
+            .conversations
+            .get_thread(thread_id)
+            .await
+            .ok()
+            .flatten()
+            .is_none()
+        {
             let _ = self
                 .conversations
-                .create_thread(
-                    thread_id,
-                    Some(&format!("ticket: {}", ticket.title)),
-                    None,
-                )
+                .create_thread(thread_id, Some(&format!("ticket: {}", ticket.title)), None)
                 .await;
         }
         if let Ok(Ok(row)) = tokio::time::timeout(
@@ -1381,7 +1414,9 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
                 .and_then(|val| {
                     val.as_array()
                         .and_then(|parts| parts.first().cloned())
-                        .and_then(|part| part.get("text").and_then(|t| t.as_str()).map(String::from))
+                        .and_then(|part| {
+                            part.get("text").and_then(|t| t.as_str()).map(String::from)
+                        })
                 })
                 .unwrap_or_else(|| row.parts.clone());
             if !text.trim().is_empty() {
@@ -1399,7 +1434,9 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
                 return phoenix_bot::superagent::WorkerReport {
                     outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
                     summary: text,
-                    evidence: serde_json::to_string(&evidence_val).ok().or_else(|| ticket.evidence.clone()),
+                    evidence: serde_json::to_string(&evidence_val)
+                        .ok()
+                        .or_else(|| ticket.evidence.clone()),
                     progress: Some(1.0),
                 };
             }
@@ -1665,6 +1702,59 @@ fn spawn_memory_maintenance(
     });
 }
 
+/// Run the canonical substrate's bounded cognition lifecycle jobs under host
+/// supervision and the already owner-bound repository. This pass never
+/// enumerates owners or trusts a workspace as an authorization boundary.
+fn spawn_memory_lifecycle(
+    config: &Config,
+    repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    shutdown: tokio_util::sync::CancellationToken,
+) {
+    if !config.memory.consolidation_enabled {
+        return;
+    }
+    let interval = Duration::from_secs(
+        config
+            .memory
+            .consolidation_interval_hours
+            .clamp(1, 24 * 365)
+            * 3600,
+    );
+    let workspace = config.memory.scope_name();
+    spawn_supervised("memory-substrate-lifecycle", shutdown.clone(), move || {
+        let repository = repository.scoped_to("local");
+        let owner = "local".to_string();
+        let workspace = workspace.clone();
+        let shutdown = shutdown.clone();
+        Box::pin(async move {
+            let mut ticker = tokio::time::interval(interval);
+            ticker.tick().await;
+            loop {
+                tokio::select! {
+                    _ = shutdown.cancelled() => break,
+                    _ = ticker.tick() => {
+                        match phoenix_memory::lifecycle_jobs::runner::run_owner_pass(
+                            repository.clone(), &owner, &workspace,
+                        ).await {
+                            Ok(report) => tracing::info!(
+                                workspace = %workspace,
+                                merged = report.dream.duplicates_merged,
+                                forgotten = report.dream.forgetting.forgotten,
+                                summaries_rebuilt = report.dream.summaries_rebuilt,
+                                beliefs = report.consolidation.beliefs_written,
+                                elaborated = report.elaborated_records,
+                                reflection_candidates = report.reflection_candidates,
+                                "substrate memory lifecycle pass completed"
+                            ),
+                            Err(error) => tracing::warn!(%error, workspace = %workspace, "substrate memory lifecycle pass failed"),
+                        }
+                    }
+                }
+            }
+        })
+    });
+}
+
 fn spawn_proactive_signal_worker(
     repository: Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>,
     proactive_engine: Option<Arc<phoenix_proactive::ProactiveEngine>>,
@@ -1860,7 +1950,9 @@ impl EngineRepos {
     }
 
     /// The transcript-search backend, when the engine supplies one of its own.
-    fn session_search(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>> {
+    fn session_search(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSearchRepository>> {
         match self {
             Self::Surreal(repos) => Some(repos.session_search.clone()),
         }
@@ -1878,7 +1970,9 @@ impl EngineRepos {
         }
     }
 
-    fn plan_evolution(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>> {
+    fn plan_evolution(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::PlanEvolutionRepository>> {
         match self {
             Self::Surreal(repos) => Some(repos.plan_evolution.clone()),
         }
@@ -1902,7 +1996,9 @@ impl EngineRepos {
         }
     }
 
-    fn session_snapshots(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>> {
+    fn session_snapshots(
+        &self,
+    ) -> Option<Arc<dyn phoenix_storage_surrealdb::SessionSnapshotRepository>> {
         match self {
             Self::Surreal(repos) => Some(repos.session_snapshots.clone()),
         }
@@ -2100,7 +2196,11 @@ impl phoenix_graph_engine::GraphLlm for ModelRouterGraphLlm {
         let model_id = self
             .models
             .default_model()
-            .ok_or_else(|| phoenix_core::PhoenixError::Config("no default model configured for graph LLM".into()))?
+            .ok_or_else(|| {
+                phoenix_core::PhoenixError::Config(
+                    "no default model configured for graph LLM".into(),
+                )
+            })?
             .to_string();
         let req = phoenix_models::ChatRequest::new(
             model_id.clone(),

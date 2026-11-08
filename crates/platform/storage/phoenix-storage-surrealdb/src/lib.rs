@@ -111,7 +111,7 @@ pub use repositories::worktree::SurrealWorktreeRepository;
 pub use runtime::SurrealRepositories;
 
 /// The version of the engine this crate is written against.
-pub const ENGINE_VERSION: &str = "3.3.5";
+pub const ENGINE_VERSION: &str = "4.0.0";
 
 pub mod compat;
 pub mod contracts;

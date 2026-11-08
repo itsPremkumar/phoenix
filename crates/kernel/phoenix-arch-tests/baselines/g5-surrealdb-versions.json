@@ -1,9 +1,7 @@
 {
   "requirements": {
-    "3.3.4": [
-      "phoenix-api"
-    ],
     "=4.0.0": [
+      "phoenix-api",
       "phoenix-cli",
       "phoenix-graph-engine",
       "phoenix-memory",

@@ -56,9 +56,8 @@ pub mod presets;
 pub mod recipes;
 pub mod roles;
 pub mod runs_surface;
-pub mod scorecard;
 mod scoped;
-pub use scoped::ScopedAgentTurnRequest;
+pub mod scorecard;
 pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
@@ -88,6 +87,7 @@ pub use phoenix_subagents::{
 };
 pub use recipes::{RecipeRunOutcome, RecipeRunner, RecipeStepOutcome};
 pub use roles::SpecialistRoleExtension;
+pub use scoped::ScopedAgentTurnRequest;
 
 /// Execution identity attached when a task is executed under a bot profile. The profile text is
 /// user-authored context: it can shape tone and focus, but it never grants tools, permissions or
@@ -2010,7 +2010,9 @@ impl AgentRunner {
         }
     }
 
-    fn memory_scope(&self) -> &str { self.scoped_memory_scope.as_deref().unwrap_or(MEMORY_SCOPE) }
+    fn memory_scope(&self) -> &str {
+        self.scoped_memory_scope.as_deref().unwrap_or(MEMORY_SCOPE)
+    }
 
     fn record_tool_call_hierarchy(&self, local: &phoenix_core::BudgetTracker) {
         local.record_tool_call();
@@ -2026,7 +2028,9 @@ impl AgentRunner {
     ) {
         local.record_usage(usage);
         for observer in &self.budget_observers {
-            if !self.models.accounts_usage_for(observer) { observer.record_usage(usage); }
+            if !self.models.accounts_usage_for(observer) {
+                observer.record_usage(usage);
+            }
         }
     }
 
@@ -2762,9 +2766,12 @@ impl AgentRunner {
         let started = std::time::Instant::now();
         let child_run_id = RunId::new();
         if self.host_scoped {
-            let child_budget = Arc::new(phoenix_core::BudgetTracker::new(child.config.agent.budget));
+            let child_budget =
+                Arc::new(phoenix_core::BudgetTracker::new(child.config.agent.budget));
             child.budget_observers.push(child_budget.clone());
-            child.models = child.models.with_scoped_budget(child_budget, child_run_id.to_string());
+            child.models = child
+                .models
+                .with_scoped_budget(child_budget, child_run_id.to_string());
         }
         if mode == DelegationMode::Spawn {
             self.runs()
@@ -2929,19 +2936,36 @@ impl AgentRunner {
         let mut taken = Vec::new();
         for message in messages.into_iter().take(50) {
             let note = Message::user(render_inbound_messages(std::slice::from_ref(&message)));
-            let Ok(mut row) = message_row(thread_id, Some(run_id), &note) else { continue; };
-            let digest = sha2::Sha256::digest(format!("session-input\0{}\0{}\0{}", self.actor_owner, thread_id, message.id).as_bytes());
-            let mut bytes: [u8; 16] = digest[..16].try_into().expect("SHA-256 has at least 16 bytes");
+            let Ok(mut row) = message_row(thread_id, Some(run_id), &note) else {
+                continue;
+            };
+            let digest = sha2::Sha256::digest(
+                format!(
+                    "session-input\0{}\0{}\0{}",
+                    self.actor_owner, thread_id, message.id
+                )
+                .as_bytes(),
+            );
+            let mut bytes: [u8; 16] = digest[..16]
+                .try_into()
+                .expect("SHA-256 has at least 16 bytes");
             bytes[6] = (bytes[6] & 0x0f) | 0x50;
             bytes[8] = (bytes[8] & 0x3f) | 0x80;
             row.id = MessageId::from_uuid(uuid::Uuid::from_bytes(bytes)).to_string();
             row.name = Some("session_input".into());
-            match repository.consume_session_message_into_history(&message.id, &row).await {
+            match repository
+                .consume_session_message_into_history(&message.id, &row)
+                .await
+            {
                 Ok(true) => {
-                    if let Some(note) = stored_message(row) { taken.push((message, note)); }
+                    if let Some(note) = stored_message(row) {
+                        taken.push((message, note));
+                    }
                 }
-                Ok(false) => {},
-                Err(error) => tracing::warn!(%error, "inbox input remains unread because its transcript receipt could not be persisted"),
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(%error, "inbox input remains unread because its transcript receipt could not be persisted")
+                }
             }
         }
         if !taken.is_empty() {
@@ -3844,7 +3868,9 @@ impl AgentRunner {
                 .await
                 .map_err(|error| error.public_message())?
                 .ok_or_else(|| format!("no archived context window with id `{id}`"))?;
-            if self.host_scoped && window.thread_id != thread { return Err("scoped context reads cannot cross the assigned thread".into()); }
+            if self.host_scoped && window.thread_id != thread {
+                return Err("scoped context reads cannot cross the assigned thread".into());
+            }
             return Ok(window);
         }
         let Some(seq) = object.get("window").and_then(serde_json::Value::as_i64) else {
@@ -3965,7 +3991,9 @@ impl AgentRunner {
     fn maybe_dream(&self, history: &[Message]) {
         // Scoped ticket work cannot leave unaccounted model tasks behind.
         // Independently supervised memory maintenance keeps its own lifecycle.
-        if self.host_scoped { return; }
+        if self.host_scoped {
+            return;
+        }
         let Some(service) = self.letta.as_ref() else {
             return;
         };
@@ -4353,7 +4381,12 @@ impl AgentRunner {
         mode: &mut phoenix_tools::SessionMode,
     ) -> Result<CallResolution> {
         if !self.tools.is_registered(&call.name) {
-            let spec = ToolSpec::new(&call.name, "Agent-owned runtime operation", json!({"type":"object"}), RiskLevel::Privileged);
+            let spec = ToolSpec::new(
+                &call.name,
+                "Agent-owned runtime operation",
+                json!({"type":"object"}),
+                RiskLevel::Privileged,
+            );
             let invocation = ToolInvocation::new(&call.id, &call.name, call.arguments.clone())
                 .with_context(Some(thread_id), Some(run_id))
                 .with_owner_id(Some(self.actor_owner.clone()))
@@ -4361,8 +4394,11 @@ impl AgentRunner {
                 .with_mode(*mode);
             if let Err(reason) = self.tools.guard_host_call(&invocation, &spec).await {
                 return Ok(CallResolution::Outcome(ToolOutcome {
-                    call_id: call.id.clone(), tool: call.name.clone(),
-                    decision: ToolDecision::Deny { reason: reason.clone() },
+                    call_id: call.id.clone(),
+                    tool: call.name.clone(),
+                    decision: ToolDecision::Deny {
+                        reason: reason.clone(),
+                    },
                     approval: ApprovalState::NotRequired,
                     result: ToolCallResult::Denied { reason },
                 }));
@@ -5168,13 +5204,41 @@ impl AgentRunner {
     /// The record is an *episode*: a specific event, with the run that produced it as
     /// its provenance. It is not a fact â€” an episode may later be distilled into one
     /// during consolidation, and only then does it become durable knowledge.
-    async fn remember_turn(&self, thread_id: ThreadId, run_id: RunId, content: &str) {
+    async fn remember_turn(&self, thread_id: ThreadId, run_id: RunId, user: &str, assistant: &str) {
         if !self.config.memory.record_episodes {
             return;
         }
-        let summary = truncate_text_bytes(content.trim(), 480);
+        let episode = format!("User: {}\nAssistant: {}", user.trim(), assistant.trim());
+        let episode = truncate_text_bytes(&episode, 32 * 1024);
+        let summary = truncate_text_bytes(assistant.trim(), 480);
         if summary.len() < 24 {
             return;
+        }
+        if let Some(memory) = self.memory.as_ref() {
+            if memory.substrate().is_some() {
+                let request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                    // The owner comes from the repository-scoped MemoryService;
+                    // runner actor identity and storage owner are distinct axes.
+                    owner: String::new(),
+                    workspace: Some(self.memory_scope().to_string()),
+                    content: episode.to_string(),
+                    category: "episodic".to_string(),
+                    about: Some(thread_id.to_string()),
+                    source_kind: Some("turn".to_string()),
+                    source_ref: Some(run_id.to_string()),
+                    source_span: Some(episode.to_string()),
+                    summary: Some(summary.to_string()),
+                    tags: vec!["conversation".to_string(), "completed_turn".to_string()],
+                    confidence: 0.9,
+                    trust: 0.5,
+                    salience: 0.5,
+                    ..Default::default()
+                };
+                if let Err(error) = memory.remember_substrate_record(request).await {
+                    tracing::debug!(%error, "the canonical turn episode was not recorded");
+                }
+                return;
+            }
         }
         let record = phoenix_memory::MemoryWrite {
             memory_type: Some(MemoryType::Episodic),
@@ -5185,7 +5249,7 @@ impl AgentRunner {
                 .identity
                 .as_ref()
                 .map(|identity| identity.agent_id.to_string()),
-            content: format!("Turn on thread {thread_id} produced: {summary}"),
+            content: format!("Turn on thread {thread_id} produced: {episode}"),
             summary: Some(summary.to_string()),
             source_kind: Some("agent".to_string()),
             salience: Some(0.5),
@@ -5198,6 +5262,105 @@ impl AgentRunner {
             if let Err(error) = memory.write(record).await {
                 tracing::debug!(%error, "the turn episode was not recorded");
             }
+        }
+    }
+
+    /// Record a screened tool result as an immutable execution episode. Tool
+    /// arguments are intentionally omitted; only the tool identity, outcome and
+    /// bounded output that already passed the prompt safety screen are retained.
+    async fn remember_tool_outcome(
+        &self,
+        thread_id: ThreadId,
+        run_id: RunId,
+        call_id: &str,
+        tool: &str,
+        screened_output: &str,
+        failed: bool,
+    ) {
+        if !self.config.memory.record_episodes {
+            return;
+        }
+        let outcome = if failed { "failed" } else { "completed" };
+        let output = truncate_text_bytes(screened_output.trim(), 4 * 1024);
+        let content = if output.is_empty() {
+            format!("Tool `{tool}` {outcome} on thread {thread_id} with no text output.")
+        } else {
+            format!("Tool `{tool}` {outcome} on thread {thread_id}: {output}")
+        };
+        let summary = truncate_text_bytes(&content, 480).to_string();
+        let Some(memory) = self.memory.as_ref() else {
+            return;
+        };
+        if memory.substrate().is_some() {
+            let request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                workspace: Some(self.memory_scope().to_string()),
+                content: content.clone(),
+                category: "episodic".to_string(),
+                about: Some(thread_id.to_string()),
+                source_kind: Some("tool_call".to_string()),
+                source_ref: Some(call_id.to_string()),
+                source_span: Some(content),
+                summary: Some(summary),
+                tags: vec!["tool_use".to_string(), outcome.to_string()],
+                confidence: 0.8,
+                trust: 0.5,
+                salience: if failed { 0.7 } else { 0.5 },
+                ..Default::default()
+            };
+            if let Err(error) = memory.remember_substrate_record(request).await {
+                tracing::debug!(%error, run_id=%run_id, call_id, "the tool episode was not recorded");
+            }
+        } else {
+            let request = phoenix_memory::MemoryWrite {
+                memory_type: Some(MemoryType::Episodic),
+                scope: Some(self.memory_scope().to_string()),
+                content,
+                summary: Some(summary),
+                source_kind: Some("tool_call".to_string()),
+                source_ref: Some(call_id.to_string()),
+                salience: Some(if failed { 0.7 } else { 0.5 }),
+                provenance: Provenance::single(
+                    ProvenanceSource::new("run").with_reference(run_id.to_string()),
+                ),
+                ..phoenix_memory::MemoryWrite::default()
+            };
+            if let Err(error) = memory.write(request).await {
+                tracing::debug!(%error, run_id=%run_id, call_id, "the tool episode was not recorded");
+            }
+        }
+    }
+
+    /// Persist the current rolling context through the repository-scoped
+    /// working-memory strategy. A storage hiccup must not fail the agent turn.
+    async fn update_working_context(&self, thread_id: ThreadId, content: &str) {
+        let Some(memory) = self.memory.as_ref() else {
+            return;
+        };
+        if memory.substrate().is_none() {
+            return;
+        }
+        let content = truncate_text_bytes(content.trim(), 32 * 1024);
+        if content.is_empty() {
+            return;
+        }
+        let request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+            workspace: Some(self.memory_scope().to_string()),
+            content: content.to_string(),
+            category: "context".to_string(),
+            about: Some(thread_id.to_string()),
+            source_kind: Some("turn_context".to_string()),
+            source_ref: Some(thread_id.to_string()),
+            summary: Some(truncate_text_bytes(content, 480).to_string()),
+            confidence: 0.9,
+            trust: 0.5,
+            salience: 0.8,
+            ..Default::default()
+        };
+        if let Err(error) = memory
+            .replace_working_context_record(&thread_id.to_string(), request)
+            .await
+        {
+            tracing::debug!(%error, "the working context snapshot was not updated");
         }
     }
 
@@ -7057,6 +7220,7 @@ impl AgentRunner {
                 .await;
             return Err(error);
         }
+        self.update_working_context(thread_id, content).await;
         // The project's instructions are carried on the request, not in the conversation:
         // the history keeps the user's own words and the request carries the guidance.
         // They are read owner-scoped and they grant no tool and no permission.
@@ -7215,6 +7379,12 @@ impl AgentRunner {
         mode: phoenix_tools::SessionMode,
         session_context: Vec<String>,
     ) -> Result<MessageRow> {
+        let episode_user_text = user_message
+            .parts
+            .iter()
+            .filter_map(ContentPart::as_text)
+            .collect::<Vec<_>>()
+            .join("\n");
         let _middleware_run = MiddlewareRunGuard::new(
             self.middleware.clone(),
             MiddlewareContext {
@@ -8189,7 +8359,14 @@ impl AgentRunner {
                 // before the report is trusted.
                 self.ground_the_report(run_id, &response.content, &evidence)
                     .await;
-                self.remember_turn(thread_id, run_id, &response.content)
+                self.remember_turn(thread_id, run_id, &episode_user_text, &response.content)
+                    .await;
+                let working_context = format!(
+                    "User: {}\nAssistant: {}",
+                    episode_user_text.trim(),
+                    response.content.trim()
+                );
+                self.update_working_context(thread_id, &working_context)
                     .await;
                 // The cognition sinks for a completed turn: facts into the graph,
                 // the affect update, the prospective cue check. Each is logged
@@ -8511,6 +8688,15 @@ impl AgentRunner {
                 self.conversations()
                     .insert_message(&message_row(thread_id, Some(run_id), &result_message)?)
                     .await?;
+                self.remember_tool_outcome(
+                    thread_id,
+                    run_id,
+                    &call.id,
+                    &call.name,
+                    &screened.text,
+                    output.is_error,
+                )
+                .await;
                 // The tool's own output is the evidence a later claim is checked
                 // against. It is collected here, from the run itself, so the model
                 // cannot choose which evidence counts.

@@ -18,29 +18,23 @@
 //!                  source: Option<String>, at: Option<String>, graph_context: Vec<String> }
 //! ```
 //!
-//! The substrate's current shapes ([`phoenix_storage_surrealdb::HybridRecallQuery`]
-//! / [`phoenix_storage_surrealdb::HybridRecallHit`]) do not yet carry
-//! `include_uncertain`, `pillar`/`category` on hits, or the per-type read-path axes
-//! (category / about / time window / ordering). This module therefore defines the
-//! documented surface as **thin local types** and ships two bridge functions
-//! ([`hit_from_substrate`], [`query_to_substrate`]) that delegate to what exists
-//! today. When the substrate lands its extended shapes, delete the local structs
-//! and re-point the aliases — the presets, the ordering, and the tools do not
-//! change.
+//! The older generic recall types remain for compatibility callers. The canonical
+//! SurrealDB path now sends category, about, validity-window, uncertainty and
+//! confidence constraints into `memory_substrate::recall_hybrid`; adapter-side
+//! filtering remains only for backends that do not expose that capability.
 //!
 //! # What the presets may express
 //!
-//! The per-type read paths the plan pins (W1/W2/W3) need four axes the documented
-//! query contract does not carry yet. They ride on the local query as **documented
-//! extension fields** ([`RecallQuery::category`], [`RecallQuery::about`],
+//! The per-type read paths use **documented query fields** ([`RecallQuery::category`], [`RecallQuery::about`],
 //! [`RecallQuery::valid_from`]/[`RecallQuery::valid_until`], [`RecallQuery::order`])
-//! and are honored by the adapter (post-filter and ordering,
-//! [`MemoryServiceRecaller::recall`]) until the substrate query grows them. Every
-//! extension field is inert when left `None`/[`RecallOrder::Relevance`], so a query
-//! built from the documented contract alone behaves exactly like the substrate's.
+//! The SurrealDB backend applies category/subject/time filters before candidate
+//! generation; the adapter retains a compatibility filter/order for legacy backends.
 
 use serde::{Deserialize, Serialize};
 
+use phoenix_storage_surrealdb::memory_substrate::{
+    RecallQuery as SubstrateRecallQuery, RecallWeights as SubstrateRecallWeights,
+};
 use phoenix_storage_surrealdb::{HybridRecallHit, HybridRecallQuery, MemoryRepository};
 
 use crate::service::{Embedder, MemoryService, SearchHit};
@@ -153,7 +147,7 @@ pub struct RecallQuery {
     #[serde(default)]
     pub include_uncertain: bool,
 
-    // ---- documented per-type extensions (adapter-honored; see module docs) ----
+    // ---- documented per-type axes (see module docs) ----
     /// The canonical category the read path scopes to (`context`, `episodic`,
     /// `knowledge`, `procedural`, `instructions`, `case`, `summary`, …).
     #[serde(default)]
@@ -252,7 +246,10 @@ pub fn compare_by(order: RecallOrder, a: &SortKey, b: &SortKey) -> std::cmp::Ord
     let primary = match order {
         RecallOrder::Relevance => Ordering::Equal,
         RecallOrder::Recency => b.at.cmp(&a.at),
-        RecallOrder::Salience => b.salience.partial_cmp(&a.salience).unwrap_or(Ordering::Equal),
+        RecallOrder::Salience => b
+            .salience
+            .partial_cmp(&a.salience)
+            .unwrap_or(Ordering::Equal),
         RecallOrder::SuccessRatio => b
             .success_ratio
             .partial_cmp(&a.success_ratio)
@@ -603,15 +600,11 @@ pub fn hit_from_substrate(hit: HybridRecallHit, pillar: &str, category: &str) ->
 }
 
 /// Bridge the documented query onto the substrate's current query shape. The
-/// documented fields the substrate does not carry yet (`include_uncertain`, the
-/// per-type extension axes) are dropped here — the adapter honors them
-/// post-recall until the substrate query grows them.
+/// new substrate query carries the per-type filters. The legacy query bridge
+/// remains for compatibility callers that have no substrate capability.
 pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
-    let mut substrate = HybridRecallQuery::new(
-        &query.owner,
-        &query.query_text,
-        query.query_vector.clone(),
-    );
+    let mut substrate =
+        HybridRecallQuery::new(&query.owner, &query.query_text, query.query_vector.clone());
     substrate.workspace = query.workspace.clone();
     substrate.project = query.project.clone();
     substrate.limit = query.limit;
@@ -622,6 +615,28 @@ pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
     };
     substrate.graph_depth = query.graph_depth;
     substrate
+}
+
+fn query_to_memory_substrate(query: &RecallQuery, embedding: Vec<f32>) -> SubstrateRecallQuery {
+    SubstrateRecallQuery {
+        owner: query.owner.clone(),
+        workspace: query.workspace.clone(),
+        project: query.project.clone(),
+        query_text: query.query_text.clone(),
+        query_vector: embedding,
+        limit: query.limit,
+        weights: SubstrateRecallWeights {
+            vector: query.weights.vector,
+            text: query.weights.text,
+            graph: query.weights.graph,
+        },
+        graph_depth: query.graph_depth,
+        include_uncertain: query.include_uncertain,
+        category: query.category.clone(),
+        about: query.about.clone(),
+        valid_from: query.valid_from.clone(),
+        valid_until: query.valid_until.clone(),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -711,70 +726,99 @@ impl StrategyRecaller for MemoryServiceRecaller {
         // the SurrealDB store). `Ok(None)` — the trait default — is the "no native
         // recall" capability signal and the fallback arm runs instead; an `Err` is
         // a storage failure and surfaces.
-        let native = repository
-            .native_memory_recall(&query.query_text, scope, embedding.as_deref(), pool)
-            .await;
-        match native {
-            Err(error) => return Err(error.to_string()),
-            Ok(Some(native_hits)) if !native_hits.is_empty() => {
-                for hit in native_hits {
-                    let row = hit.row;
-                    salience.insert(row.id.clone(), row.salience);
-                    success_ratio.insert(
-                        row.id.clone(),
-                        success_ratio_of(row.success_count, row.failure_count),
-                    );
-                    uncertain.insert(row.id.clone(), row.uncertainty >= UNCERTAIN_CEILING);
-                    let memory_type = MemoryType::parse(&row.kind);
-                    hits.push(RecallHit {
-                        record_id: row.id.clone(),
-                        text: row.summary.clone().unwrap_or_else(|| row.content.clone()),
-                        score: hit.fusion.clamp(0.0, 1.0) as f32,
-                        pillar: pillar_of(row.source_kind.as_deref().unwrap_or_default())
-                            .as_str()
-                            .to_string(),
-                        category: memory_type.map(category_of).unwrap_or("knowledge").to_string(),
-                        source: row.source_kind.clone(),
-                        at: Some(row.created_at.clone()),
-                        graph_context: Vec::new(),
-                    });
-                }
+        let substrate_query =
+            query_to_memory_substrate(query, embedding.clone().unwrap_or_default());
+        let native_substrate = repository
+            .recall_substrate_records(&substrate_query)
+            .await
+            .map_err(|error| error.to_string())?;
+        let has_native_substrate = native_substrate.is_some();
+        if let Some(native_hits) = native_substrate {
+            for hit in native_hits {
+                let id = hit.record_id.clone();
+                salience.insert(id.clone(), 0.5);
+                success_ratio.insert(id.clone(), 0.5);
+                uncertain.insert(id.clone(), hit.category == "uncertainty");
+                hits.push(RecallHit {
+                    record_id: id,
+                    text: hit.text,
+                    score: hit.score.clamp(0.0, 1.0),
+                    pillar: hit.pillar,
+                    category: hit.category,
+                    source: (!hit.source.is_empty()).then_some(hit.source),
+                    at: (!hit.at.is_empty()).then_some(hit.at),
+                    graph_context: hit.associations,
+                });
             }
-            // The fallback arm: the service's keyword-plus-salience search,
-            // semantically reranked when the service carries an embedder. A text
-            // query is required here — there is no local vector index to KNN.
-            _ => {
-                if query.query_text.trim().is_empty() {
-                    return Err(
+        } else {
+            let native = repository
+                .native_memory_recall(&query.query_text, scope, embedding.as_deref(), pool)
+                .await;
+            match native {
+                Err(error) => return Err(error.to_string()),
+                Ok(Some(native_hits)) if !native_hits.is_empty() => {
+                    for hit in native_hits {
+                        let row = hit.row;
+                        salience.insert(row.id.clone(), row.salience);
+                        success_ratio.insert(
+                            row.id.clone(),
+                            success_ratio_of(row.success_count, row.failure_count),
+                        );
+                        uncertain.insert(row.id.clone(), row.uncertainty >= UNCERTAIN_CEILING);
+                        let memory_type = MemoryType::parse(&row.kind);
+                        hits.push(RecallHit {
+                            record_id: row.id.clone(),
+                            text: row.summary.clone().unwrap_or_else(|| row.content.clone()),
+                            score: hit.fusion.clamp(0.0, 1.0) as f32,
+                            pillar: pillar_of(row.source_kind.as_deref().unwrap_or_default())
+                                .as_str()
+                                .to_string(),
+                            category: memory_type
+                                .map(category_of)
+                                .unwrap_or("knowledge")
+                                .to_string(),
+                            source: row.source_kind.clone(),
+                            at: Some(row.created_at.clone()),
+                            graph_context: Vec::new(),
+                        });
+                    }
+                }
+                // The fallback arm: the service's keyword-plus-salience search,
+                // semantically reranked when the service carries an embedder. A text
+                // query is required here — there is no local vector index to KNN.
+                _ => {
+                    if query.query_text.trim().is_empty() {
+                        return Err(
                         "this query carries no text and the backend's native recall returned nothing"
                             .into(),
                     );
-                }
-                let search: Vec<SearchHit> = self
-                    .service
-                    .search(&query.query_text, scope, limit)
-                    .await
-                    .map_err(|error| error.to_string())?;
-                for hit in search {
-                    let item = hit.item;
-                    salience.insert(item.id.clone(), item.salience);
-                    success_ratio.insert(
-                        item.id.clone(),
-                        success_ratio_of(item.success_count, item.failure_count),
-                    );
-                    uncertain.insert(item.id.clone(), item.uncertainty >= UNCERTAIN_CEILING);
-                    hits.push(RecallHit {
-                        record_id: item.id.clone(),
-                        text: item.summary.clone().unwrap_or_else(|| item.content.clone()),
-                        score: hit.score.clamp(0.0, 1.0) as f32,
-                        pillar: pillar_of(item.source_kind.as_deref().unwrap_or_default())
-                            .as_str()
-                            .to_string(),
-                        category: category_of(item.memory_type).to_string(),
-                        source: item.source_kind.clone(),
-                        at: Some(item.created_at.clone()),
-                        graph_context: Vec::new(),
-                    });
+                    }
+                    let search: Vec<SearchHit> = self
+                        .service
+                        .search(&query.query_text, scope, limit)
+                        .await
+                        .map_err(|error| error.to_string())?;
+                    for hit in search {
+                        let item = hit.item;
+                        salience.insert(item.id.clone(), item.salience);
+                        success_ratio.insert(
+                            item.id.clone(),
+                            success_ratio_of(item.success_count, item.failure_count),
+                        );
+                        uncertain.insert(item.id.clone(), item.uncertainty >= UNCERTAIN_CEILING);
+                        hits.push(RecallHit {
+                            record_id: item.id.clone(),
+                            text: item.summary.clone().unwrap_or_else(|| item.content.clone()),
+                            score: hit.score.clamp(0.0, 1.0) as f32,
+                            pillar: pillar_of(item.source_kind.as_deref().unwrap_or_default())
+                                .as_str()
+                                .to_string(),
+                            category: category_of(item.memory_type).to_string(),
+                            source: item.source_kind.clone(),
+                            at: Some(item.created_at.clone()),
+                            graph_context: Vec::new(),
+                        });
+                    }
                 }
             }
         }
@@ -794,34 +838,36 @@ impl StrategyRecaller for MemoryServiceRecaller {
             let expected = category.to_lowercase();
             hits.retain(|hit| hit.category == expected);
         }
-        if let Some(about) = query
-            .about
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-        {
-            let expected = about.to_lowercase();
-            let mut kept = Vec::with_capacity(hits.len());
-            for hit in hits {
-                let keep = self
-                    .service
-                    .get(&hit.record_id)
-                    .await
-                    .ok()
-                    .flatten()
-                    .is_some_and(|item| {
-                        item.key
-                            .as_deref()
-                            .map(str::to_lowercase)
-                            .is_some_and(|key| key == expected)
-                    });
-                if keep {
-                    kept.push(hit);
+        if !has_native_substrate {
+            if let Some(about) = query
+                .about
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+            {
+                let expected = about.to_lowercase();
+                let mut kept = Vec::with_capacity(hits.len());
+                for hit in hits {
+                    let keep = self
+                        .service
+                        .get(&hit.record_id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .is_some_and(|item| {
+                            item.key
+                                .as_deref()
+                                .map(str::to_lowercase)
+                                .is_some_and(|key| key == expected)
+                        });
+                    if keep {
+                        kept.push(hit);
+                    }
                 }
+                hits = kept;
             }
-            hits = kept;
+            hits.retain(|hit| within_window(&hit.at, &query.valid_from, &query.valid_until));
         }
-        hits.retain(|hit| within_window(&hit.at, &query.valid_from, &query.valid_until));
 
         // Ordering: the adapter's sort signals; the substrate applies its own
         // order natively once its query grows the field.
@@ -1008,14 +1054,21 @@ mod tests {
             &Some("2026-01-08T00:00:00Z".into())
         ));
         // Missing bounds are unbounded; malformed instants are kept.
-        assert!(within_window(&None, &Some("2026-01-01T00:00:00Z".into()), &None));
+        assert!(within_window(
+            &None,
+            &Some("2026-01-01T00:00:00Z".into()),
+            &None
+        ));
         assert!(within_window(&Some("not-a-time".into()), &None, &None));
         assert_eq!(category_of(MemoryType::Working), "context");
         assert_eq!(category_of(MemoryType::Procedural), "procedural");
         assert_eq!(category_of(MemoryType::Prospective), "instructions");
         assert_eq!(pillar_of("upload"), Pillar::Authoritative);
         assert_eq!(pillar_of("agent"), Pillar::Experiential);
-        assert_eq!(parse_category("instructions"), Some(MemoryType::Prospective));
+        assert_eq!(
+            parse_category("instructions"),
+            Some(MemoryType::Prospective)
+        );
         assert_eq!(parse_category("working"), Some(MemoryType::Working));
         assert_eq!(parse_category("nope"), None);
 
@@ -1031,9 +1084,36 @@ mod tests {
             covers_to: Some(covers.to_string()),
         };
         let mut items: Vec<(&str, SortKey)> = vec![
-            ("a", key("2026-01-01T00:00:00Z", 0.9, 0.2, 0.8, "2026-01-05T00:00:00Z")),
-            ("b", key("2026-02-01T00:00:00Z", 0.5, 0.9, 0.5, "2026-02-05T00:00:00Z")),
-            ("c", SortKey { at: None, salience: 0.5, success_ratio: 0.9, score: 0.5, covers_to: None }),
+            (
+                "a",
+                key(
+                    "2026-01-01T00:00:00Z",
+                    0.9,
+                    0.2,
+                    0.8,
+                    "2026-01-05T00:00:00Z",
+                ),
+            ),
+            (
+                "b",
+                key(
+                    "2026-02-01T00:00:00Z",
+                    0.5,
+                    0.9,
+                    0.5,
+                    "2026-02-05T00:00:00Z",
+                ),
+            ),
+            (
+                "c",
+                SortKey {
+                    at: None,
+                    salience: 0.5,
+                    success_ratio: 0.9,
+                    score: 0.5,
+                    covers_to: None,
+                },
+            ),
         ];
 
         order_hits(RecallOrder::Recency, &mut items, |(_, key)| key.clone());
@@ -1043,7 +1123,9 @@ mod tests {
             "newest first, records without a timestamp last"
         );
 
-        order_hits(RecallOrder::SuccessRatio, &mut items, |(_, key)| key.clone());
+        order_hits(RecallOrder::SuccessRatio, &mut items, |(_, key)| {
+            key.clone()
+        });
         assert_eq!(items[0].0, "b", "the validated procedure ranks first");
 
         order_hits(RecallOrder::Salience, &mut items, |(_, key)| key.clone());

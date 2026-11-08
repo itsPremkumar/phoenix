@@ -1,5 +1,5 @@
 //! The one-query hybrid recall (`src/recall.rs`): vector KNN + BM25 + graph context
-//! in a single scoped statement, against a real in-memory SurrealDB 3.3.5 engine.
+//! in a single scoped statement, against a real in-memory SurrealDB 4.0.0 engine.
 //!
 //! The tests seed records through the crate's own write path (`write_text`, which
 //! also derives the HNSW embedding), stamp tenancy with the recall's stamp helper,

@@ -171,6 +171,134 @@ pub const MAX_TREE_ITEMS: usize = 1_000;
 pub const MAX_TREE_DEPTH: usize = 4;
 
 impl MemoryService {
+    /// Write a typed record through the canonical substrate when the backing
+    /// repository supports it. Input is screened with the same capture policy
+    /// and redactor as the compatibility memory writer, while the repository
+    /// supplies the authoritative owner scope.
+    pub async fn remember_substrate_record(
+        &self,
+        mut request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
+    ) -> Result<String> {
+        let memory_type = match request.category.as_str() {
+            "episodic" => MemoryType::Episodic,
+            "context" => MemoryType::Working,
+            "instructions" => MemoryType::Prospective,
+            "procedural" => MemoryType::Procedural,
+            "summary" => MemoryType::Summary,
+            "identity" => MemoryType::Agent,
+            "case" => MemoryType::Knowledge,
+            _ => MemoryType::Semantic,
+        };
+        if !self.capture_enabled(memory_type) {
+            return Err(PhoenixError::Unavailable(format!(
+                "capture is disabled for {} memory by policy",
+                memory_type.as_str()
+            )));
+        }
+
+        // Reuse the public write path's validation/redaction for content and
+        // stable source identifiers before handing data to the substrate.
+        let screened = sanitize_memory_write(
+            MemoryWrite {
+                memory_type: Some(memory_type),
+                scope: request.workspace.clone(),
+                content: request
+                    .source_span
+                    .clone()
+                    .unwrap_or_else(|| request.content.clone()),
+                summary: request.summary.clone(),
+                tags: request.tags.clone(),
+                source_kind: request.source_kind.clone(),
+                source_ref: request.source_ref.clone(),
+                confidence: Some(request.confidence),
+                salience: Some(request.salience),
+                valid_from: request.valid_from.clone(),
+                valid_to: request.valid_until.clone(),
+                ..MemoryWrite::default()
+            },
+            &self.redactor,
+        )?;
+        request.content = screened.content.clone();
+        request.source_span = Some(screened.content);
+        request.summary = screened.summary;
+        request.tags = screened.tags;
+        request.source_kind = screened.source_kind;
+        request.source_ref = screened.source_ref;
+        request.workspace = screened.scope;
+        request.valid_from = screened.valid_from;
+        request.valid_until = screened.valid_to;
+
+        if request.valid_until.is_none() {
+            let policy = self.read_memory_policy();
+            let retention_days = policy
+                .type_days
+                .get(memory_type.as_str())
+                .copied()
+                .or_else(|| policy.global_days.filter(|days| *days > 0))
+                .unwrap_or_else(|| memory_type.default_retention_days());
+            if retention_days > 0 {
+                request.valid_until = Some(
+                    (chrono::Utc::now() + chrono::Duration::days(retention_days as i64))
+                        .to_rfc3339(),
+                );
+            }
+        }
+        if request.embedding.is_none() {
+            if let Some(embedder) = self.embedder.as_ref() {
+                request.embedding = embedder.embed(&request.content).await.ok();
+            }
+        }
+        self.store.remember_substrate_record(&request).await
+    }
+
+    /// Replace the active working-context snapshot for one thread. The storage
+    /// repository binds the owner; this method applies capture policy, redaction,
+    /// embedding and a bounded default session lifetime before writing.
+    pub async fn replace_working_context_record(
+        &self,
+        thread_id: &str,
+        mut request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
+    ) -> Result<String> {
+        if !self.capture_enabled(MemoryType::Working) {
+            return Err(PhoenixError::Unavailable(
+                "capture is disabled for working memory by policy".into(),
+            ));
+        }
+        let screened = sanitize_memory_write(
+            MemoryWrite {
+                memory_type: Some(MemoryType::Working),
+                scope: request.workspace.clone(),
+                content: request.content.clone(),
+                summary: request.summary.clone(),
+                tags: request.tags.clone(),
+                source_kind: request.source_kind.clone(),
+                source_ref: request.source_ref.clone(),
+                valid_from: request.valid_from.clone(),
+                valid_to: request.valid_until.clone(),
+                ..MemoryWrite::default()
+            },
+            &self.redactor,
+        )?;
+        request.content = screened.content;
+        request.summary = screened.summary;
+        request.tags = screened.tags;
+        request.source_kind = screened.source_kind;
+        request.source_ref = screened.source_ref;
+        request.workspace = screened.scope;
+        request.valid_from = screened.valid_from;
+        request.valid_until = screened
+            .valid_to
+            .or_else(|| Some((chrono::Utc::now() + chrono::Duration::hours(24)).to_rfc3339()));
+        if request.embedding.is_none() {
+            if let Some(embedder) = self.embedder.as_ref() {
+                request.embedding = embedder.embed(&request.content).await.ok();
+            }
+        }
+        self.store
+            .replace_working_context_record(thread_id, &request)
+            .await
+    }
+
     /// Build the memory tree, optionally rooted at one scope.
     ///
     /// The tree is bounded twice: by the number of items considered and by the depth
@@ -401,11 +529,7 @@ impl MemoryWrite {
     }
 }
 
-fn validate_memory_identifier(
-    redactor: &Redactor,
-    field: &str,
-    value: Option<&str>,
-) -> Result<()> {
+fn validate_memory_identifier(redactor: &Redactor, field: &str, value: Option<&str>) -> Result<()> {
     if value.is_some_and(|value| redactor.redact(value) != value) {
         return Err(PhoenixError::Invalid(format!(
             "memory {field} must not contain credential-shaped content"
@@ -423,7 +547,11 @@ fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Resul
     validate_memory_identifier(redactor, "key", request.key.as_deref())?;
     validate_memory_identifier(redactor, "source reference", request.source_ref.as_deref())?;
     validate_memory_identifier(redactor, "expiry timestamp", request.expires_at.as_deref())?;
-    validate_memory_identifier(redactor, "valid-from timestamp", request.valid_from.as_deref())?;
+    validate_memory_identifier(
+        redactor,
+        "valid-from timestamp",
+        request.valid_from.as_deref(),
+    )?;
     validate_memory_identifier(redactor, "valid-to timestamp", request.valid_to.as_deref())?;
 
     // Content is sanitized before validation, hashing, deduplication, indexing,
@@ -440,8 +568,16 @@ fn sanitize_memory_write(mut request: MemoryWrite, redactor: &Redactor) -> Resul
         .map(|source_kind| redactor.redact(&source_kind));
     for source in &mut request.provenance.sources {
         source.kind = redactor.redact(&source.kind);
-        validate_memory_identifier(redactor, "provenance timestamp", source.observed_at.as_deref())?;
-        validate_memory_identifier(redactor, "provenance reference", source.reference.as_deref())?;
+        validate_memory_identifier(
+            redactor,
+            "provenance timestamp",
+            source.observed_at.as_deref(),
+        )?;
+        validate_memory_identifier(
+            redactor,
+            "provenance reference",
+            source.reference.as_deref(),
+        )?;
         source.note = source.note.take().map(|note| redactor.redact(&note));
     }
     Ok(request)
@@ -569,7 +705,9 @@ impl MemoryService {
     /// This is the Wave-5 seam for the panel and the HTTP surface: it never opens
     /// a second datastore, so a substrate write and a service read see the same
     /// `memory_item` rows.
-    pub fn substrate(&self) -> Option<phoenix_storage_surrealdb::memory_substrate::MemorySubstrate> {
+    pub fn substrate(
+        &self,
+    ) -> Option<phoenix_storage_surrealdb::memory_substrate::MemorySubstrate> {
         self.store.memory_substrate()
     }
 
@@ -587,7 +725,11 @@ impl MemoryService {
     /// unaccounted provider calls in a bounded host execution context.
     pub fn for_local_retrieval(&self) -> Self {
         let mut scoped = self.clone();
-        if scoped.embedder.as_ref().is_some_and(|embedder| !embedder.is_local_computation()) {
+        if scoped
+            .embedder
+            .as_ref()
+            .is_some_and(|embedder| !embedder.is_local_computation())
+        {
             scoped.embedder = None;
         }
         scoped
@@ -857,8 +999,9 @@ impl MemoryService {
                     // The returned record must show the vector it actually carries.
                     row.embedding_dim = Some(vector.len() as i64);
                     row.embedding_model = Some("embedder".to_string());
-                    row.embedding =
-                        Some(phoenix_storage_surrealdb::memory_records::encode_embedding(&vector));
+                    row.embedding = Some(
+                        phoenix_storage_surrealdb::memory_records::encode_embedding(&vector),
+                    );
                 }
             }
         }

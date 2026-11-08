@@ -29,6 +29,33 @@ macro_rules! memory_contract {
             /// own a SurrealDB engine (the SQLite compat store and test doubles),
             /// so callers can degrade visibly instead of opening a second store.
             fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> { None }
+            /// Write one typed record through the canonical substrate while
+            /// deriving its owner from this repository's authenticated scope.
+            async fn remember_substrate_record(
+                &self, request: &crate::memory_substrate::RememberRequest,
+            ) -> Result<String> {
+                Err(PhoenixError::Unavailable(
+                    "this memory repository does not provide the canonical substrate writer".into(),
+                ))
+            }
+            /// Replace the current thread's rolling context using the owner
+            /// bound to this repository.
+            async fn replace_working_context_record(
+                &self,
+                thread_id: &str,
+                request: &crate::memory_substrate::RememberRequest,
+            ) -> Result<String> {
+                Err(PhoenixError::Unavailable(
+                    "this memory repository does not provide the canonical working-memory writer".into(),
+                ))
+            }
+            /// Run native substrate recall through the repository's owner
+            /// boundary. Request owner fields are not authorization inputs.
+            async fn recall_substrate_records(
+                &self, query: &crate::memory_substrate::RecallQuery,
+            ) -> Result<Option<Vec<crate::memory_substrate::RecallHit>>> {
+                Ok(None)
+            }
             fn has_native_memory_recall(&self) -> bool { false }
             async fn native_memory_recall(
                 &self, query: &str, scope: Option<&str>, embedding: Option<&[f32]>, candidate_limit: usize,

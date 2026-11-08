@@ -257,6 +257,7 @@ pub mod elaborator;
 pub mod forgetter;
 pub mod reconciler;
 pub mod reflector;
+pub mod runner;
 
 // ---------------------------------------------------------------------------
 // Errors

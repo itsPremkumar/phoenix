@@ -91,9 +91,10 @@ impl WorkingMemory {
         selector.project.clear();
         let mut records = self.substrate.active_records(&selector).await?;
         records.retain(|record| {
+            let valid_from = (!record.valid_from.is_empty()).then_some(record.valid_from.as_str());
             record.state == states::ACTIVE
                 && is_valid_at(
-                    record.valid_from.as_deref(),
+                    valid_from,
                     record.valid_until.as_deref(),
                     now,
                 )

@@ -196,9 +196,9 @@ pub const GRAPH_TRACE_TABLE: &str = "graph_query_trace";
 /// The analyzer used by the memory and session full-text indexes.
 ///
 /// `blank` and `class` tokenize on whitespace and on word classes, and `lowercase` and
-/// `ascii` fold case. These are the four tokenizers and four filters SurrealDB 3.3.4
-/// accepts in an analyzer definition; the CJK tokenizers are behind the crate's `cjk`
-/// feature and are used by the session index, where the corpus is mixed script.
+/// `ascii` fold case. The analyzer definitions are centralized here and compiled
+/// against the workspace-pinned SurrealDB 4 engine; the CJK tokenizers are behind the
+/// crate's `cjk` feature and are used by the session index, where the corpus is mixed script.
 pub const ANALYZER: &str = "phoenix_prose";
 
 /// The statements that create the schema, in dependency order.

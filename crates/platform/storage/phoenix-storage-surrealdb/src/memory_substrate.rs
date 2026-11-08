@@ -106,7 +106,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use surrealdb::types::{Datetime, Duration, Object, RecordId, Value};
+use surrealdb::types::{Datetime, Duration, Object, RecordId, SurrealValue, Value};
 
 use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
@@ -732,6 +732,18 @@ pub struct RecallQuery {
     /// stores conflicts, it does not surface them as beliefs.
     #[serde(default)]
     pub include_uncertain: bool,
+    /// Optional canonical category filter, applied before candidate ranking.
+    #[serde(default)]
+    pub category: Option<String>,
+    /// Optional subject/about key filter.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// Optional lower bound on the record validity range.
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    /// Optional upper bound on the record validity range.
+    #[serde(default)]
+    pub valid_until: Option<String>,
 }
 
 fn default_limit() -> usize {
@@ -754,6 +766,10 @@ impl Default for RecallQuery {
             weights: RecallWeights::default(),
             graph_depth: default_graph_depth(),
             include_uncertain: false,
+            category: None,
+            about: None,
+            valid_from: None,
+            valid_until: None,
         }
     }
 }
@@ -863,9 +879,9 @@ fn now() -> Datetime {
 
 /// Parse an RFC3339 timestamp at the API boundary.
 fn parse_datetime(value: &str) -> SurrealResult<Datetime> {
-    value
-        .parse::<Datetime>()
-        .map_err(|error| SurrealError::Record(format!("invalid RFC3339 datetime `{value}`: {error}")))
+    value.parse::<Datetime>().map_err(|error| {
+        SurrealError::Record(format!("invalid RFC3339 datetime `{value}`: {error}"))
+    })
 }
 
 /// Parse a SurrealQL duration string (`30d`, `12h`, ...) at the API boundary.
@@ -943,8 +959,7 @@ fn validate_request(req: &RememberRequest) -> SurrealResult<()> {
         }
     }
     if let Some(embedding) = &req.embedding {
-        if embedding.len() != EMBEDDING_DIMENSION
-            || embedding.iter().any(|item| !item.is_finite())
+        if embedding.len() != EMBEDDING_DIMENSION || embedding.iter().any(|item| !item.is_finite())
         {
             return Err(SurrealError::Record(format!(
                 "embedding must contain exactly {EMBEDDING_DIMENSION} finite values"
@@ -1081,7 +1096,10 @@ fn record_body(
     body.insert("predicate", optional(req.predicate.as_deref()));
     body.insert("object", optional(req.object.as_deref()));
     body.insert("about", optional(req.about.as_deref()));
-    body.insert("trigger_when", trigger_when_value(req.trigger_when.as_ref())?);
+    body.insert(
+        "trigger_when",
+        trigger_when_value(req.trigger_when.as_ref())?,
+    );
     body.insert("steps", req.steps.clone());
     body.insert("level", req.level);
     body.insert("covers", optional(req.covers.as_deref()));
@@ -1253,20 +1271,26 @@ impl MemorySubstrate {
         } else {
             (req.category.as_str(), "active")
         };
-        write_record(self, req, category, &req.pillar, state, default_memory_type(category), None, None)
-            .await
+        write_record(
+            self,
+            req,
+            category,
+            &req.pillar,
+            state,
+            default_memory_type(category),
+            None,
+            None,
+        )
+        .await
     }
 
     /// Replace the active working-context snapshot for one owner and thread.
     ///
-    /// Working context is a rolling snapshot, so unlike ordinary `remember`
-    /// writes this method closes the previous active `context` record and
-    /// links the new snapshot to it through `supersedes`. `thread_id` is used
-    /// as the subject key (`about`); callers should pass an explicit expiry in
-    /// `request.valid_until` when the context must be bounded to a session.
-    ///
-    /// The request's owner is authoritative and must match `owner`; its
-    /// category is set to `context` and its source defaults to `turn`.
+    /// Selection of the prior snapshot, supersession of all active snapshots,
+    /// record insertion and vector insertion run in one transaction. This
+    /// prevents concurrent same-thread turns from committing two active heads.
+    /// `thread_id` is the subject key (`about`); callers should set an expiry.
+    /// The request owner must match `owner`; its category is set to `context`.
     pub async fn replace_working_context(
         &self,
         owner: &str,
@@ -1290,25 +1314,125 @@ impl MemorySubstrate {
         next.category = "context".to_string();
         next.about = Some(thread_id.to_string());
         next.source_kind.get_or_insert_with(|| "turn".to_string());
-
-        let active = self
-            .list_records(owner, "", "", None, Some("context"), Some("active"), Some(thread_id), 256)
-            .await?;
-        if let Some(previous) = active.last() {
-            let outcome = self.supersede(&previous.id, &next).await?;
-            if outcome.chained {
-                // Repair any duplicate active snapshots left by an interrupted
-                // older writer. The newest prior snapshot is the chain parent.
-                let at = chrono::Utc::now().to_rfc3339();
-                for duplicate in active.iter().take(active.len().saturating_sub(1)) {
-                    self.close_record(owner, &duplicate.id, Some(&outcome.new_record_id), &at)
-                        .await?;
-                }
-            }
-            Ok(outcome.new_record_id)
-        } else {
-            self.remember(&next).await
+        validate_request(&next)?;
+        if next.confidence < CALIBRATION_FLOOR {
+            // A low-confidence snapshot is evidence of uncertainty; it must not
+            // supersede the current working state.
+            return self.remember(&next).await;
         }
+
+        let owner = owner.to_string();
+        let thread_id = thread_id.to_string();
+        let record_id = uuid::Uuid::new_v4().to_string();
+        let embedding = next.embedding.clone().unwrap_or_else(|| {
+            crate::support::HashingEmbedding::default().embed_sync(&next.content)
+        });
+        if embedding.len() != EMBEDDING_DIMENSION {
+            return Err(SurrealError::Record(
+                "the local embedder dimension does not match the SurrealDB index".to_string(),
+            ));
+        }
+        let embedding_f64: Vec<f64> = embedding.iter().map(|item| f64::from(*item)).collect();
+        let model = crate::support::HashingEmbedding::default()
+            .model_name()
+            .to_string();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    #[derive(Debug, Deserialize, SurrealValue)]
+                    struct ActiveContextId {
+                        record_id: String,
+                    }
+
+                    let mut response = transaction
+                        .query(
+                            "SELECT record_id FROM memory_item \
+                             WHERE owner_id = $owner AND category = 'context' \
+                               AND about = $thread AND state = 'active' \
+                             ORDER BY created_at DESC LIMIT 256;",
+                        )
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("thread", value(thread_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot read active working context: {error}"
+                            ))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot read active working context: {error}"
+                            ))
+                        })?;
+                    let active: Vec<ActiveContextId> = response.take(0).map_err(|error| {
+                        SurrealError::Query(format!(
+                            "cannot decode active working context: {error}"
+                        ))
+                    })?;
+                    let previous = active.first().map(|record| record.record_id.as_str());
+                    let body = record_body(
+                        &record_id,
+                        &next,
+                        "context",
+                        &next.pillar,
+                        "active",
+                        default_memory_type("context"),
+                        None,
+                        previous,
+                        &embedding,
+                    )?;
+                    transaction
+                        .query(
+                            "UPDATE memory_item \
+                             SET state = 'superseded', valid_until = time::now(), \
+                                 superseded_by = $new, updated_at = time::now() \
+                             WHERE owner_id = $owner AND category = 'context' \
+                               AND about = $thread AND state = 'active';",
+                        )
+                        .bind(("owner", value(owner.clone())))
+                        .bind(("thread", value(thread_id.clone())))
+                        .bind(("new", value(record_id.clone())))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot supersede working context: {error}"
+                            ))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!(
+                                "cannot supersede working context: {error}"
+                            ))
+                        })?;
+                    transaction
+                        .query(
+                            "UPSERT $item CONTENT $record; \
+                             UPSERT $vector SET record_id = $record_id, owner_id = $owner, \
+                                 scope = 'global', embedding = $embedding, \
+                                 embedding_dim = $dimension, embedding_model = $model, \
+                                 content_hash = NONE, updated_at = time::now();",
+                        )
+                        .bind(("item", value(memory_id(&record_id))))
+                        .bind(("record", value(body)))
+                        .bind(("vector", value(vector_id(&record_id))))
+                        .bind(("record_id", value(record_id.clone())))
+                        .bind(("owner", value(owner)))
+                        .bind(("embedding", value(embedding_f64)))
+                        .bind(("dimension", value(EMBEDDING_DIMENSION as i64)))
+                        .bind(("model", value(model)))
+                        .await
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot write working context: {error}"))
+                        })?
+                        .check()
+                        .map_err(|error| {
+                            SurrealError::Query(format!("cannot write working context: {error}"))
+                        })?;
+                    Ok(record_id)
+                })
+            })
+            .await
     }
 
     /// Return the newest unexpired working-context snapshot for an owner and
@@ -1455,9 +1579,17 @@ impl MemorySubstrate {
         } else {
             // The same-stream path: supersede, with the forward chain written
             // onto the new record and the old record closed tri-temporally.
-            let new_record_id =
-                write_record(self, new, &new.category, &new.pillar, "active", default_memory_type(&new.category), None, Some(&existing.id))
-                    .await?;
+            let new_record_id = write_record(
+                self,
+                new,
+                &new.category,
+                &new.pillar,
+                "active",
+                default_memory_type(&new.category),
+                None,
+                Some(&existing.id),
+            )
+            .await?;
             self.close_superseded(&existing.id, &new.owner, &new_record_id)
                 .await?;
             Ok(ReconcileOutcome {
@@ -2047,7 +2179,11 @@ impl MemorySubstrate {
         let pool = limit.saturating_mul(4).clamp(64, 512) as i64;
         let graph_depth = query.graph_depth.clamp(1, 3);
         let window = parse_duration(DEFAULT_REINFORCEMENT_WINDOW)?;
-        let embedding: Vec<f64> = query.query_vector.iter().map(|item| f64::from(*item)).collect();
+        let embedding: Vec<f64> = query
+            .query_vector
+            .iter()
+            .map(|item| f64::from(*item))
+            .collect();
 
         // The shared scope/lifecycle filters. `workspace`/`project` arrive as
         // NONE when the caller left that axis empty, which turns the predicate
@@ -2065,7 +2201,12 @@ impl MemorySubstrate {
             "owner_id = $owner AND {state_filter} \
              AND ($workspace = NONE OR workspace = $workspace) \
              AND ($project = NONE OR project = $project) \
+             AND ($category = NONE OR category = $category) \
+             AND ($about = NONE OR about = $about) \
+             AND ($valid_from = NONE OR valid_from <= $valid_from) \
+             AND ($valid_until = NONE OR valid_from <= $valid_until) \
              AND (valid_until IS NONE OR valid_until > time::now()) \
+             AND confidence >= $minimum_confidence \
              AND (kind IS NONE OR kind != $corroboration_kind)"
         );
 
@@ -2099,9 +2240,8 @@ impl MemorySubstrate {
             ));
         }
         match (has_text, has_vector) {
-            (true, true) => statement.push_str(
-                "LET $ids = array::distinct(array::concat($lex.*.id, $vec.*.id));\n",
-            ),
+            (true, true) => statement
+                .push_str("LET $ids = array::distinct(array::concat($lex.*.id, $vec.*.id));\n"),
             (true, false) => statement.push_str("LET $ids = array::distinct($lex.*.id);\n"),
             (false, true) => statement.push_str("LET $ids = array::distinct($vec.*.id);\n"),
             (false, false) => unreachable!("validated above"),
@@ -2151,13 +2291,39 @@ impl MemorySubstrate {
                     ("owner", value(query.owner.as_str())),
                     ("workspace", optional(non_empty(&query.workspace))),
                     ("project", optional(non_empty(&query.project))),
+                    (
+                        "category",
+                        optional(query.category.as_deref().filter(|v| !v.trim().is_empty())),
+                    ),
+                    (
+                        "about",
+                        optional(query.about.as_deref().filter(|v| !v.trim().is_empty())),
+                    ),
+                    (
+                        "valid_from",
+                        optional(
+                            query
+                                .valid_from
+                                .as_deref()
+                                .map(parse_datetime)
+                                .transpose()?,
+                        ),
+                    ),
+                    (
+                        "valid_until",
+                        optional(
+                            query
+                                .valid_until
+                                .as_deref()
+                                .map(parse_datetime)
+                                .transpose()?,
+                        ),
+                    ),
+                    ("minimum_confidence", value(CALIBRATION_FLOOR)),
                     ("q", value(query_text.as_str())),
                     ("qv", value(embedding)),
                     ("pool", value(pool)),
-                    (
-                        "corroboration_kind",
-                        value(CORROBORATION_KIND),
-                    ),
+                    ("corroboration_kind", value(CORROBORATION_KIND)),
                     ("window", value(window)),
                 ],
                 envelope_index,
@@ -2265,8 +2431,9 @@ impl MemorySubstrate {
                 "the blackboard payload must be a JSON object".to_string(),
             ));
         }
-        let content = serde_json::to_string(&payload)
-            .map_err(|error| SurrealError::Record(format!("cannot serialize the payload: {error}")))?;
+        let content = serde_json::to_string(&payload).map_err(|error| {
+            SurrealError::Record(format!("cannot serialize the payload: {error}"))
+        })?;
         let record_id = uuid::Uuid::new_v4().to_string();
         let timestamp = now();
         let mut body = Object::new();
@@ -2335,29 +2502,36 @@ impl MemorySubstrate {
 
     /// Record one procedural outcome (plan §1's procedural row: executable
     /// memory with success stats). `success` bumps `success_count`, otherwise
-    /// `failure_count`; the counts are what the consolidator and the skill
-    /// evolver read.
+    /// `failure_count`; confidence is recalculated with a Beta(3, 2) prior
+    /// centered on the substrate's default 0.6, so repeated failures lower
+    /// retrieval eligibility without overreacting to one early outcome.
     ///
-    /// Returns whether the record was found and updated (a forgotten record
-    /// stops taking outcomes).
+    /// Returns whether an active procedural record was found and updated.
     pub async fn record_procedure_outcome(
         &self,
         owner: &str,
         record_id: &str,
         success: bool,
     ) -> SurrealResult<bool> {
-        // The field name is one of two fixed literals chosen in Rust — no user
-        // data is ever interpolated.
-        let field = if success { "success_count" } else { "failure_count" };
-        let statement = format!(
-            "UPDATE memory_item SET {field} = {field} + 1, updated_at = time::now() \
-             WHERE record_id = $rid AND owner_id = $owner AND state != 'forgotten' RETURN AFTER;"
-        );
+        let (success_increment, failure_increment) = if success { (1i64, 0i64) } else { (0, 1) };
+        let statement =
+            "UPDATE memory_item SET success_count = success_count + $success_increment, \
+               failure_count = failure_count + $failure_increment, \
+               confidence = (success_count + $success_increment + 3.0) / \
+                 (success_count + failure_count + $success_increment + $failure_increment + 5.0), \
+               updated_at = time::now() \
+             WHERE record_id = $rid AND owner_id = $owner \
+               AND category = 'procedural' AND state = 'active' RETURN AFTER;";
         let updated: Vec<serde_json::Value> = self
             .engine
             .query_with(
-                &statement,
-                vec![("rid", value(record_id)), ("owner", value(owner))],
+                statement,
+                vec![
+                    ("success_increment", value(success_increment)),
+                    ("failure_increment", value(failure_increment)),
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                ],
             )
             .await?;
         Ok(!updated.is_empty())
@@ -2414,17 +2588,12 @@ impl MemorySubstrate {
         owner: &str,
         record_id: &str,
     ) -> SurrealResult<Option<MemoryRecord>> {
-        let statement = format!(
-            "SELECT {RECORD_PROJECTION} FROM $id WHERE owner_id = $owner;"
-        );
+        let statement = format!("SELECT {RECORD_PROJECTION} FROM $id WHERE owner_id = $owner;");
         let probed: Vec<serde_json::Value> = self
             .engine
             .query_with(
                 &statement,
-                vec![
-                    ("id", value(memory_id(record_id))),
-                    ("owner", value(owner)),
-                ],
+                vec![("id", value(memory_id(record_id))), ("owner", value(owner))],
             )
             .await?;
         probed.into_iter().next().map(decode_record).transpose()
@@ -2907,7 +3076,12 @@ fn non_empty(text: &str) -> Option<&str> {
 /// can return to its origin).
 fn graph_context(row: &RecallRow) -> Vec<String> {
     let mut context: Vec<String> = Vec::new();
-    for link in row.associations.iter().flatten().chain(row.rel_links.iter().flatten()) {
+    for link in row
+        .associations
+        .iter()
+        .flatten()
+        .chain(row.rel_links.iter().flatten())
+    {
         let key = clean_record_key(link);
         if key != row.record_id && !key.is_empty() && !context.contains(&key) {
             context.push(key);
@@ -2923,13 +3097,12 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
     let lexical: HashMap<String, f64> = envelope
         .lexical
         .iter()
-        .filter_map(|candidate| {
-            candidate
-                .bm25
-                .map(|bm25| (candidate.id.clone(), bm25))
-        })
+        .filter_map(|candidate| candidate.bm25.map(|bm25| (candidate.id.clone(), bm25)))
         .collect();
-    let max_bm25 = lexical.values().copied().fold(0.0f64, |best, bm25| best.max(bm25));
+    let max_bm25 = lexical
+        .values()
+        .copied()
+        .fold(0.0f64, |best, bm25| best.max(bm25));
     let vector: HashMap<String, &VectorCandidate> = envelope
         .vector
         .iter()
@@ -2999,7 +3172,10 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
             // The trust/confidence prior (plan §3's confidence term, folded
             // into a bounded multiplier in [0.5, 1.0]) and the reinforcement
             // boost (plan §3's metamemory term, at most +20%).
-            let confidence = record.confidence.unwrap_or(DEFAULT_CONFIDENCE).clamp(0.0, 1.0);
+            let confidence = record
+                .confidence
+                .unwrap_or(DEFAULT_CONFIDENCE)
+                .clamp(0.0, 1.0);
             let trust = record.trust.unwrap_or(DEFAULT_TRUST).clamp(0.0, 1.0);
             let prior = 0.5 + 0.25 * confidence as f32 + 0.25 * trust as f32;
             let recent = reinforcements.get(&id).copied().unwrap_or(0).min(5);
@@ -3013,7 +3189,10 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
                 category: record.category.clone().unwrap_or_else(default_category),
                 confidence,
                 trust,
-                source: record.source_kind.clone().unwrap_or_else(|| "unknown".into()),
+                source: record
+                    .source_kind
+                    .clone()
+                    .unwrap_or_else(|| "unknown".into()),
                 at: record.created_at.clone().unwrap_or_default(),
                 associations,
                 reinforcement: reinforcements.get(&id).copied().unwrap_or(0),

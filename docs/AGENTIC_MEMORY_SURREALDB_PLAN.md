@@ -1,5 +1,7 @@
 # Phoenix Advanced Agentic Memory — SurrealDB-Native Implementation Plan
 
+> **Current delivery roadmap:** See [AGENTIC_MEMORY_COMPLETE_IMPLEMENTATION_PLAN.md](AGENTIC_MEMORY_COMPLETE_IMPLEMENTATION_PLAN.md) for the complete memory taxonomy, codebase gap assessment, v4 implementation waves, and acceptance gates. This file is an architecture/research design; its table names and query sketches must be reconciled against the current implementation before coding. The checkout's canonical memory records are in `memory_item`.
+
 **Goal:** combine the canonical agentic-AI memory taxonomy (CoALA + the field's
 cognitive architectures) with **SurrealDB 4's Agent Memory framework** (Eight Pillars,
 tri-temporal model, MCP) and Phoenix's **already-existing memory systems** into one

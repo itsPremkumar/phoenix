@@ -2156,6 +2156,55 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         Some(self.substrate())
     }
 
+
+    async fn remember_substrate_record(
+        &self,
+        request: &crate::memory_substrate::RememberRequest,
+    ) -> phoenix_core::Result<String> {
+        let owner = self.repository_owner()?;
+        if !request.owner.trim().is_empty() && request.owner.trim() != owner {
+            return Err(phoenix_core::PhoenixError::Config(
+                "memory record owner does not match the repository scope".into(),
+            ));
+        }
+        let mut scoped = request.clone();
+        scoped.owner = owner.to_string();
+        self.substrate().remember(&scoped).await.map_err(Into::into)
+    }
+
+    async fn replace_working_context_record(
+        &self,
+        thread_id: &str,
+        request: &crate::memory_substrate::RememberRequest,
+    ) -> phoenix_core::Result<String> {
+        let owner = self.repository_owner()?;
+        if !request.owner.trim().is_empty() && request.owner.trim() != owner {
+            return Err(phoenix_core::PhoenixError::Config(
+                "working context owner does not match the repository scope".into(),
+            ));
+        }
+        let mut scoped = request.clone();
+        scoped.owner = owner.to_string();
+        self.substrate()
+            .replace_working_context(owner, thread_id, &scoped)
+            .await
+            .map_err(Into::into)
+    }
+
+    async fn recall_substrate_records(
+        &self,
+        query: &crate::memory_substrate::RecallQuery,
+    ) -> phoenix_core::Result<Option<Vec<crate::memory_substrate::RecallHit>>> {
+        let owner = self.repository_owner()?;
+        let mut scoped = query.clone();
+        scoped.owner = owner.to_string();
+        self.substrate()
+            .recall_hybrid(&scoped)
+            .await
+            .map(Some)
+            .map_err(Into::into)
+    }
+
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::MemoryRepository> {
         let mut scoped = self.clone();
         scoped.repository_owner = Some(owner_id.to_string());
