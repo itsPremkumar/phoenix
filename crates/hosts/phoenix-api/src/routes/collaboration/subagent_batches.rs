@@ -2289,6 +2289,21 @@ async fn create_batch(
 /// command. Keep the command on this path so it gets the same durable batch
 /// state, owner-scoped thread check, worker supervision, and restart recovery as
 /// the thread batch API.
+fn command_batch_title(role: &str, objective: &str) -> String {
+    let single_line = objective
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                ' '
+            } else {
+                character
+            }
+        })
+        .collect::<String>();
+    let (preview, truncated) = truncate_chars(&single_line, 220);
+    format!("{role}: {preview}{}", if truncated { "…" } else { "" })
+}
+
 pub(crate) async fn enqueue_command_subagent(
     state: AppState,
     owner_id: &str,
@@ -2321,7 +2336,7 @@ pub(crate) async fn enqueue_command_subagent(
 
     let ledger = ledger_for_owner(&state, owner_id)?;
     let input = CreateBatchRequest {
-        title: format!("{role} subagent task"),
+        title: command_batch_title(role, objective),
         items: vec![CreateBatchItem {
             key: None,
             label: Some(role.to_owned()),
@@ -2732,8 +2747,8 @@ async fn export_results(
 mod tests {
     use super::{
         batch_submission_digest, batch_submission_digest_with_profile, batch_submission_matches,
-        cancel_pending_item, configured_batch_concurrency, effective_live_window,
-        effective_requested_concurrency, evaluate_auto_test_receipt,
+        cancel_pending_item, command_batch_title, configured_batch_concurrency,
+        effective_live_window, effective_requested_concurrency, evaluate_auto_test_receipt,
         evaluate_batch_acceptance_records, export_filename, keyed_batch_id, live_batch_item_ids,
         public_batch_item, public_batch_summary, recover_expired_lease,
         reset_failed_item_for_retry, retryable_worker_error, set_acceptance_outcome,
@@ -2752,6 +2767,17 @@ mod tests {
         assert!(valid_batch_limit(20));
         assert!(valid_batch_limit(100));
         assert!(!valid_batch_limit(101));
+    }
+
+    #[test]
+    fn command_batch_title_exposes_a_bounded_single_line_objective_preview() {
+        let title = command_batch_title("researcher", "Compare sources\nand summarize evidence");
+        assert_eq!(title, "researcher: Compare sources and summarize evidence");
+
+        let long_title = command_batch_title("specialist", &"x".repeat(2_000));
+        assert!(long_title.len() <= 300);
+        assert!(long_title.ends_with('…'));
+        assert!(!long_title.chars().any(char::is_control));
     }
 
     #[test]

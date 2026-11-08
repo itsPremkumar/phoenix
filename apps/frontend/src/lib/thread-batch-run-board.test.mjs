@@ -1,0 +1,31 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+function read(path) {
+  return readFileSync(new URL(path, import.meta.url), "utf8");
+}
+
+test("ChatView mounts the batch board only for the selected persisted thread", () => {
+  const chat = read("../components/ChatView.tsx");
+  assert.ok(chat.includes('from "@/components/ThreadBatchRunBoard"'));
+  assert.match(chat, /<ThreadBatchRunBoard\s+threadId=\{networkWaitThreadId\}/);
+  const component = read("../components/ThreadBatchRunBoard.tsx");
+  assert.ok(component.includes("listBatches(threadId)"));
+  assert.ok(component.includes("threadIdRef.current !== threadId"), "stale thread replies cannot replace current rows");
+});
+
+test("batch progress polls only while work is active or the last read failed", () => {
+  const component = read("../components/ThreadBatchRunBoard.tsx");
+  assert.ok(component.includes('new Set(["queued", "running", "cancelling"])'));
+  assert.match(component, /hasActiveRef\.current \|\| hasErrorRef\.current/);
+  assert.ok(component.includes("}, 3_000)"));
+});
+
+test("a failed refresh preserves rows and is visibly distinguished from an empty list", () => {
+  const component = read("../components/ThreadBatchRunBoard.tsx");
+  assert.ok(component.includes("setBatches(result.slice(0, 3))"));
+  assert.ok(component.includes("setError(cause instanceof Error ? cause.message : String(cause))"));
+  assert.ok(component.includes("shown rows are the last read state"));
+  assert.ok(component.includes("loaded && batches.length === 0 && !error"));
+});

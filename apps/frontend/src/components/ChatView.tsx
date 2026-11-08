@@ -25,6 +25,7 @@ import { DelegationGraph } from "@/components/agent-ui/DelegationGraph";
 import { AgentToolBlocks } from "@/components/agent-ui/AgentToolBlocks";
 import { hasDelegationNesting } from "@/lib/delegation-graph";
 import { SwarmRunBoard } from "@/components/SwarmRunBoard";
+import { ThreadBatchRunBoard } from "@/components/ThreadBatchRunBoard";
 import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { WorkspaceSheet } from "@/components/WorkspaceSheet";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
@@ -4494,6 +4495,10 @@ export default function ChatView({
                     same way Team Ops does and stays a read-only monitor. A
                     swarm dispatched from this thread pins the board to that
                     swarm, which then follows the swarm's own event stream. */}
+                        <ThreadBatchRunBoard
+                          threadId={networkWaitThreadId}
+                          onOpenTeamOps={() => handleViewChange("team")}
+                        />
                         <div className="max-w-4xl mx-auto">
                           <SwarmRunBoard swarmId={pinnedSwarmId ?? undefined} onOpenTeamOps={() => handleViewChange("team")} />
                         </div>
