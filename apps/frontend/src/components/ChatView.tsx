@@ -39,7 +39,7 @@ import { emptyTodoPlan, type TodoPlan } from "@/lib/sse-reducer";
 import { currentTurn, deriveActivity, silenceNotice } from "@/lib/activity";
 import { Composer } from "@/components/Composer";
 import { NavTabs, WorkspaceView } from "@/components/NavTabs";
-import { workspaceViewFromSearch } from "@/lib/workspace-view";
+import { workspaceViewFromSearch, workspaceViewUrlFor } from "@/lib/workspace-view";
 import { ChatMessage, Thread, AIModel } from "@/types/chat";
 import type { ToolCall } from "@/types/chat";
 import { BotProfile } from "@/types/bots";
@@ -662,6 +662,24 @@ function startHistoryArchive(
     });
 }
 
+/** The company panels a `?panel=` deep link may name. */
+const COMPANY_PANELS = [
+  "overview",
+  "workforce",
+  "work",
+  "projects",
+  "groups",
+  "budget",
+  "loop",
+  "approvals",
+] as const;
+
+type CompanyPanel = (typeof COMPANY_PANELS)[number];
+
+function isCompanyPanel(value: string | null): value is CompanyPanel {
+  return value !== null && (COMPANY_PANELS as readonly string[]).includes(value);
+}
+
 export default function ChatView({
   initialView,
 }: { initialView?: WorkspaceView } = {}) {
@@ -812,15 +830,66 @@ export default function ChatView({
    * `chat` rather than reading `window`, so it cannot reintroduce a mismatch.
    * The effect that follows only ever runs after hydration.
    */
-  const [view, setView] = useState<WorkspaceView>(() => initialView ?? "chat");
+  const [view, setViewState] = useState<WorkspaceView>(() => initialView ?? "chat");
+  /**
+   * Write the visible section into the URL.
+   *
+   * `mode` is `replace` for the post-hydration seed (a first paint is not a
+   * navigation and must not add a history entry) and `push` for a real section
+   * change, so Back/Forward walk the sections the operator actually visited.
+   */
+  const applyView = useCallback(
+    (
+      next: WorkspaceView,
+      query: Readonly<Record<string, string>>,
+      mode: "push" | "replace",
+    ) => {
+      setViewState(next);
+      if (typeof window === "undefined") return;
+      const url = workspaceViewUrlFor(next, window.location.pathname, query);
+      const current = `${window.location.pathname}${window.location.search}`;
+      if (current === url) return;
+      if (mode === "push") window.history.pushState(null, "", url);
+      else window.history.replaceState(null, "", url);
+    },
+    [],
+  );
+  /**
+   * Switch the visible section and keep the URL in step with it.
+   *
+   * Every caller goes through this instead of the bare state setter it used to
+   * be. A bare write left the URL describing the section the operator *landed*
+   * on, so refresh, Back/Forward and a copied link all dropped the current
+   * view. `explicit` wins over the query already in the URL, which is what lets
+   * a caller that knows it is opening a specific project, company or room write
+   * that filter into the link too.
+   */
+  const setView = useCallback(
+    (next: WorkspaceView, explicit: Readonly<Record<string, string>> = {}) => {
+      const params: Record<string, string> = {};
+      if (typeof window !== "undefined") {
+        for (const [key, value] of new URLSearchParams(window.location.search)) {
+          params[key] = value;
+        }
+      }
+      Object.assign(params, explicit);
+      applyView(next, params, "push");
+    },
+    [applyView],
+  );
   // A mount that did not receive `initialView` (the bot profile route) resolves
   // the URL itself — but only in an effect, which runs after hydration. Reading
   // `window` during the first render is what caused the mismatch documented
-  // above, so it must never happen again on this path.
+  // above, so it must never happen again on this path. The write is a
+  // `replace`: seeding the view from the URL is not a navigation.
   useEffect(() => {
     if (initialView) return;
-    setView(workspaceViewFromSearch(window.location.search));
-  }, [initialView]);
+    const params: Record<string, string> = {};
+    for (const [key, value] of new URLSearchParams(window.location.search)) {
+      params[key] = value;
+    }
+    applyView(workspaceViewFromSearch(window.location.search), params, "replace");
+  }, [initialView, applyView]);
   /**
    * Who is operating this workspace.
    *
@@ -873,7 +942,7 @@ export default function ChatView({
   const openProjectDetails = (projectId: string, tab?: InspectorTab) => {
     projectDetailNonceRef.current += 1;
     setProjectDetailRequest({ projectId, nonce: projectDetailNonceRef.current, tab });
-    setView("projects");
+    setView("projects", { project: projectId });
   };
   /**
    * One-shot request to open ONE project's board in the Kanban view.
@@ -892,7 +961,7 @@ export default function ChatView({
   const openProjectBoard = (projectId: string) => {
     projectBoardNonceRef.current += 1;
     setProjectBoardRequest({ projectId, nonce: projectBoardNonceRef.current });
-    setView("kanban");
+    setView("kanban", { project: projectId });
   };
   /**
    * One-shot request to open ONE message room in the Messages view.
@@ -906,7 +975,7 @@ export default function ChatView({
   const openRoomDetail = (name: string) => {
     roomOpenNonceRef.current += 1;
     setRoomOpenRequest({ name, nonce: roomOpenNonceRef.current });
-    setView("messages");
+    setView("messages", { room: name });
   };
   /** One-shot request to open ONE company in the Companies view. */
   const [companyOpenRequest, setCompanyOpenRequest] = useState<{
@@ -918,7 +987,7 @@ export default function ChatView({
   const openCompany = (companyId: string, panel?: "overview" | "workforce" | "work" | "projects" | "groups" | "budget" | "loop" | "approvals") => {
     companyOpenNonceRef.current += 1;
     setCompanyOpenRequest({ companyId, nonce: companyOpenNonceRef.current, panel });
-    setView("company");
+    setView("company", { company: companyId, ...(panel ? { panel } : {}) });
   };
   const openEmployeeBot = (handle: string) => {
     const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
@@ -931,31 +1000,50 @@ export default function ChatView({
     setView("bots");
   };
   /**
-   * A `?project=` query opens that project's full read.
+   * Resolve the deep-link targets in the current URL.
    *
    * Cross-route navigation cannot use the in-memory request above: the bot
    * detail page (`/bots/[name]`) is a separate route, and the only thing that
    * survives the jump is the URL. So the parameter is folded into the *same*
    * one-shot request the shell already owns rather than into a second
-   * mechanism — one place decides which project is open, and the nonce/ack
-   * contract (a request left standing re-fires on every later mount) is
-   * inherited instead of reimplemented.
+   * mechanism — one place decides which project/company/room is open, and the
+   * nonce/ack contract (a request left standing re-fires on every later mount)
+   * is inherited instead of reimplemented.
    *
-   * It runs once, after hydration, for the same reason the view seed above
-   * does: reading `window` during the first render is what caused the SSR
-   * mismatch documented there. The parameter is deliberately left in the URL,
-   * so reloading or copying the link lands on the same project again.
+   * `?project=` opens a project's full read, `?company=` (+ `?panel=`) opens a
+   * company, and `?room=` opens a message room. The parameter is deliberately
+   * left in the URL, so reloading or copying the link lands on the same target
+   * again — and `popstate` reuses this exact resolver, which is what makes
+   * Back/Forward restore the deep-linked target and not just the section.
    */
-  useEffect(() => {
-    const projectId = new URLSearchParams(window.location.search).get("project");
+  const applyUrlTargets = () => {
     const params = new URLSearchParams(window.location.search);
+    const projectId = params.get("project");
     const companyId = params.get("company");
+    const room = params.get("room");
     if (projectId) openProjectDetails(projectId);
-    else if (companyId) {
-      const requestedPanel = params.get("panel");
-      const panel = requestedPanel === "workforce" ? "workforce" : undefined;
-      openCompany(companyId, panel);
-    }
+    else if (companyId) openCompany(companyId, isCompanyPanel(params.get("panel")) ? params.get("panel") as CompanyPanel : undefined);
+    else if (room) openRoomDetail(room);
+  };
+  // It runs once, after hydration, for the same reason the view seed above
+  // does: reading `window` during the first render is what caused the SSR
+  // mismatch documented there.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(applyUrlTargets, []);
+  // Back/Forward now walk the section URLs `setView` writes. Re-derive both the
+  // section and its deep-link target from the restored URL instead of leaving
+  // the previous section on screen under the new address.
+  useEffect(() => {
+    const onPopState = () => {
+      applyView(
+        workspaceViewFromSearch(window.location.search),
+        Object.fromEntries(new URLSearchParams(window.location.search)),
+        "replace",
+      );
+      applyUrlTargets();
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   const voiceViewRef = useRef(view);

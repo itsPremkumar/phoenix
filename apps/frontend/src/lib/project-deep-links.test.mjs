@@ -217,7 +217,12 @@ test("a project id in the URL is an entry point — the cross-route case", () =>
   // inherited instead of reimplemented.
   assert.match(
     chat,
-    /new URLSearchParams\(window\.location\.search\)\.get\("project"\)/,
+    /new URLSearchParams\(window\.location\.search\)/,
+    "the shell reads the URL it deep-links from",
+  );
+  assert.match(
+    chat,
+    /\.get\("project"\)/,
     "the shell reads the parameter the bot page links with",
   );
   assert.match(

@@ -115,3 +115,47 @@ export function workspaceViewUrl(
   const search = params.toString();
   return search ? `${pathname}?${search}` : pathname;
 }
+
+/**
+ * The query parameters each view is allowed to carry in its URL.
+ *
+ * A section that filters by a project, a company or a room has to survive a
+ * reload for its link to be a link at all. It must also *not* leak that filter
+ * into an unrelated section: a `?project=` left on the Bots URL means a refresh
+ * silently jumps back to that project's inspector, which reads as the nav
+ * ignoring the click. So the allowed set is declared per view and every other
+ * parameter is dropped on navigation.
+ */
+export const WORKSPACE_VIEW_PARAMS: Readonly<
+  Partial<Record<WorkspaceView, readonly string[]>>
+> = {
+  projects: ["project"],
+  kanban: ["project"],
+  company: ["company", "panel"],
+  messages: ["room"],
+};
+
+/** The parameters `view` keeps when it is written to the URL. */
+export function workspaceViewParamsFor(view: WorkspaceView): readonly string[] {
+  return WORKSPACE_VIEW_PARAMS[view] ?? [];
+}
+
+/**
+ * Build a view URL that only carries the parameters the view can restore.
+ *
+ * `workspaceViewUrl` writes whatever it is given; this filters first so a
+ * programmatic navigation can pass the current query through without leaking
+ * another section's deep-link state into the new one.
+ */
+export function workspaceViewUrlFor(
+  view: WorkspaceView,
+  pathname = "/",
+  query: Readonly<Record<string, string>> = {},
+): string {
+  const allowed = workspaceViewParamsFor(view);
+  const kept: Record<string, string> = {};
+  for (const [key, value] of Object.entries(query)) {
+    if (allowed.includes(key)) kept[key] = value;
+  }
+  return workspaceViewUrl(view, pathname, kept);
+}

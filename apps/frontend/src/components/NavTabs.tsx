@@ -3,6 +3,7 @@
 import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from "react";
 import { createPortal } from "react-dom";
 import { PANEL_WIDTH, placeFloatingPanel } from "@/lib/workspace-menu-geometry";
+import { workspaceViewUrl } from "@/lib/workspace-view";
 import {
   MessageSquare,
   Bot,
@@ -375,12 +376,28 @@ export function NavTabs(props: {
         const active = props.view === t.id;
         const count = props.badge?.[t.id];
         return (
-          <button
+          <a
             key={t.id}
-            type="button"
+            href={workspaceViewUrl(t.id)}
             title={t.blurb}
-            onClick={() => props.onChange(t.id)}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold transition-all dur-fast ${
+            aria-current={active ? "page" : undefined}
+            onClick={(event) => {
+              // Let the browser handle new-tab/new-window/middle-click: a real
+              // `href` is what makes a section link shareable and openable in a
+              // second tab, which a bare button cannot do.
+              if (
+                event.metaKey ||
+                event.ctrlKey ||
+                event.shiftKey ||
+                event.altKey ||
+                event.button !== 0
+              ) {
+                return;
+              }
+              event.preventDefault();
+              props.onChange(t.id);
+            }}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold no-underline transition-all dur-fast ${
               active
                 ? "bg-primary text-primary-foreground elev-1 ring-1 ring-primary/30"
                 : "text-muted-foreground hover:text-foreground hover:bg-muted/80 bg-muted/30"
@@ -397,7 +414,7 @@ export function NavTabs(props: {
                 {count}
               </span>
             )}
-          </button>
+          </a>
         );
       })}
 
@@ -506,14 +523,25 @@ export function NavTabs(props: {
                     {entry.tabs.map((t) => {
                       const active = props.view === t.id;
                       return (
-                        <button
+                        <a
                           key={t.id}
-                          type="button"
-                          onClick={() => {
+                          href={workspaceViewUrl(t.id)}
+                          aria-current={active ? "page" : undefined}
+                          onClick={(event) => {
+                            if (
+                              event.metaKey ||
+                              event.ctrlKey ||
+                              event.shiftKey ||
+                              event.altKey ||
+                              event.button !== 0
+                            ) {
+                              return;
+                            }
+                            event.preventDefault();
                             props.onChange(t.id);
                             closeDropdown();
                           }}
-                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-left transition-colors ${
+                          className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-left no-underline transition-colors ${
                             active
                               ? "bg-primary text-primary-foreground font-semibold"
                               : "text-muted-foreground hover:text-foreground hover:bg-muted/60"
@@ -532,7 +560,7 @@ export function NavTabs(props: {
                               {t.blurb}
                             </span>
                           </div>
-                        </button>
+                        </a>
                       );
                     })}
                   </div>
