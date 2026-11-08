@@ -263,8 +263,8 @@ mod tests {
     use super::*;
     use crate::lifecycle_jobs::link_kinds;
 
-    fn hit(record_id: &str, text: &str) -> phoenix_storage_surrealdb::recall::RecallHit {
-        phoenix_storage_surrealdb::recall::RecallHit {
+    fn hit(record_id: &str, text: &str) -> crate::storage_backend::recall::RecallHit {
+        crate::storage_backend::recall::RecallHit {
             record_id: record_id.to_string(),
             text: text.to_string(),
             score: 0.9,

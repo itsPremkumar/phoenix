@@ -16,7 +16,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
-use phoenix_storage_surrealdb::SurrealEngine;
+use phoenix_storage_surrealdb as storage_backend;
+use storage_backend::SurrealEngine;
 
 use crate::effects::EffectRow;
 
@@ -68,22 +69,10 @@ impl DurabilityStore {
     }
 
     async fn query_json(&self, statement: &str) -> DurabilityResult<Vec<Value>> {
-        let mut resp = self
-            .engine
-            .db()
-            .query(statement)
+        self.engine
+            .query_with(statement, Vec::new())
             .await
-            .map_err(|e| format!("{e}\n{statement}"))?;
-        let rows: Vec<surrealdb::types::Value> = resp
-            .take(0)
-            .map_err(|e| format!("{e}\n{statement}"))?;
-        let mut parsed = Vec::with_capacity(rows.len());
-        for row in rows {
-            let json = serde_json::to_value(&row)
-                .map_err(|e| format!("failed to serialize row: {e}"))?;
-            parsed.push(json);
-        }
-        Ok(parsed)
+            .map_err(|e| format!("{e}\n{statement}"))
     }
 
     async fn query_typed<T: serde::de::DeserializeOwned>(

@@ -234,7 +234,7 @@ pub async fn run_reconciliation(
 
 /// Map the substrate's reconcile result onto the job's outcome shape.
 fn substrate_outcome(outcome: SubstrateReconcileOutcome, existing: String) -> ReconcileOutcome {
-    use phoenix_storage_surrealdb::memory_substrate::ReconcileMode as SubstrateMode;
+    use crate::storage_backend::memory_substrate::ReconcileMode as SubstrateMode;
     let mode = match outcome.mode {
         SubstrateMode::Uncertainty => ReconcileMode::Uncertainty,
         // The substrate may still supersede (e.g. its own gate routed a
@@ -471,7 +471,7 @@ mod tests {
         {
             let mut state = mock.lock();
             state.reconcile_result = Some(SubstrateReconcileOutcome {
-                mode: phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Uncertainty,
+                mode: crate::storage_backend::memory_substrate::ReconcileMode::Uncertainty,
                 new_record_id: "rec_0002".to_string(),
                 uncertainty_record_id: Some("rec_0003".to_string()),
                 superseded_record_id: None,

@@ -3,7 +3,7 @@
 //! The seven tools mirror the in-process `phoenix-memory` tools
 //! (`memory_remember / recall / context / reflect / forget / upload / inspect`)
 //! but are backed **directly** by
-//! `phoenix_storage_surrealdb::memory_substrate::MemorySubstrate` — one canonical
+//! `storage_backend::memory_substrate::MemorySubstrate` — one canonical
 //! `memory_item` table, pillar/category/tri-temporal stamps, HNSW + BM25 hybrid
 //! recall, `recalled` trace edges and `linked_to` associations.
 //!
@@ -29,7 +29,7 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
-use phoenix_storage_surrealdb::memory_substrate::{
+use phoenix_storage_surrealdb as storage_backend; use storage_backend::memory_substrate::{
     MemorySubstrate, RecallQuery, RememberRequest,
 };
 
@@ -153,7 +153,7 @@ impl State {
     async fn substrate(&self) -> Result<&MemorySubstrate, ErrorData> {
         self.substrate
             .get_or_try_init(|| async {
-                let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+                let engine = storage_backend::engine::SurrealEngine::open_in_memory()
                     .await
                     .map_err(failed)?;
                 let substrate = MemorySubstrate::new(engine);

@@ -525,9 +525,9 @@ impl MemoryBenchmarkService {
     pub async fn run_strategies(
         &self,
         workspace: &str,
-        k: usize,
+        cleanup_after: bool,
     ) -> phoenix_core::Result<crate::StrategyBenchmarkReport> {
-        crate::benchmark::run_strategy_benchmark(&self.0, workspace, k).await
+        crate::benchmark::run_strategy_benchmark(&self.0, workspace, cleanup_after).await
     }
 }
 

@@ -157,7 +157,7 @@ async fn remember_handler(
             .unwrap_or(if pillar == "authoritative" { 0.9 } else { 0.7 })
             .clamp(0.0, 1.0);
         let trust = if pillar == "authoritative" { 0.9 } else { 0.5 };
-        let req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+        let req = crate::storage_backend::memory_substrate::RememberRequest {
             workspace: Some(scope.to_string()),
             content: payload.content.clone(),
             pillar,

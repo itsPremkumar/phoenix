@@ -110,6 +110,7 @@ export type CompanyWorkspaceTab = "overview" | "bots" | "projects" | "board" | "
 export interface CompanyWorkspaceOpenRequest {
   companyId: string;
   nonce: number;
+  destination?: CompanyWorkspaceDestination;
   tab?: CompanyWorkspaceTab;
   projectId?: string;
   roomName?: string;

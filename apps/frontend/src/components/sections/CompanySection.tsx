@@ -298,7 +298,7 @@ export function CompanyWorkspaceRoute({
     kanban: { title: "Board", hint: "Company kanban board, filtered to the selected project when requested." },
     messages: { title: "Messages", hint: "Company group rooms and private bot conversations." },
   };
-  const page = request ? labels[request.destination] : labels.projects;
+  const page = request?.destination ? labels[request.destination] : labels.projects;
   return (
     <Section title={page.title} hint={page.hint}>
       <CompanyWorkspacePanel

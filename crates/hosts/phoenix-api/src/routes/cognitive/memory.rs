@@ -535,9 +535,8 @@ async fn substrate_blackboard_post(
             &owner,
             &section,
             &body.key,
-            &redacted_payload,
+            redacted_payload,
             by_agent,
-            body.ttl_seconds,
         )
         .await
     {
@@ -604,15 +603,20 @@ async fn substrate_parametric_list(
     let owner = state.store.owner_id().to_string();
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
     match substrate
-        .list_parametric_registry(&owner, query.model_name.as_deref(), limit)
+        .list_parametric_registry(&owner, limit)
         .await
     {
-        Ok(entries) => Json(json!({
-            "owner": owner,
-            "count": entries.len(),
-            "entries": entries,
-        }))
-        .into_response(),
+        Ok(mut entries) => {
+            if let Some(model_name) = query.model_name.as_deref() {
+                entries.retain(|entry| entry.model_name.as_deref() == Some(model_name));
+            }
+            Json(json!({
+                "owner": owner,
+                "count": entries.len(),
+                "entries": entries,
+            }))
+            .into_response()
+        }
         Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
     }
 }

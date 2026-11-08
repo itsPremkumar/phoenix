@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use phoenix_storage_surrealdb::MemoryRepository;
+use crate::storage_backend::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
 /// Counts from one owner-scoped lifecycle pass.

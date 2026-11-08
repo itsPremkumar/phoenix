@@ -41,15 +41,15 @@ use serde::{Deserialize, Serialize};
 // ---------------------------------------------------------------------------
 //
 // These re-exports are the single integration point with
-// `phoenix-storage-surrealdb::memory_substrate`. If a name drifts, fix it here
+// `storage_backend::memory_substrate`. If a name drifts, fix it here
 // and in `bridge` — nowhere else in this crate.
 
 /// The substrate's own reconciliation outcome (its `reconcile` writer's result).
 /// Aliased so the reconciler job's [`reconciler::ReconcileOutcome`] stays distinct.
-pub use phoenix_storage_surrealdb::memory_substrate::ReconcileOutcome as SubstrateReconcileOutcome;
+pub use crate::storage_backend::memory_substrate::ReconcileOutcome as SubstrateReconcileOutcome;
 /// The hybrid recall types (`docs/AGENTIC_MEMORY_SURREALDB_PLAN.md` §3), as
 /// implemented by the substrate's recall path.
-pub use phoenix_storage_surrealdb::recall::{RecallHit, RecallWeights};
+pub use crate::storage_backend::recall::{RecallHit, RecallWeights};
 
 // ---------------------------------------------------------------------------
 // The job-facing contract (thin, in-memory projection)
@@ -58,7 +58,7 @@ pub use phoenix_storage_surrealdb::recall::{RecallHit, RecallWeights};
 // The substrate owns the durable rows; these are the shapes the jobs' PURE
 // decision functions and the in-memory test double need. Keeping them local is
 // what makes every job unit-testable without a database. `bridge` is the single
-// place that translates them to/from `phoenix_storage_surrealdb::memory_substrate`
+// place that translates them to/from `crate::storage_backend::memory_substrate`
 // — no job file names the storage types.
 
 /// The five trust streams of the canonical record.
@@ -873,7 +873,7 @@ pub(crate) fn job_request(owner: &str, workspace: &str, content: &str) -> Rememb
 // The engine-backed adapter — the ONE reconciliation point
 // ---------------------------------------------------------------------------
 //
-// Maps `SubstrateApi` onto `phoenix_storage_surrealdb::memory_substrate`'s
+// Maps `SubstrateApi` onto `crate::storage_backend::memory_substrate`'s
 // `MemorySubstrate`. Contract methods call their documented counterpart 1:1.
 // The extension methods call the substrate's same-named capability; where the
 // substrate instance is owner-scoped, the jobs' explicit owner/workspace
@@ -891,12 +891,12 @@ pub mod bridge {
     //! need. No other module may name `phoenix_storage_surrealdb` types.
 
     use async_trait::async_trait;
-    use phoenix_storage_surrealdb::memory_substrate::{
+    use crate::storage_backend::memory_substrate::{
         MemoryRecord as EngineRecord, MemorySubstrate, RecallHit as EngineRecallHit,
         RecallQuery as EngineRecallQuery, RecallWeights as EngineRecallWeights,
         RememberRequest as EngineRequest,
     };
-    use phoenix_storage_surrealdb::recall::RecallHit as LegacyRecallHit;
+    use crate::storage_backend::recall::RecallHit as LegacyRecallHit;
 
     use super::{
         BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryError, MemoryRecord,
@@ -929,7 +929,7 @@ pub mod bridge {
             }
         }
 
-        fn error(error: phoenix_storage_surrealdb::SurrealError) -> MemoryError {
+        fn error(error: crate::storage_backend::SurrealError) -> MemoryError {
             MemoryError::Storage(error.to_string())
         }
 
@@ -1422,7 +1422,7 @@ pub(crate) mod mock {
         /// Every call, in order, as `method:arg` strings.
         pub calls: Vec<String>,
         /// Canned recall results.
-        pub recall_hits: Vec<phoenix_storage_surrealdb::recall::RecallHit>,
+        pub recall_hits: Vec<crate::storage_backend::recall::RecallHit>,
         /// Canned reconcile outcome (defaults to same-stream supersession).
         pub reconcile_result: Option<SubstrateReconcileOutcome>,
         /// Distinct-agent corroboration counters.
@@ -1618,7 +1618,7 @@ pub(crate) mod mock {
             });
             state.log(format!("supersede:{existing_id}->{new_id}"));
             Ok(SubstrateReconcileOutcome {
-                mode: phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Superseded,
+                mode: crate::storage_backend::memory_substrate::ReconcileMode::Superseded,
                 new_record_id: new_id,
                 uncertainty_record_id: None,
                 superseded_record_id: Some(existing_id.to_string()),
@@ -1731,7 +1731,7 @@ pub(crate) mod mock {
         async fn recall(
             &self,
             spec: &RecallSpec,
-        ) -> JobResult<Vec<phoenix_storage_surrealdb::recall::RecallHit>> {
+        ) -> JobResult<Vec<crate::storage_backend::recall::RecallHit>> {
             let mut state = self.lock();
             state.log(format!("recall:{}", spec.query_text));
             Ok(state.recall_hits.clone())

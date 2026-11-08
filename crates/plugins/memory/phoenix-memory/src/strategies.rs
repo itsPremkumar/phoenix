@@ -32,10 +32,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use phoenix_storage_surrealdb::memory_substrate::{
+use crate::storage_backend::memory_substrate::{
     RecallQuery as SubstrateRecallQuery, RecallWeights as SubstrateRecallWeights,
 };
-use phoenix_storage_surrealdb::{HybridRecallHit, HybridRecallQuery, MemoryRepository};
+use crate::storage_backend::{HybridRecallHit, HybridRecallQuery, MemoryRepository};
 
 use crate::service::{Embedder, MemoryService, SearchHit};
 use crate::types::MemoryType;
@@ -608,7 +608,7 @@ pub fn query_to_substrate(query: &RecallQuery) -> HybridRecallQuery {
     substrate.workspace = query.workspace.clone();
     substrate.project = query.project.clone();
     substrate.limit = query.limit;
-    substrate.weights = phoenix_storage_surrealdb::HybridRecallWeights {
+    substrate.weights = crate::storage_backend::HybridRecallWeights {
         vector: query.weights.vector,
         text: query.weights.text,
         graph: query.weights.graph,

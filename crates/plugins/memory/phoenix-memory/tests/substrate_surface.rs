@@ -14,10 +14,10 @@ use phoenix_plugin_sdk::PhoenixTool;
 use serde_json::json;
 
 async fn surreal_service(owner: &str) -> MemoryService {
-    let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+    let engine = phoenix_memory::storage_backend::engine::SurrealEngine::open_in_memory()
         .await
         .expect("open in-memory SurrealDB engine");
-    let store = Arc::new(phoenix_storage_surrealdb::SurrealMemoryStore::new(engine));
+    let store = Arc::new(phoenix_memory::storage_backend::SurrealMemoryStore::new(engine));
     store
         .substrate()
         .apply_schema()

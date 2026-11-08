@@ -1729,6 +1729,7 @@ fn spawn_memory_lifecycle(
         config.memory.maintenance_owners.clone()
     };
     spawn_supervised("memory-substrate-lifecycle", shutdown.clone(), move || {
+        let repository = repository.clone();
         let workspace = workspace.clone();
         let owners = owners.clone();
         let shutdown = shutdown.clone();
@@ -1755,11 +1756,14 @@ fn spawn_memory_lifecycle(
                                     workspace = %workspace,
                                     owner = %owner,
                                     merged = report.dream.duplicates_merged,
-                                    forgotten = report.dream.forgetting.forgotten,
+                                    forgotten = report.forgetting.forgotten,
                                     summaries_rebuilt = report.dream.summaries_rebuilt,
                                     beliefs = report.consolidation.beliefs_written,
                                     elaborated = report.elaborated_records,
                                     reflection_candidates = report.reflection_candidates,
+                                    reflections_committed = report.reflections_committed,
+                                    due_intentions = report.due_intentions,
+                                    open_uncertainties = report.open_uncertainties,
                                     "substrate memory lifecycle pass completed"
                                 ),
                                 Err(error) => tracing::warn!(%error, workspace = %workspace, owner = %owner, "substrate memory lifecycle pass failed"),

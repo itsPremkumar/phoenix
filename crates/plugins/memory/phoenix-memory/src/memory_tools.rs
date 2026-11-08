@@ -198,7 +198,7 @@ pub struct RememberArgs {
     #[serde(default, deserialize_with = "null_as_default")]
     pub steps: Option<Vec<Value>>,
     #[serde(default, deserialize_with = "null_as_default")]
-    pub spatial: Option<phoenix_storage_surrealdb::memory_substrate::SpatialPayload>,
+    pub spatial: Option<crate::storage_backend::memory_substrate::SpatialPayload>,
 }
 
 /// Arguments of `memory_recall`.
@@ -402,7 +402,7 @@ impl PhoenixTool for MemoryRememberTool {
             if resolved_pillar == "authoritative" {
                 tags.push("pillar:authoritative".to_string());
             }
-            let sub_request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+            let sub_request = crate::storage_backend::memory_substrate::RememberRequest {
                 workspace: Some(TOOL_SCOPE.to_string()),
                 content: args.content.clone(),
                 pillar: resolved_pillar.to_string(),
@@ -419,7 +419,7 @@ impl PhoenixTool for MemoryRememberTool {
                 confidence,
                 trust,
                 tags,
-                ..phoenix_storage_surrealdb::memory_substrate::RememberRequest::default()
+                ..crate::storage_backend::memory_substrate::RememberRequest::default()
             };
             if canonical_category == "context" {
                 let thread_key = about.unwrap_or("default");
@@ -1189,7 +1189,7 @@ impl PhoenixTool for MemoryUploadTool {
             return ToolOutput::error(error);
         }
         if self.service.substrate().is_some() {
-            let sub_request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+            let sub_request = crate::storage_backend::memory_substrate::RememberRequest {
                 workspace: Some(TOOL_SCOPE.to_string()),
                 content: args.content.clone(),
                 summary: Some(args.title.clone()),
@@ -1200,7 +1200,7 @@ impl PhoenixTool for MemoryUploadTool {
                 tags: vec!["pillar:authoritative".to_string()],
                 confidence: 0.9,
                 trust: 0.9,
-                ..phoenix_storage_surrealdb::memory_substrate::RememberRequest::default()
+                ..crate::storage_backend::memory_substrate::RememberRequest::default()
             };
             return match self
                 .service
@@ -1517,7 +1517,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("m.db");
         let store =
-            Arc::new(phoenix_storage_surrealdb::compat::store::Store::new(&path).expect("store"));
+            Arc::new(crate::storage_backend::compat::store::Store::new(&path).expect("store"));
         MemoryService::new(store)
     }
 
