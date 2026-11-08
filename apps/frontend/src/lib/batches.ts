@@ -23,6 +23,8 @@ export interface BatchItem {
   id: string;
   status: string;
   label: string;
+  resultPreview: string;
+  error: string;
 }
 
 export async function batchItems(threadId: string, batchId: string): Promise<BatchItem[]> {
@@ -33,6 +35,8 @@ export async function batchItems(threadId: string, batchId: string): Promise<Bat
     id: String(pick(it, ["id", "item_id"], `item-${i}`)),
     status: String(pick(it, ["status", "state"], "unknown")),
     label: String(pick(it, ["label", "title", "objective"], "")),
+    resultPreview: String(pick(it, ["result_preview"], "")),
+    error: String(pick(it, ["error"], "")).slice(0, 500),
   }));
 }
 

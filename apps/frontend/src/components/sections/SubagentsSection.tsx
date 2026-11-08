@@ -921,18 +921,16 @@ function BatchesBlock(props: {
                       </p>
                     ) : (
                       items[b.id].map((it) => (
-                        <div
-                          key={it.id}
-                          className="flex items-center gap-2 rounded-lg bg-muted/40 px-2.5 py-1.5"
-                        >
-                          <span className="text-[11px] flex-1 min-w-0 truncate">
-                            {it.label || it.id || "(unnamed item)"}
-                          </span>
-                          <Badge tone={batchItemStatusTone(it.status)}>
-                            {it.status || "status not reported"}
-                          </Badge>
-                          {(it.status === "failed" || it.status === "error") &&
-                            props.threadId && (
+                        <div key={it.id} className="rounded-lg bg-muted/40 px-2.5 py-1.5">
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] flex-1 min-w-0 truncate">
+                              {it.label || it.id || "(unnamed item)"}
+                            </span>
+                            <Badge tone={batchItemStatusTone(it.status)}>
+                              {it.status || "status not reported"}
+                            </Badge>
+                            {(it.status === "failed" || it.status === "error") &&
+                              props.threadId && (
                               <button
                                 type="button"
                                 onClick={() =>
@@ -962,7 +960,18 @@ function BatchesBlock(props: {
                                   aria-hidden="true"
                                 />
                               </button>
-                            )}
+                              )}
+                          </div>
+                          {it.resultPreview && (
+                            <p className="mt-1 whitespace-pre-wrap break-words text-[10px] text-muted-foreground">
+                              {it.resultPreview}
+                            </p>
+                          )}
+                          {it.error && (
+                            <p role="status" className="mt-1 break-words text-[10px] text-destructive">
+                              {it.error}
+                            </p>
+                          )}
                         </div>
                       ))
                     )}
