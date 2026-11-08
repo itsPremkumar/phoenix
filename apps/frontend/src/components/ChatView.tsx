@@ -921,9 +921,14 @@ export default function ChatView({
     setView("company");
   };
   const openEmployeeBot = (handle: string) => {
-    // Employee profile actions use the canonical Bots detail route so the URL
-    // can be bookmarked/shared and opens the same profile as the Bots list.
-    window.location.assign(`/bots/${encodeURIComponent(handle)}`);
+    const bot = bots.find((candidate) => candidate.name.toLowerCase() === handle.toLowerCase());
+    if (!bot) {
+      setNotice(`Bot profile ${handle} is not present in the roster`);
+      return;
+    }
+    setBotsTab("profiles");
+    setInspectedBot(bot);
+    setView("bots");
   };
   /**
    * A `?project=` query opens that project's full read.
@@ -942,8 +947,8 @@ export default function ChatView({
    * so reloading or copying the link lands on the same project again.
    */
   useEffect(() => {
+    const projectId = new URLSearchParams(window.location.search).get("project");
     const params = new URLSearchParams(window.location.search);
-    const projectId = params.get("project");
     const companyId = params.get("company");
     if (projectId) openProjectDetails(projectId);
     else if (companyId) {

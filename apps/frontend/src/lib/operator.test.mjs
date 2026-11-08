@@ -73,7 +73,7 @@ test("the greeting says 'Welcome back' only when a previous session is real", ()
   const named = operatorIdentity("Ada");
 
   // First run: no "back". This is the copy the old build got wrong.
-  assert.equal(landingGreeting(anon, false), "Welcome to Alpha!");
+  assert.equal(landingGreeting(anon, false), "Welcome to Phoenix!");
   assert.equal(landingGreeting(named, false), "Welcome, Ada!");
 
   // Returning is caller-supplied; when true it is honest in both name states.

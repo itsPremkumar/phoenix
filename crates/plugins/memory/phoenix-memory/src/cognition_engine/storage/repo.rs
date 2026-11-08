@@ -117,7 +117,7 @@ cognition_rows! {
         kind: String,
         display_name: Option<String>,
         summary: String,
-        facts: String,
+        facts: serde_json::Value,
         version: i64,
         source_refs: Vec<String>,
         created_at: Datetime,
@@ -877,7 +877,7 @@ impl CognitionRepo {
         owner: &OwnerScope,
         profile: &ProfileRecord,
     ) -> CognitionResult<()> {
-        let facts = serde_json::to_string(&profile.facts)
+        let facts_value = serde_json::to_value(&profile.facts)
             .map_err(|error| CognitionError::Record(error.to_string()))?;
         self.engine
             .execute_with(
@@ -890,7 +890,7 @@ impl CognitionRepo {
                         value(RecordId::new(MEMORY_PROFILE_TABLE, profile.record_id.clone())),
                     ),
                     ("summary", value(profile.summary.clone())),
-                    ("facts", value(facts)),
+                    ("facts", value(facts_value)),
                     ("sources", value(profile.source_refs.clone())),
                     ("now", value(now_datetime())),
                     ("owner", value(owner.owner_id.clone())),
@@ -1819,13 +1819,18 @@ fn fact_from_row(row: FactRow) -> FactRecord {
 }
 
 fn profile_from_row(row: ProfileRow) -> ProfileRecord {
+    let facts = match row.facts {
+        serde_json::Value::Array(_) => serde_json::from_value(row.facts).unwrap_or_default(),
+        serde_json::Value::String(ref s) => serde_json::from_str(s).unwrap_or_default(),
+        _ => Vec::new(),
+    };
     ProfileRecord {
         record_id: row.record_id,
         subject: row.subject,
         kind: ProfileKind::parse(&row.kind).unwrap_or(ProfileKind::User),
         display_name: row.display_name,
         summary: row.summary,
-        facts: serde_json::from_str(&row.facts).unwrap_or_default(),
+        facts,
         version: row.version,
         source_refs: row.source_refs,
         updated_at: row.updated_at.to_string(),

@@ -647,7 +647,17 @@ async fn connect_with_retry(endpoint: &crate::config::SurrealEndpoint) -> Surrea
 async fn open_once(endpoint: &crate::config::SurrealEndpoint) -> Result<Db, surrealdb::Error> {
     use surrealdb::engine::any::connect;
 
-    connect(endpoint.as_url()).await
+    let mut opt_config = surrealdb::opt::Config::new();
+    for (k, v) in std::env::vars() {
+        if let Some(key) = k.strip_prefix("SURREAL_") {
+            let key = key.to_ascii_lowercase();
+            if key != "bucket_folder_allowlist" {
+                opt_config = opt_config.datastore_option(key, v);
+            }
+        }
+    }
+
+    connect((endpoint.as_url(), opt_config)).await
 }
 
 /// Exponential backoff with a ceiling, so a long outage settles at one probe per second.

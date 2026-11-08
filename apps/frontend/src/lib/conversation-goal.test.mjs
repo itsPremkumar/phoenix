@@ -202,7 +202,7 @@ test("the persistent goal strip opens full details and labels evaluator output h
   assert.match(panelSource, /Goal satisfaction has not been measured/);
   assert.match(panelSource, /last_evaluation\.evaluated_at/);
   assert.match(panelSource, /last_evaluation\.run_id/);
-  assert.match(panelSource, /does not mean Alpha is continuously working or guaranteed to run for years/);
+  assert.match(panelSource, /does not mean Phoenix is continuously working or guaranteed to run for years/);
 });
 
 test("goal save does not promote a successful empty Gateway response into an active goal", async () => {

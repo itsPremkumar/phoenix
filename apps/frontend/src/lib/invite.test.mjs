@@ -48,7 +48,7 @@ test("an address-only invite parses but is reported as not redeemable, with the 
 });
 
 test("a non-invite paste is refused as such rather than as a field error", () => {
-  assert.throws(() => invite.parseInvite("hello world"), /does not look like an Alpha connection string/);
+  assert.throws(() => invite.parseInvite("hello world"), /does not look like a Phoenix connection string/);
 });
 
 test("an unknown version is refused and names the field", () => {

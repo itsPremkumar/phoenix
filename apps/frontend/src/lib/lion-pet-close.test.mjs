@@ -19,7 +19,7 @@ const style = read("../components/lion-pet/lion-pet.css");
 
 test("the pet renders its own close control", () => {
   assert.match(component, /className="lion-pet-close-button"/);
-  assert.match(component, /aria-label="Hide the Alpha lion companion"/);
+  assert.match(component, /aria-label="Hide the Phoenix lion companion"/);
 });
 
 test("closing the pet goes through the existing hide path", () => {
@@ -86,7 +86,7 @@ test("the close control meets the target-size floor and is reachable by keyboard
 
 test("hiding the pet still leaves a way to bring it back", () => {
   // A close control with no restore path would be a one-way door.
-  assert.match(component, /aria-label="Show Alpha lion companion"/);
+  assert.match(component, /aria-label="Show Phoenix lion companion"/);
 });
 
 test("the settings hint no longer sits under the close control", () => {

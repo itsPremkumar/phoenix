@@ -65,7 +65,7 @@ test("the view has a render branch", () => {
 });
 
 test("the tab is labelled for the cross-installation surface", () => {
-  assert.match(nav, /label: "External Alpha"/);
+  assert.match(nav, /label: "External Phoenix"/);
 });
 
 test("the section is exported both ways ChatView consumes it", () => {
