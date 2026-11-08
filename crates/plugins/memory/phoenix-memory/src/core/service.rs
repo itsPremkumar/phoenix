@@ -2153,7 +2153,10 @@ impl MemoryService {
         Ok(counts
             .into_iter()
             .filter_map(|(kind, count)| {
-                let memory_type = MemoryType::parse(&kind).unwrap_or(MemoryType::Note);
+                let Some(memory_type) = MemoryType::parse(&kind) else {
+                    tracing::warn!(memory_type = %kind, "memory overview skipped an unsupported type");
+                    return None;
+                };
                 self.retrieval_enabled(memory_type)
                     .then_some((memory_type, count))
             })

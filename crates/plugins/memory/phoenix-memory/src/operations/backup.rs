@@ -137,8 +137,7 @@ pub async fn import(service: &MemoryService, backup: &MemoryBackup) -> Result<Re
     let scope = backup.scope.clone();
 
     for record in &backup.records {
-        let memory_type =
-            MemoryType::parse(&record.memory_type.as_str()).unwrap_or(MemoryType::Note);
+        let memory_type = record.memory_type;
         // The restored record keeps its identifier so the graph edges still point at
         // the right thing.
         let request = crate::service::MemoryWrite {

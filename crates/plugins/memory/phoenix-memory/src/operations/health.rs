@@ -96,23 +96,35 @@ pub async fn report(service: &MemoryService, scope: &str) -> Result<MemoryHealth
 
     // The decay of a type is measured against its own rate, so the report says how
     // much of each kind of memory has faded rather than one blended number.
+    let mut unknown_types = Vec::new();
     let decay: Vec<DecayProfile> = ages
         .iter()
-        .map(|age| {
-            let memory_type = MemoryType::parse(&age.kind).unwrap_or(MemoryType::Note);
+        .filter_map(|age| {
+            let Some(memory_type) = MemoryType::parse(&age.kind) else {
+                unknown_types.push(age.kind.clone());
+                return None;
+            };
             let daily_rate = daily_decay_rate(memory_type);
             let factor = (-daily_rate * age.average_age_days).exp().clamp(0.0, 1.0);
-            DecayProfile {
+            Some(DecayProfile {
                 memory_type: age.kind.clone(),
                 count: age.count,
                 average_age_days: age.average_age_days,
                 daily_rate,
                 surviving_salience: factor,
-            }
+            })
         })
         .collect();
 
     let mut issues = Vec::new();
+    unknown_types.sort();
+    unknown_types.dedup();
+    if !unknown_types.is_empty() {
+        issues.push(format!(
+            "memory records contain unsupported type values: {}",
+            unknown_types.join(", ")
+        ));
+    }
     if counters.missing_from_index > 0 {
         issues.push(format!(
             "{} live records are missing from the full-text index and cannot be found by keyword",
