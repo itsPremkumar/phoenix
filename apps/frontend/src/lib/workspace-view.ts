@@ -188,3 +188,12 @@ export function companyViewUrl(companyId: string, panel?: string): string {
     panel ? { company: companyId, panel } : { company: companyId },
   );
 }
+
+/**
+ * The bot detail page route. This is a real route (`/bots/:name`), not a
+ * workspace view, so company employee links can send the operator to the full
+ * read-only profile page instead of the in-workspace quick panel.
+ */
+export function botDetailUrl(handle: string): string {
+  return `/bots/${encodeURIComponent(handle)}`;
+}

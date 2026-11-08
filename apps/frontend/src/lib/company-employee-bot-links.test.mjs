@@ -14,6 +14,11 @@ test("each company employee links to the canonical bot profile, when present", (
   assert.match(company, /roster\.missing_profiles\.some\(/);
   assert.match(company, /This employee has no bot profile in the registry yet\./);
   assert.match(chat, /onOpenEmployeeBot=\{openEmployeeBot\}/);
+  // The employee handle is itself a link to the real bot detail route
+  // (`/bots/:name`), so "view full details" is a shareable URL redirect, not
+  // just an in-workspace jump.
+  assert.match(company, /botDetailUrl\(e\.agent_handle\)/);
+  assert.match(company, /href=\{botDetailUrl\(e\.agent_handle\)\}/);
 });
 
 test("the company link opens the existing profile in the shared Bots workspace", () => {

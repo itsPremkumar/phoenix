@@ -43,6 +43,8 @@ import {
 import { Section, Btn, Badge, EmptyState, ErrorBox, Field, Notice, inputCls } from "@/components/ui";
 import { serverReason } from "@/lib/server-reasons";
 import * as api from "@/lib/company";
+import { botDetailUrl } from "@/lib/workspace-view";
+import Link from "@/components/Link";
 import type { CompanySummary, Overview, TickRecord } from "@/lib/company";
 import type {
   CompanyWorkspaceDestination,
@@ -683,7 +685,21 @@ function WorkforcePanel({
             <div key={e.employment_id} className="rounded-xl border border-border/60 bg-card/40 p-3 flex items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="text-xs font-semibold flex items-center gap-1.5">
-                  {e.agent_handle}
+                  {roster.missing_profiles.some(
+                    (handle) => handle.toLowerCase() === e.agent_handle.toLowerCase(),
+                  ) ? (
+                    <span title="This employee has no bot profile in the registry yet.">
+                      {e.agent_handle}
+                    </span>
+                  ) : (
+                    <Link
+                      href={botDetailUrl(e.agent_handle)}
+                      className="text-primary hover:underline"
+                      title={`Open ${e.agent_handle}'s full bot profile`}
+                    >
+                      {e.agent_handle}
+                    </Link>
+                  )}
                   <Badge tone={e.status === "active" ? "green" : e.status === "terminated" ? "gray" : "amber"}>
                     {e.employment_type}
                   </Badge>

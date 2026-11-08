@@ -99,6 +99,11 @@ test("the shared target builders spell the keys the resolver reads", () => {
   );
 });
 
+test("the bot detail page link is real route, not a view param", () => {
+  assert.equal(view.botDetailUrl("data-lead"), "/bots/data-lead");
+  assert.equal(view.botDetailUrl("a/b c"), "/bots/a%2Fb%20c");
+});
+
 // ------------------------------------------------ the wiring, pinned in source
 
 const CHAT = read("../components/ChatView.tsx");
