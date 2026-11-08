@@ -1145,8 +1145,10 @@ fn evaluate_batch_acceptance_records(
         });
     }
 
-    let exact_text =
-        regex::Regex::new(r#"(?is)(?:exactly|exact(?:\s+text)?\s+of)\s+([\"'`])(.+?)\1"#).ok()?;
+    let exact_text = regex::Regex::new(
+        r#"(?is)(?:exactly|exact(?:\s+text)?\s+of)\s+(?:`([^`]+)`|"([^"]+)"|'([^']+)')"#,
+    )
+    .ok()?;
     let artifact = regex::Regex::new(
         r#"(?i)\bfile\s+artifact\s+(?:at|path\s+is)\s+[`\"']([^`\"']+)[`\"']\s+(?:exists|is\s+present)\s+and\s+(?:is\s+)?non-empty\b"#,
     )
@@ -1160,7 +1162,11 @@ fn evaluate_batch_acceptance_records(
         } else if lowered.contains("file") && lowered.contains("read") && lowered.contains("exact")
         {
             let captures = exact_text.captures(criterion)?;
-            let expected = captures.get(2)?.as_str();
+            let expected = captures
+                .get(1)
+                .or_else(|| captures.get(2))
+                .or_else(|| captures.get(3))?
+                .as_str();
             if expected.is_empty() || expected.len() > 16_384 {
                 return None;
             }
@@ -2953,6 +2959,13 @@ mod tests {
             result["criteria"][0]["evidence_kind"],
             "exact_text_readback"
         );
+
+        for criterion in ["Read file exactly \"hello\"", "Read file exactly 'hello'"] {
+            let (messages, events) = readback_evidence("hello", false);
+            let result = evaluate_batch_acceptance_records(&[criterion], &messages, &events)
+                .expect("supported quote delimiters should parse");
+            assert_eq!(result["status"], "met", "criterion: {criterion}");
+        }
 
         let (messages, events) = readback_evidence("different", false);
         let result =

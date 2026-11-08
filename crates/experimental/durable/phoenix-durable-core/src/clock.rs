@@ -89,7 +89,9 @@ impl DeterministicClock {
             due
         };
         for notify in due {
-            notify.notify_waiters();
+            // Each sleeper owns one Notify and has one waiter. `notify_one`
+            // retains a permit if the sleep future has not been polled yet.
+            notify.notify_one();
         }
     }
 }
@@ -112,16 +114,37 @@ impl Clock for DeterministicClock {
         };
         Box::pin(async move {
             if let Some(notify) = notify {
-                // The clock owns the Notify too; a lost wakeup is impossible
-                // because `advance` only removes sleepers after notifying them.
-                loop {
-                    notify.notified().await;
-                    // Re-check: the sleeper was removed when notified, and the
-                    // registration Arc keeps the wait alive even if the clock
-                    // itself is dropped.
-                    break;
-                }
+                // `notify_one` stores a permit when advance happened before this
+                // future was polled, so this cannot lose an early advance.
+                notify.notified().await;
             }
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Clock, DeterministicClock};
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn an_advance_before_the_sleep_future_is_polled_is_not_lost() {
+        let clock = DeterministicClock::new();
+        let sleep = clock.sleep_until(10);
+
+        clock.advance(10);
+
+        tokio::time::timeout(Duration::from_secs(1), sleep)
+            .await
+            .expect("advance should leave a notification permit for the sleeper");
+    }
+
+    #[tokio::test]
+    async fn sleeping_until_an_already_due_time_returns_immediately() {
+        let clock = DeterministicClock::start_at(10);
+
+        tokio::time::timeout(Duration::from_secs(1), clock.sleep_until(10))
+            .await
+            .expect("already-due sleep should not register a waiter");
     }
 }
