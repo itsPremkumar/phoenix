@@ -21,19 +21,24 @@ gone), Vite + React 19 + TypeScript frontend.
 ## 2. Where Bun fits (frontend toolchain only)
 
 Bun is a JS runtime + package manager + bundler + test runner. In Phoenix it
-can replace **tooling**, not infrastructure:
+can replace **tooling**, not infrastructure. Every JS entry point in the repo
+(`apps/frontend/package.json`, root `scripts/*.mjs`, Playwright) is listed
+below with the benefit level.
 
-| Today | Replace with Bun? | Why |
-|---|---|---|
-| `node` for scripts (`pnpm run …`) | ✅ yes — `bun run …` | faster startup; still runs your package.json scripts |
-| `pnpm` installer | ✅ optional — `bun install` | faster installs; pnpm is fine too, keep one |
-| `node --test` | ✅ optional — `bun test` | same test files work; faster, nicer output |
-| `npx tsc` typecheck | ✅ `bunx tsc` | just execution speed |
-| Vite dev server | ⚠️ no | Vite (esbuild) already fast; Bun.Serve is not a drop-in dev server |
-| Rust backend / axum | ❌ no | Bun cannot run Rust crates |
-| SurrealDB | ❌ no | database engine, not a JS concern |
-| Tauri | ❌ no | Tauri is Rust + WebView; Bun doesn't participate |
-| `phoenix-cron` / automations | ❌ no | jobs must live in Rust so they survive restarts and stay audited |
+| # | Place today | Bun swap | Benefit | Verdict |
+|---|---|---|---|---|
+| 1 | `node --test src/lib/*.test.mjs` (+ `test:branding`, `test:extra`, `test:phoenix`) | `bun test …` | ~2–3× faster test wall-clock; same test files; nicer output | ✅ try first — lowest risk, real gain |
+| 2 | `pnpm run dev/build/preview` (Vite) | `bun run …` | faster CLI startup; Vite itself unchanged | ✅ fine |
+| 3 | `typecheck: tsc --noEmit` | `bunx tsc` | slightly faster spawn | ✅ fine |
+| 4 | `pnpm` install | `bun install` | faster cold install; changes lockfile to `bun.lockb`; needs CI parity | ⚠️ optional — pnpm already fast |
+| 5 | root `scripts/*.mjs` (verify-production, package-production, frontend-artifact, surrealdb-audit, …) | `bun <file>.mjs` | faster startup; mostly drop-in | ⚠️ verify each script; keep `node` fallback |
+| 6 | `test:e2e` Playwright | `bunx playwright test` | works, but Playwright still needs its Node-based runner/browsers | ⚠️ can keep Node |
+| 7 | `coverage:phoenix` (node scripts/…) | `bun` | same as #5 | ⚠️ |
+| 8 | `npx` one-shot tools | `bunx` | faster | ✅ |
+
+**What Bun cannot replace:** Rust backend (axum/tokio), SurrealDB, Tauri
+desktop, Cargo build/test, and the Rust-side scheduler (`phoenix-cron`,
+automations). No benefit there — that code isn't JS.
 
 **Rule of thumb:** Bun replaces JavaScript-side execution, never Rust-side
 concerns. If it runs on the server/backend, keep it in Rust.
