@@ -35,6 +35,28 @@ A user can describe work in Phoenix's UI, see the agent plan and current state, 
 - Start Phoenix locally and capture reproducible baseline flows and failures.
 - **Gate:** every user-facing capability is classified as verified working, degraded, disabled, placeholder, or unknown; one canonical owner is identified per durable domain.
 
+#### Initial checkout evidence snapshot
+
+This is a source inventory, not a runtime acceptance report. “Partial” means the checkout contains relevant implementation paths, while full UI-to-provider-to-durable-state behavior has not yet been demonstrated. No end-to-end capability is marked verified by this snapshot.
+
+| Capability family | Current classification | Source evidence inspected so far | Evidence still required |
+|---|---|---|---|
+| Chat task intake and live result | Partial | `ChatView.tsx` sends an idempotent `POST /threads/{id}/runs/stream`; API mounts thread run routes; `phoenix-agent::runs_surface` replays owner-scoped durable run events; frontend parser/reconnect tests include a captured live stream fixture. | Start the configured app, submit from UI, prove auth/provider/tool path and durable result, then cancel/fail/restart and recover from the UI. |
+| Run event reconnect | Partial; transient read failure fix in progress | Frontend reconnects by `Last-Event-ID`; the server's transient `list_events_after` error used to emit a fatal SSE `error` event despite saying to reconnect. | Pass the backend stream regression test, then force a real event-store interruption and demonstrate same-run UI recovery. |
+| Web research and browser | Partial | Browser plugin crate and browser API routes exist; tool and search implementation crates are present in the workspace. | Trace selection/grants through the composed runtime, configure real provider/browser, test citations, egress/injection controls, denial, timeout, and UI result. |
+| Code, filesystem, terminal | Partial | Dedicated code-mode, patch, filesystem, shell and execution crates exist. | Prove actual selected workspace/sandbox, approvals, diff visibility, command/test evidence, cancellation, and denied unsafe operations from the UI. |
+| Multi-agent / team collaboration | Partial | Chat has swarm mode; the UI includes `SwarmRunBoard`; API exposes workforce and swarm lifecycle routes. | Test concurrent leases, real-time updates/replay, worker restart, edit conflict handling, review and user-approved integration. |
+| Durable long-running projects | Partial | Run repositories and event replay, workflows, tasks, goals, swarms and restart recovery paths exist. | Verify the user-facing create/pause/resume/cancel path survives process restart without duplicate side effects. |
+| Memory and personalization | Partial | Current baseline and gaps are detailed in `AGENTIC_MEMORY_COMPLETE_IMPLEMENTATION_PLAN.md`; memory storage/service/API/tool paths are being changed in the worktree. | Complete the type-by-type call-path and privacy matrix; run embedded SurrealKV restart, owner-isolation, forget/export and retrieval evaluations. |
+| Graph / code graph / GraphRAG | Partial | Graph engine, code graph and code intelligence crates are present. | Verify canonical storage ownership, graph build/query paths, provenance, bounds, rebuild and cross-owner isolation in a real task. |
+| Learning and skill evolution | Partial | Learning/evolution/harness crates are present. | Prove outcome capture → evaluated proposal → approval → versioned behavior → rollback; measure quality and safety against fixtures. |
+| Always-on, proactive and self-healing | Partial | Scheduler, jobs, proactive and supervisor crates are present; memory lifecycle runner work is active. | Start service mode; induce crash/provider/database faults; verify durable scheduling, safe bounded recovery, readiness UI and operator controls. |
+| Business operations and integrations | Unknown end-to-end | Company/work/project/channel and integration crates/routes exist in the workspace. | Inventory each advertised provider and verify a configured test account, grants, approval, confirmed result and disabled/unconfigured UI state. |
+
+Keep this table updated as each runtime path is traced. Promote a capability to verified only after its row's evidence includes the real configured UI path and its relevant failure/recovery cases.
+
+**Local runtime observation (2026-11-08):** the frontend was listening at `127.0.0.1:3000`; `GET http://127.0.0.1:8181/api/health` returned HTTP 200 with `{"status":"ok","version":"0.1.0"}`; the Phoenix dashboard showed the Gateway online, but also showed `0/1` model providers healthy, one not probed, and zero eligible providers. Therefore a model-backed UI task was not submitted and task completion is not verified. Browser interaction stopped after the window reported active user input. Configure/probe a provider and repeat the UI run scenario when the browser is available.
+
 ### 1. UI task-to-result vertical slice
 
 - Submit a small prompt from the UI; authenticate and authorize it; create a durable run with task ID; stream state; cancel it; recover status after restart; render final output and evidence.

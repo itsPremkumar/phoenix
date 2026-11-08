@@ -1405,9 +1405,18 @@ mod tests {
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
 
-        assert!(body.contains("retry: 500"), "stream must tell the client when to rejoin: {body:?}");
-        assert!(!body.contains("event: error"), "a temporary repository read failure is not a failed run: {body:?}");
-        assert!(!body.contains("simulated transient"), "internal storage errors must not leak into SSE: {body:?}");
+        assert!(
+            body.contains("retry: 500"),
+            "stream must tell the client when to rejoin: {body:?}"
+        );
+        assert!(
+            !body.contains("event: error"),
+            "a temporary repository read failure is not a failed run: {body:?}"
+        );
+        assert!(
+            !body.contains("simulated transient"),
+            "internal storage errors must not leak into SSE: {body:?}"
+        );
     }
 
     #[tokio::test]

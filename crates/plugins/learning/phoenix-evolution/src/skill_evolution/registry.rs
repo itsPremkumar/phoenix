@@ -1,24 +1,28 @@
 use std::{
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
 };
 
 use chrono::{DateTime, Utc};
-use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+use phoenix_storage_surrealdb::engine::{value, Param, SurrealEngine};
+use phoenix_storage_surrealdb::{SurrealConfig, SurrealEndpoint, SurrealRepositories};
+
 use crate::skill_evolution::MetricScore;
 
 #[derive(Debug, Error)]
 pub enum RegistryError {
-    #[error("SQLite error: {0}")]
-    Sql(#[from] rusqlite::Error),
+    #[error("database error: {0}")]
+    Store(String),
     #[error("candidate `{0}` was not found")]
     CandidateNotFound(String),
+    #[error("run `{0}` was not found")]
+    RunNotFound(String),
     #[error("database error: {0}")]
     Io(#[from] std::io::Error),
     #[error("serialization error: {0}")]
@@ -53,70 +57,140 @@ pub struct CandidateRecord {
     pub created_at: DateTime<Utc>,
 }
 
+#[derive(Deserialize)]
+struct RunRow {
+    id: String,
+    target: String,
+    status: String,
+    created_at: String,
+    report_json: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CandidateRow {
+    id: String,
+    run_id: String,
+    target: String,
+    content: String,
+    sha256: String,
+    baseline_sha256: String,
+    score_json: String,
+    feedback: String,
+    approved: bool,
+    promoted: bool,
+    created_at: String,
+}
+
+impl RunRow {
+    fn into_record(self) -> Result<RunRecord, RegistryError> {
+        Ok(RunRecord {
+            id: self.id,
+            target: self.target,
+            status: self.status,
+            created_at: parse_stamp(&self.created_at)?,
+            report_json: self.report_json,
+        })
+    }
+}
+
+impl CandidateRow {
+    fn into_record(self) -> Result<CandidateRecord, RegistryError> {
+        Ok(CandidateRecord {
+            id: self.id,
+            run_id: self.run_id,
+            target: self.target,
+            content: self.content,
+            sha256: self.sha256,
+            baseline_sha256: self.baseline_sha256,
+            score: serde_json::from_str(&self.score_json)?,
+            feedback: self.feedback,
+            approved: self.approved,
+            promoted: self.promoted,
+            created_at: parse_stamp(&self.created_at)?,
+        })
+    }
+}
+
+fn parse_stamp(stamp: &str) -> Result<DateTime<Utc>, RegistryError> {
+    DateTime::parse_from_rfc3339(stamp)
+        .map(|dt| dt.with_timezone(&Utc))
+        .map_err(|e| RegistryError::Store(e.to_string()))
+}
+
 #[derive(Clone)]
 pub struct EvolutionRegistry {
-    path: Arc<PathBuf>,
+    engine: Arc<SurrealEngine>,
     gate: Arc<Mutex<()>>,
 }
 
 impl EvolutionRegistry {
-    pub fn open(path: impl AsRef<Path>) -> Result<Self, RegistryError> {
-        let path = path.as_ref().to_path_buf();
-        if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            std::fs::create_dir_all(parent)?;
-        }
-        let conn = Connection::open(&path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-        conn.execute_batch("CREATE TABLE IF NOT EXISTS evolution_runs (
-            id TEXT PRIMARY KEY, target TEXT NOT NULL, status TEXT NOT NULL,
-            created_at TEXT NOT NULL, report_json TEXT
-        );
-        CREATE TABLE IF NOT EXISTS evolution_candidates (
-            id TEXT PRIMARY KEY, run_id TEXT NOT NULL REFERENCES evolution_runs(id),
-            target TEXT NOT NULL, content TEXT NOT NULL, sha256 TEXT NOT NULL,
-            score_json TEXT NOT NULL, feedback TEXT NOT NULL,
-            approved INTEGER NOT NULL DEFAULT 0, promoted INTEGER NOT NULL DEFAULT 0,
-            baseline_sha256 TEXT NOT NULL DEFAULT '', previous_content TEXT,
-            created_at TEXT NOT NULL
-        );
-        CREATE INDEX IF NOT EXISTS evolution_candidates_target ON evolution_candidates(target, created_at);
-        CREATE TRIGGER IF NOT EXISTS evolution_candidate_immutable_fields
-        BEFORE UPDATE OF run_id, target, content, sha256, score_json, feedback, baseline_sha256, created_at
-        ON evolution_candidates BEGIN SELECT RAISE(ABORT, 'evolution candidate provenance is immutable'); END;
-        CREATE TRIGGER IF NOT EXISTS evolution_candidate_no_delete
-        BEFORE DELETE ON evolution_candidates BEGIN SELECT RAISE(ABORT, 'evolution candidate records are immutable'); END;")?;
-        let has_baseline: bool = conn
-            .prepare("PRAGMA table_info(evolution_candidates)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .filter_map(Result::ok)
-            .any(|name| name == "baseline_sha256");
-        if !has_baseline {
-            conn.execute("ALTER TABLE evolution_candidates ADD COLUMN baseline_sha256 TEXT NOT NULL DEFAULT ''", [])?;
-        }
-        let has_previous: bool = conn
-            .prepare("PRAGMA table_info(evolution_candidates)")?
-            .query_map([], |r| r.get::<_, String>(1))?
-            .filter_map(Result::ok)
-            .any(|name| name == "previous_content");
-        if !has_previous {
-            conn.execute(
-                "ALTER TABLE evolution_candidates ADD COLUMN previous_content TEXT",
-                [],
-            )?;
-        }
+    /// Open the registry on a SurrealDB store at `path` (or `:memory:`),
+    /// applying the schema and sweeping stale runs.
+    pub async fn open(path: impl AsRef<Path>) -> Result<Self, RegistryError> {
+        let path = path.as_ref();
+        let endpoint = if path.as_os_str().is_empty() || path == Path::new(":memory:") {
+            SurrealEndpoint::Memory
+        } else {
+            if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent)?;
+            }
+            SurrealEndpoint::Local {
+                path: path.to_path_buf(),
+            }
+        };
+        let cfg = SurrealConfig {
+            endpoint,
+            namespace: "phoenix".into(),
+            database: "phoenix".into(),
+            username: None,
+            password: None,
+        };
+        let repos = SurrealRepositories::open(&cfg, "local")
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        let engine = Arc::new(repos.engine);
+
+        engine
+            .query_with::<serde_json::Value>(
+                "DEFINE TABLE IF NOT EXISTS evolution_runs SCHEMAFULL;
+                 DEFINE FIELD IF NOT EXISTS id ON TABLE evolution_runs TYPE string;
+                 DEFINE FIELD IF NOT EXISTS target ON TABLE evolution_runs TYPE string;
+                 DEFINE FIELD IF NOT EXISTS status ON TABLE evolution_runs TYPE string;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_runs TYPE string;
+                 DEFINE FIELD IF NOT EXISTS report_json ON TABLE evolution_runs TYPE option<string>;
+                 DEFINE INDEX IF NOT EXISTS evolution_runs_target ON TABLE evolution_runs FIELDS target, created_at;
+                 DEFINE TABLE IF NOT EXISTS evolution_candidates SCHEMAFULL;
+                 DEFINE FIELD IF NOT EXISTS id ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS run_id ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS target ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS content ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS sha256 ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS baseline_sha256 ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS score_json ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS feedback ON TABLE evolution_candidates TYPE string;
+                 DEFINE FIELD IF NOT EXISTS approved ON TABLE evolution_candidates TYPE bool DEFAULT false;
+                 DEFINE FIELD IF NOT EXISTS promoted ON TABLE evolution_candidates TYPE bool DEFAULT false;
+                 DEFINE FIELD IF NOT EXISTS previous_content ON TABLE evolution_candidates TYPE option<string>;
+                 DEFINE FIELD IF NOT EXISTS created_at ON TABLE evolution_candidates TYPE string;
+                 DEFINE INDEX IF NOT EXISTS evolution_candidates_target ON TABLE evolution_candidates FIELDS target, created_at;",
+                vec![],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+
         let stale_before = (Utc::now() - chrono::Duration::days(1)).to_rfc3339();
-        conn.execute("UPDATE evolution_runs SET status='interrupted' WHERE status='running' AND created_at < ?1", [stale_before])?;
+        engine
+            .query_with::<serde_json::Value>(
+                "UPDATE evolution_runs SET status = 'interrupted' WHERE status = 'running' AND created_at < $stale_before;",
+                vec![("stale_before", value(stale_before))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+
         Ok(Self {
-            path: Arc::new(path),
+            engine,
             gate: Arc::new(Mutex::new(())),
         })
-    }
-
-    fn connection(&self) -> Result<Connection, RegistryError> {
-        let conn = Connection::open(self.path.as_path())?;
-        conn.pragma_update(None, "busy_timeout", "5000")?;
-        Ok(conn)
     }
 
     pub async fn create_run(
@@ -125,22 +199,35 @@ impl EvolutionRegistry {
         max_concurrent_jobs: usize,
     ) -> Result<String, RegistryError> {
         let _guard = self.gate.lock().await;
-        let id = Uuid::now_v7().to_string();
-        let mut conn = self.connection()?;
-        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-        let active: usize = tx.query_row(
-            "SELECT COUNT(*) FROM evolution_runs WHERE status='running'",
-            [],
-            |row| row.get(0),
-        )?;
-        if active >= max_concurrent_jobs.max(1) {
+        let active: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT count() AS total FROM evolution_runs WHERE status = 'running';",
+                vec![],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        let active_count = active
+            .first()
+            .and_then(|row| row.get("total"))
+            .and_then(serde_json::Value::as_i64)
+            .unwrap_or(0) as usize;
+        if active_count >= max_concurrent_jobs.max(1) {
             return Err(RegistryError::ConcurrencyLimit(max_concurrent_jobs.max(1)));
         }
-        tx.execute(
-            "INSERT INTO evolution_runs(id,target,status,created_at) VALUES (?1,?2,'running',?3)",
-            params![id, target, Utc::now().to_rfc3339()],
-        )?;
-        tx.commit()?;
+        let id = Uuid::now_v7().to_string();
+        let now = Utc::now().to_rfc3339();
+        self.engine
+            .query_with::<serde_json::Value>(
+                "CREATE ONLY evolution_runs CONTENT { id: $id, target: $target, status: 'running', created_at: $now };",
+                vec![
+                    ("id", value(id.clone())),
+                    ("target", value(target)),
+                    ("now", value(now)),
+                ],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
         Ok(id)
     }
 
@@ -152,11 +239,17 @@ impl EvolutionRegistry {
     ) -> Result<(), RegistryError> {
         let _guard = self.gate.lock().await;
         let json = serde_json::to_string(report)?;
-        let conn = self.connection()?;
-        conn.execute(
-            "UPDATE evolution_runs SET status=?2, report_json=?3 WHERE id=?1",
-            params![id, status, json],
-        )?;
+        self.engine
+            .query_with::<serde_json::Value>(
+                "UPDATE evolution_runs SET status = $status, report_json = $report WHERE id = $id;",
+                vec![
+                    ("id", value(id)),
+                    ("status", value(status)),
+                    ("report", value(json)),
+                ],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
         Ok(())
     }
 
@@ -172,16 +265,43 @@ impl EvolutionRegistry {
         let _guard = self.gate.lock().await;
         let id = Uuid::now_v7().to_string();
         let digest = hex_digest(content);
-        let conn = self.connection()?;
-        conn.execute("INSERT INTO evolution_candidates(id,run_id,target,content,sha256,score_json,feedback,baseline_sha256,created_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![id,run_id,target,content,digest,serde_json::to_string(score)?,feedback,baseline_sha256,Utc::now().to_rfc3339()])?;
+        let now = Utc::now().to_rfc3339();
+        self.engine
+            .query_with::<serde_json::Value>(
+                "CREATE ONLY evolution_candidates CONTENT {
+                    id: $id,
+                    run_id: $run_id,
+                    target: $target,
+                    content: $content,
+                    sha256: $sha256,
+                    baseline_sha256: $baseline,
+                    score_json: $score_json,
+                    feedback: $feedback,
+                    approved: false,
+                    promoted: false,
+                    previous_content: NONE,
+                    created_at: $now
+                 };",
+                vec![
+                    ("id", value(id.clone())),
+                    ("run_id", value(run_id)),
+                    ("target", value(target)),
+                    ("content", value(content)),
+                    ("sha256", value(digest)),
+                    ("baseline", value(baseline_sha256)),
+                    ("score_json", value(serde_json::to_string(score)?)),
+                    ("feedback", value(feedback)),
+                    ("now", value(now)),
+                ],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
         Ok(id)
     }
 
     pub async fn candidate(&self, id: &str) -> Result<CandidateRecord, RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE id=?1", [id], row_candidate)
-            .optional()?.ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
+        self.candidate_row(id).await?.ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
     }
 
     pub async fn best_candidate(
@@ -189,23 +309,40 @@ impl EvolutionRegistry {
         run_id: &str,
     ) -> Result<Option<CandidateRecord>, RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE run_id=?1 ORDER BY json_extract(score_json,'$.quality') DESC, json_extract(score_json,'$.tokens') ASC")?;
-        let mut rows = stmt.query([run_id])?;
-        rows.next()?
-            .map(|row| row_candidate(row))
-            .transpose()
-            .map_err(Into::into)
+        let rows: Vec<CandidateRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM evolution_candidates WHERE run_id = $run_id;",
+                vec![("run_id", value(run_id))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        let mut records: Vec<CandidateRecord> = rows
+            .into_iter()
+            .map(CandidateRow::into_record)
+            .collect::<Result<_, _>>()?;
+        records.sort_by(|left, right| {
+            right
+                .score
+                .quality
+                .partial_cmp(&left.score.quality)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| left.score.tokens.cmp(&right.score.tokens))
+        });
+        Ok(records.into_iter().next())
     }
 
     pub async fn approve(&self, id: &str) -> Result<(), RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let changed = conn.execute(
-            "UPDATE evolution_candidates SET approved=1 WHERE id=?1",
-            [id],
-        )?;
-        if changed == 0 {
+        let changed: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "UPDATE evolution_candidates SET approved = true WHERE id = $id RETURN BEFORE;",
+                vec![("id", value(id))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        if changed.is_empty() {
             return Err(RegistryError::CandidateNotFound(id.into()));
         }
         Ok(())
@@ -217,35 +354,48 @@ impl EvolutionRegistry {
         previous_content: &str,
     ) -> Result<(), RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let approved: Option<bool> = conn
-            .query_row(
-                "SELECT approved FROM evolution_candidates WHERE id=?1",
-                [id],
-                |r| r.get::<_, i64>(0).map(|n| n != 0),
+        let approved: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT approved FROM evolution_candidates WHERE id = $id LIMIT 1;",
+                vec![("id", value(id))],
             )
-            .optional()?;
-        match approved {
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        match approved.first().and_then(|row| row.get("approved")) {
             None => return Err(RegistryError::CandidateNotFound(id.into())),
-            Some(false) => return Err(RegistryError::NotApproved),
-            Some(true) => {}
+            Some(serde_json::Value::Bool(true)) => {}
+            Some(_) => return Err(RegistryError::NotApproved),
         }
-        conn.execute(
-            "UPDATE evolution_candidates SET promoted=1, previous_content=?2 WHERE id=?1",
-            params![id, previous_content],
-        )?;
+        self.engine
+            .query_with::<serde_json::Value>(
+                "UPDATE evolution_candidates SET promoted = true, previous_content = $previous_content WHERE id = $id;",
+                vec![
+                    ("id", value(id)),
+                    ("previous_content", value(previous_content)),
+                ],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
         Ok(())
     }
 
     pub async fn rollback_content(&self, id: &str) -> Result<String, RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row(
-            "SELECT previous_content FROM evolution_candidates WHERE id=?1 AND promoted=1",
-            [id],
-            |r| r.get::<_, Option<String>>(0),
-        )?
-        .ok_or_else(|| RegistryError::CandidateNotFound(id.into()))
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT previous_content FROM evolution_candidates WHERE id = $id AND promoted = true LIMIT 1;",
+                vec![("id", value(id))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        rows
+            .first()
+            .and_then(|row| row.get("previous_content"))
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| RegistryError::CandidateNotFound(id.into()))
     }
 
     pub async fn latest_promoted_before(
@@ -254,69 +404,47 @@ impl EvolutionRegistry {
         id: &str,
     ) -> Result<Option<CandidateRecord>, RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        let mut stmt = conn.prepare("SELECT id,run_id,target,content,sha256,baseline_sha256,score_json,feedback,approved,promoted,created_at FROM evolution_candidates WHERE target=?1 AND promoted=1 AND id<>?2 ORDER BY created_at DESC LIMIT 1")?;
-        let mut rows = stmt.query(params![target, id])?;
-        rows.next()?
-            .map(|r| row_candidate(r))
-            .transpose()
-            .map_err(Into::into)
+        let rows: Vec<CandidateRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM evolution_candidates WHERE target = $target AND promoted = true AND id != $id ORDER BY created_at DESC LIMIT 1;",
+                vec![
+                    ("target", value(target)),
+                    ("id", value(id)),
+                ],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        rows.into_iter().next().map(CandidateRow::into_record).transpose()
     }
 
     pub async fn run(&self, id: &str) -> Result<RunRecord, RegistryError> {
         let _guard = self.gate.lock().await;
-        let conn = self.connection()?;
-        conn.query_row(
-            "SELECT id,target,status,created_at,report_json FROM evolution_runs WHERE id=?1",
-            [id],
-            |r| {
-                let ts: String = r.get(3)?;
-                Ok(RunRecord {
-                    id: r.get(0)?,
-                    target: r.get(1)?,
-                    status: r.get(2)?,
-                    created_at: DateTime::parse_from_rfc3339(&ts)
-                        .map_err(|e| {
-                            rusqlite::Error::FromSqlConversionFailure(
-                                3,
-                                rusqlite::types::Type::Text,
-                                Box::new(e),
-                            )
-                        })?
-                        .with_timezone(&Utc),
-                    report_json: r.get(4)?,
-                })
-            },
-        )
-        .optional()?
-        .ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
+        let rows: Vec<RunRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM evolution_runs WHERE id = $id LIMIT 1;",
+                vec![("id", value(id))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        match rows.into_iter().next() {
+            Some(row) => row.into_record(),
+            None => Err(RegistryError::RunNotFound(id.to_owned())),
+        }
     }
-}
 
-fn row_candidate(row: &rusqlite::Row<'_>) -> rusqlite::Result<CandidateRecord> {
-    let score_json: String = row.get(6)?;
-    let created: String = row.get(10)?;
-    let score = serde_json::from_str(&score_json).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(6, rusqlite::types::Type::Text, Box::new(e))
-    })?;
-    let created_at = DateTime::parse_from_rfc3339(&created)
-        .map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(10, rusqlite::types::Type::Text, Box::new(e))
-        })?
-        .with_timezone(&Utc);
-    Ok(CandidateRecord {
-        id: row.get(0)?,
-        run_id: row.get(1)?,
-        target: row.get(2)?,
-        content: row.get(3)?,
-        sha256: row.get(4)?,
-        baseline_sha256: row.get(5)?,
-        score,
-        feedback: row.get(7)?,
-        approved: row.get::<_, i64>(8)? != 0,
-        promoted: row.get::<_, i64>(9)? != 0,
-        created_at,
-    })
+    async fn candidate_row(&self, id: &str) -> Result<Option<CandidateRecord>, RegistryError> {
+        let rows: Vec<CandidateRow> = self
+            .engine
+            .query_with(
+                "SELECT * FROM evolution_candidates WHERE id = $id LIMIT 1;",
+                vec![("id", value(id))],
+            )
+            .await
+            .map_err(|e| RegistryError::Store(e.to_string()))?;
+        rows.into_iter().next().map(CandidateRow::into_record).transpose()
+    }
 }
 
 fn hex_digest(value: &str) -> String {

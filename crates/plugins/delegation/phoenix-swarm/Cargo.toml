@@ -38,8 +38,8 @@ parking_lot.workspace = true
 tower-http = { workspace = true, optional = true }
 
 [features]
-default = ["sqlite", "surrealdb", "server"]
-## SQLite-backed durable store.
+default = ["surrealdb", "server"]
+## SQLite-backed durable store (opt-in; not built by default).
 sqlite = ["dep:rusqlite"]
 ## SurrealDB-backed durable store (parity with SQLite; also backs the swarms store).
 surrealdb = ["dep:surrealdb"]
