@@ -1,5 +1,6 @@
 # Build output
 /target/
+/dist/
 /apps/frontend/dist/
 /apps/frontend/node_modules/
 /apps/.npm-cache/
@@ -35,6 +36,7 @@ phoenix.toml
 !.env.*.example
 .env
 phoenix.surrealdb/
+phoenix.surrealdb.v3_backup/
 
 # Logs and editor noise
 *.log
