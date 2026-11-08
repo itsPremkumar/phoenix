@@ -649,6 +649,9 @@ fn map_request_error(error: &reqwest::Error) -> WebError {
 
 /// Guards against fetching a URL that points back at the machine.
 pub mod guard {
+    use super::is_public_address;
+    use std::net::IpAddr;
+
     /// Check that a URL may be fetched.
     ///
     /// Only `http` and `https` are allowed. Private and metadata hosts, embedded URL
