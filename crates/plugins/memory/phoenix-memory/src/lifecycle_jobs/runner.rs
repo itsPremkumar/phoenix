@@ -13,9 +13,17 @@ pub struct LifecyclePassReport {
     #[serde(default)]
     pub consolidation: super::consolidator::ConsolidationReport,
     #[serde(default)]
+    pub forgetting: super::forgetter::ForgettingReport,
+    #[serde(default)]
     pub elaborated_records: usize,
     #[serde(default)]
     pub reflection_candidates: usize,
+    #[serde(default)]
+    pub reflections_committed: usize,
+    #[serde(default)]
+    pub due_intentions: usize,
+    #[serde(default)]
+    pub open_uncertainties: usize,
 }
 
 /// Run bounded deterministic jobs using the owner-bound repository and its
@@ -30,7 +38,8 @@ pub async fn run_owner_pass(
         consolidator::run_consolidation,
         dreamer::{run_dream, DreamPolicy},
         elaborator::run_elaboration,
-        reflector::{assemble_reflection, ReflectionWindow},
+        forgetter::{run_forgetting, ForgettingPolicy},
+        reflector::{assemble_reflection, run_reflection, ReflectionWindow},
         RecordSelector, Substrate as JobSubstrate,
     };
 
@@ -41,11 +50,33 @@ pub async fn run_owner_pass(
     let substrate = repository
         .memory_substrate()
         .ok_or_else(|| "repository has no canonical SurrealDB memory substrate".to_string())?;
-    let jobs: JobSubstrate = Arc::new(EngineSubstrate::new(substrate, owner));
+    let due_intentions = substrate
+        .due_intentions(owner, &chrono::Utc::now().to_rfc3339())
+        .await
+        .map(|rows| rows.len())
+        .unwrap_or(0);
+    let open_uncertainties = substrate
+        .list_records(
+            owner,
+            workspace,
+            "",
+            None,
+            Some("uncertainty"),
+            Some("uncertain"),
+            None,
+            200,
+        )
+        .await
+        .map(|rows| rows.len())
+        .unwrap_or(0);
+    let jobs: JobSubstrate = Arc::new(EngineSubstrate::new(substrate.clone(), owner));
     let dream = run_dream(&jobs, owner, workspace, &DreamPolicy::default())
         .await
         .map_err(|error| error.to_string())?;
     let consolidation = run_consolidation(&jobs, owner, workspace, 3)
+        .await
+        .map_err(|error| error.to_string())?;
+    let forgetting = run_forgetting(&jobs, owner, &ForgettingPolicy::default())
         .await
         .map_err(|error| error.to_string())?;
 
@@ -62,27 +93,55 @@ pub async fn run_owner_pass(
     }
 
     let mut reflection_candidates = 0;
+    let mut reflections_committed = 0;
+    let mut seen_topics = std::collections::HashSet::new();
     for record in recent.iter().take(4) {
-        if !record.content.trim().is_empty() {
-            let draft = assemble_reflection(
-                &jobs,
-                owner,
-                record.about.as_deref().unwrap_or(&record.content),
-                &ReflectionWindow {
-                    limit: 8,
-                    ..ReflectionWindow::default()
-                },
-            )
-            .await
-            .map_err(|error| error.to_string())?;
+        if record.pillar == "reflection" {
+            continue;
+        }
+        let topic = record.about.as_deref().unwrap_or(&record.content).trim();
+        if !topic.is_empty() && seen_topics.insert(topic.to_string()) {
+            let window = ReflectionWindow {
+                limit: 8,
+                ..ReflectionWindow::default()
+            };
+            let draft = assemble_reflection(&jobs, owner, topic, &window)
+                .await
+                .map_err(|error| error.to_string())?;
             reflection_candidates += usize::from(!draft.inputs.is_empty());
+            if draft.inputs.len() >= 2 && !draft.traced_queries.is_empty() {
+                let existing_reflections = substrate
+                    .list_records(
+                        owner,
+                        workspace,
+                        "",
+                        Some("reflection"),
+                        None,
+                        Some("active"),
+                        Some(topic),
+                        1,
+                    )
+                    .await
+                    .unwrap_or_default();
+                if existing_reflections.is_empty()
+                    && run_reflection(&jobs, owner, workspace, topic, &window, None)
+                        .await
+                        .is_ok()
+                {
+                    reflections_committed += 1;
+                }
+            }
         }
     }
 
     Ok(LifecyclePassReport {
         dream,
         consolidation,
+        forgetting,
         elaborated_records,
         reflection_candidates,
+        reflections_committed,
+        due_intentions,
+        open_uncertainties,
     })
 }

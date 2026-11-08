@@ -23,8 +23,14 @@ pub enum MemoryState {
     Refuted,
     /// The record outlived its retention window.
     Expired,
-    /// The record was withdrawn at the operator's request.
+    /// The record was withdrawn at the operator's request (legacy state).
     Deleted,
+    /// The record was soft-forgotten (`state = 'forgotten'`, `valid_until = time::now()`).
+    Forgotten,
+    /// The record was synthesized by a lifecycle job (consolidation, elaboration, reflection, dream).
+    Derived,
+    /// The record was gated below the calibration floor or flagged by reconciliation conflict.
+    Uncertain,
 }
 
 impl MemoryState {
@@ -35,6 +41,9 @@ impl MemoryState {
             MemoryState::Refuted => "refuted",
             MemoryState::Expired => "expired",
             MemoryState::Deleted => "deleted",
+            MemoryState::Forgotten => "forgotten",
+            MemoryState::Derived => "derived",
+            MemoryState::Uncertain => "uncertain",
         }
     }
 
@@ -45,6 +54,9 @@ impl MemoryState {
             "refuted" => Some(MemoryState::Refuted),
             "expired" => Some(MemoryState::Expired),
             "deleted" => Some(MemoryState::Deleted),
+            "forgotten" => Some(MemoryState::Forgotten),
+            "derived" => Some(MemoryState::Derived),
+            "uncertain" => Some(MemoryState::Uncertain),
             _ => None,
         }
     }

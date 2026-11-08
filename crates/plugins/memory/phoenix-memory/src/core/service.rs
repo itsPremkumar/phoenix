@@ -171,14 +171,19 @@ pub const MAX_TREE_ITEMS: usize = 1_000;
 pub const MAX_TREE_DEPTH: usize = 4;
 
 impl MemoryService {
-    /// Write a typed record through the canonical substrate when the backing
-    /// repository supports it. Input is screened with the same capture policy
-    /// and redactor as the compatibility memory writer, while the repository
-    /// supplies the authoritative owner scope.
-    pub async fn remember_substrate_record(
+    /// The authenticated owner bound to the underlying repository, defaulting
+    /// to `"local"` on un-scoped or SQLite compatibility stores.
+    pub fn owner_id(&self) -> String {
+        self.store
+            .repository_owner_id()
+            .unwrap_or("local")
+            .to_string()
+    }
+
+    async fn prepare_substrate_request(
         &self,
         mut request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
-    ) -> Result<String> {
+    ) -> Result<phoenix_storage_surrealdb::memory_substrate::RememberRequest> {
         let memory_type = match request.category.as_str() {
             "episodic" => MemoryType::Episodic,
             "context" => MemoryType::Working,
@@ -196,16 +201,30 @@ impl MemoryService {
             )));
         }
 
+        validate_memory_identifier(&self.redactor, "about", request.about.as_deref())?;
+        validate_memory_identifier(&self.redactor, "project", request.project.as_deref())?;
+        validate_memory_identifier(&self.redactor, "predicate", request.predicate.as_deref())?;
+
+        let raw_content = if request.content.trim().is_empty() {
+            request
+                .source_span
+                .clone()
+                .unwrap_or_else(|| request.content.clone())
+        } else {
+            request.content.clone()
+        };
+        let explicit_span = request
+            .source_span
+            .as_deref()
+            .map(|span| self.redactor.redact(span));
+
         // Reuse the public write path's validation/redaction for content and
         // stable source identifiers before handing data to the substrate.
         let screened = sanitize_memory_write(
             MemoryWrite {
                 memory_type: Some(memory_type),
                 scope: request.workspace.clone(),
-                content: request
-                    .source_span
-                    .clone()
-                    .unwrap_or_else(|| request.content.clone()),
+                content: raw_content,
                 summary: request.summary.clone(),
                 tags: request.tags.clone(),
                 source_kind: request.source_kind.clone(),
@@ -219,7 +238,7 @@ impl MemoryService {
             &self.redactor,
         )?;
         request.content = screened.content.clone();
-        request.source_span = Some(screened.content);
+        request.source_span = explicit_span.or(Some(screened.content));
         request.summary = screened.summary;
         request.tags = screened.tags;
         request.source_kind = screened.source_kind;
@@ -227,6 +246,17 @@ impl MemoryService {
         request.workspace = screened.scope;
         request.valid_from = screened.valid_from;
         request.valid_until = screened.valid_to;
+        if let Some(object) = request.object.as_mut() {
+            *object = self.redactor.redact(object);
+        }
+        if let Some(trigger_when) = request.trigger_when.as_mut() {
+            *trigger_when = self.redactor.redact_json(trigger_when);
+        }
+        if let Some(steps) = request.steps.as_mut() {
+            for step in steps.iter_mut() {
+                *step = self.redactor.redact_json(step);
+            }
+        }
 
         if request.valid_until.is_none() {
             let policy = self.read_memory_policy();
@@ -248,7 +278,126 @@ impl MemoryService {
                 request.embedding = embedder.embed(&request.content).await.ok();
             }
         }
+        Ok(request)
+    }
+
+    /// Write a typed record through the canonical substrate when the backing
+    /// repository supports it. Input is screened with the same capture policy
+    /// and redactor as the compatibility memory writer, while the repository
+    /// supplies the authoritative owner scope.
+    pub async fn remember_substrate_record(
+        &self,
+        request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
+    ) -> Result<String> {
+        let request = self.prepare_substrate_request(request).await?;
         self.store.remember_substrate_record(&request).await
+    }
+
+    /// Write a typed record through the canonical substrate, running first-write
+    /// reconciliation (`lifecycle_jobs::reconciler`) when `about` is non-empty
+    /// and the record is a reconcilable semantic assertion (`knowledge`,
+    /// `identity`, `instructions`, `procedural`, `case`) above the calibration
+    /// floor.
+    ///
+    /// Episodic, context, and summary records are append-only or replaced by
+    /// dedicated primitives, so they go directly through `remember_substrate_record`.
+    pub async fn reconcile_or_remember_substrate_record(
+        &self,
+        request: phoenix_storage_surrealdb::memory_substrate::RememberRequest,
+    ) -> Result<crate::lifecycle_jobs::reconciler::ReconcileOutcome> {
+        use crate::lifecycle_jobs::reconciler::{normalize, ReconcileMode, ReconcileOutcome};
+        use phoenix_storage_surrealdb::memory_substrate::ReconcileMode as SubstrateMode;
+
+        let mut request = self.prepare_substrate_request(request).await?;
+        let reconcilable_category = !matches!(
+            request.category.as_str(),
+            "episodic" | "context" | "summary"
+        );
+        let about = request
+            .about
+            .as_deref()
+            .map(str::trim)
+            .filter(|about| !about.is_empty())
+            .map(str::to_string);
+        let above_floor =
+            request.confidence >= phoenix_storage_surrealdb::memory_substrate::CALIBRATION_FLOOR;
+        if reconcilable_category && above_floor {
+            if let (Some(substrate), Some(about_key)) = (self.substrate(), about) {
+                let owner = self.owner_id();
+                if !request.owner.trim().is_empty() && request.owner.trim() != owner {
+                    return Err(PhoenixError::Config(
+                        "memory record owner does not match the repository scope".into(),
+                    ));
+                }
+                request.owner = owner.clone();
+                let candidates = substrate
+                    .list_records(
+                        &owner,
+                        request.workspace.as_deref().unwrap_or(""),
+                        "",
+                        None,
+                        None,
+                        Some("active"),
+                        Some(&about_key),
+                        32,
+                    )
+                    .await
+                    .map_err(PhoenixError::from)?;
+                let head = candidates
+                    .into_iter()
+                    .filter(|row| {
+                        row.state == "active"
+                            && match request.workspace.as_deref().filter(|w| !w.is_empty()) {
+                                Some(ws) => row.workspace.as_deref().unwrap_or("") == ws,
+                                None => true,
+                            }
+                    })
+                    .max_by(|a, b| a.created_at.cmp(&b.created_at));
+                if let Some(head) = head {
+                    if normalize(&request.content) == normalize(&head.content) {
+                        return Ok(ReconcileOutcome {
+                            mode: ReconcileMode::Skipped,
+                            existing_record_id: Some(head.id),
+                            new_record_id: None,
+                            uncertainty_record_id: None,
+                            superseded_record_id: None,
+                        });
+                    }
+                    let outcome = substrate
+                        .reconcile(&request, &head.id)
+                        .await
+                        .map_err(PhoenixError::from)?;
+                    let mode = match outcome.mode {
+                        SubstrateMode::Uncertainty => ReconcileMode::Uncertainty,
+                        SubstrateMode::Superseded | SubstrateMode::Gated => {
+                            ReconcileMode::Superseded
+                        }
+                    };
+                    return Ok(ReconcileOutcome {
+                        mode,
+                        existing_record_id: outcome
+                            .superseded_record_id
+                            .clone()
+                            .or(Some(head.id)),
+                        new_record_id: Some(outcome.new_record_id),
+                        uncertainty_record_id: outcome.uncertainty_record_id,
+                        superseded_record_id: outcome.superseded_record_id,
+                    });
+                }
+            }
+        }
+        let id = self.store.remember_substrate_record(&request).await?;
+        Ok(ReconcileOutcome::committed(Some(id)))
+    }
+
+    /// Soft-forget a record in the canonical substrate (`state = 'forgotten'`,
+    /// `valid_until = time::now()`) when backed by SurrealDB, or mark it
+    /// `deleted` on compatibility stores.
+    pub async fn forget_substrate_or_invalidate(&self, id: &str) -> Result<bool> {
+        if let Some(forgotten) = self.store.forget_substrate_record(id).await? {
+            return Ok(forgotten);
+        }
+        self.invalidate(id, MemoryState::Deleted).await
     }
 
     /// Replace the active working-context snapshot for one thread. The storage

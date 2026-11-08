@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn plan_is_deterministic_and_respects_the_floor() {
         let mut groups: BTreeMap<String, Vec<MemoryRecord>> = BTreeMap::new();
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         let _ = mock_state.lock().insert(
             "a",
             "one",
@@ -462,7 +462,7 @@ mod tests {
 
     #[test]
     fn merged_summary_is_deduplicated_and_bounded() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             state.insert("a", "first observation", Some("alpha"), "experiential", "knowledge", T1);

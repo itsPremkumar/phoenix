@@ -969,6 +969,7 @@ pub mod bridge {
                 steps: req.steps.clone(),
                 level: req.level,
                 covers: req.covers.clone(),
+                spatial: None,
             }
         }
 

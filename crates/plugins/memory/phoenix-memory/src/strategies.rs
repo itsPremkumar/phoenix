@@ -719,6 +719,8 @@ impl StrategyRecaller for MemoryServiceRecaller {
         let mut salience: std::collections::HashMap<String, f64> = std::collections::HashMap::new();
         let mut success_ratio: std::collections::HashMap<String, f64> =
             std::collections::HashMap::new();
+        let mut covers: std::collections::HashMap<String, Option<String>> =
+            std::collections::HashMap::new();
         let mut uncertain: std::collections::HashMap<String, bool> =
             std::collections::HashMap::new();
 
@@ -736,8 +738,12 @@ impl StrategyRecaller for MemoryServiceRecaller {
         if let Some(native_hits) = native_substrate {
             for hit in native_hits {
                 let id = hit.record_id.clone();
-                salience.insert(id.clone(), 0.5);
-                success_ratio.insert(id.clone(), 0.5);
+                salience.insert(id.clone(), hit.salience);
+                success_ratio.insert(
+                    id.clone(),
+                    success_ratio_of(hit.success_count, hit.failure_count),
+                );
+                covers.insert(id.clone(), hit.covers.clone());
                 uncertain.insert(id.clone(), hit.category == "uncertainty");
                 hits.push(RecallHit {
                     record_id: id,
@@ -879,7 +885,7 @@ impl StrategyRecaller for MemoryServiceRecaller {
                     salience: salience.get(&hit.record_id).copied().unwrap_or(0.0) as f32,
                     success_ratio: success_ratio.get(&hit.record_id).copied().unwrap_or(0.0) as f32,
                     score: hit.score,
-                    covers_to: None,
+                    covers_to: covers.get(&hit.record_id).cloned().flatten(),
                 };
                 (hit, key)
             })
@@ -891,13 +897,32 @@ impl StrategyRecaller for MemoryServiceRecaller {
         if query.graph_depth >= 1 {
             for (hit, _) in keyed.iter_mut().take(GRAPH_CONTEXT_ATTACH_LIMIT) {
                 if let Ok(edges) = self.service.links(&hit.record_id).await {
-                    hit.graph_context = edges.into_iter().map(|edge| edge.to_id).collect();
+                    for edge in edges {
+                        if !hit.graph_context.contains(&edge.to_id) {
+                            hit.graph_context.push(edge.to_id);
+                        }
+                    }
                 }
             }
         }
 
         let mut hits: Vec<RecallHit> = keyed.into_iter().map(|(hit, _)| hit).collect();
         hits.truncate(limit);
+
+        if has_native_substrate && !query.query_text.trim().is_empty() && !hits.is_empty() {
+            let session_id = uuid::Uuid::new_v4().to_string();
+            for (rank, hit) in hits.iter().enumerate() {
+                let _ = repository
+                    .trace_substrate_recall(
+                        &hit.record_id,
+                        Some(&session_id),
+                        &query.query_text,
+                        rank,
+                    )
+                    .await;
+            }
+        }
+
         Ok(hits)
     }
 }

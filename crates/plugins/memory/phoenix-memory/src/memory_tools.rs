@@ -183,6 +183,22 @@ pub struct RememberArgs {
     pub about: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     pub source_kind: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub confidence: Option<f64>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub predicate: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub object: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub valid_from: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub valid_until: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub trigger_when: Option<Value>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub steps: Option<Vec<Value>>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    pub spatial: Option<phoenix_storage_surrealdb::memory_substrate::SpatialPayload>,
 }
 
 /// Arguments of `memory_recall`.
@@ -348,19 +364,134 @@ impl PhoenixTool for MemoryRememberTool {
                 return ToolOutput::error("about must be at most 128 bytes");
             }
         }
-        let source_kind = pillar
-            .map(str::to_string)
-            .or_else(|| {
-                args.source_kind
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|value| !value.is_empty())
-                    .map(str::to_string)
-            })
+        let explicit_source = args
+            .source_kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string);
+
+        if self.service.substrate().is_some() {
+            let resolved_pillar = pillar.unwrap_or("experiential");
+            let source_kind = explicit_source.unwrap_or_else(|| "agent".to_string());
+            let canonical_category = match args
+                .category
+                .as_deref()
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+            {
+                Some("uncertainty") => "uncertainty",
+                Some("identity") => "identity",
+                Some("case") => "case",
+                _ => category_of(memory_type),
+            };
+            let confidence = args
+                .confidence
+                .unwrap_or(if resolved_pillar == "authoritative" {
+                    0.9
+                } else {
+                    0.7
+                })
+                .clamp(0.0, 1.0);
+            let trust = if resolved_pillar == "authoritative" {
+                0.9
+            } else {
+                0.5
+            };
+            let mut tags = Vec::new();
+            if resolved_pillar == "authoritative" {
+                tags.push("pillar:authoritative".to_string());
+            }
+            let sub_request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                workspace: Some(TOOL_SCOPE.to_string()),
+                content: args.content.clone(),
+                pillar: resolved_pillar.to_string(),
+                category: canonical_category.to_string(),
+                about: about.map(str::to_string),
+                source_kind: Some(source_kind.clone()),
+                predicate: args.predicate.clone(),
+                object: args.object.clone(),
+                valid_from: args.valid_from.clone(),
+                valid_until: args.valid_until.clone(),
+                trigger_when: args.trigger_when.clone(),
+                steps: args.steps.clone(),
+                spatial: args.spatial.clone(),
+                confidence,
+                trust,
+                tags,
+                ..phoenix_storage_surrealdb::memory_substrate::RememberRequest::default()
+            };
+            if canonical_category == "context" {
+                let thread_key = about.unwrap_or("default");
+                return match self
+                    .service
+                    .replace_working_context_record(thread_key, sub_request)
+                    .await
+                {
+                    Ok(record_id) => ToolOutput::ok(format!(
+                        "Stored {} memory record {} (pillar {}, {}).",
+                        memory_type.as_str(),
+                        record_id,
+                        resolved_pillar,
+                        source_marker(&Some(source_kind))
+                    ))
+                    .with_structured(json!({
+                        "record_id": record_id,
+                        "memory_type": memory_type.as_str(),
+                        "category": canonical_category,
+                        "pillar": resolved_pillar,
+                        "about": about,
+                        "deduplicated": false,
+                        "reconcile_action": "commit",
+                        "bytes": args.content.len(),
+                    })),
+                    Err(error) => ToolOutput::error(format!("memory write refused: {error}")),
+                };
+            }
+            return match self
+                .service
+                .reconcile_or_remember_substrate_record(sub_request)
+                .await
+            {
+                Ok(outcome) => {
+                    let record_id = outcome
+                        .new_record_id
+                        .clone()
+                        .or(outcome.existing_record_id.clone())
+                        .unwrap_or_default();
+                    let deduplicated = outcome.mode
+                        == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
+                    ToolOutput::ok(format!(
+                        "Stored {} memory record {} (pillar {}, {}).",
+                        memory_type.as_str(),
+                        record_id,
+                        resolved_pillar,
+                        source_marker(&Some(source_kind))
+                    ))
+                    .with_structured(json!({
+                        "record_id": record_id,
+                        "memory_type": memory_type.as_str(),
+                        "category": canonical_category,
+                        "pillar": resolved_pillar,
+                        "about": about,
+                        "deduplicated": deduplicated,
+                        "reconcile_action": outcome.mode.as_str(),
+                        "superseded_id": outcome.superseded_record_id,
+                        "uncertainty_id": outcome.uncertainty_record_id,
+                        "bytes": args.content.len(),
+                    }))
+                }
+                Err(error) => ToolOutput::error(format!("memory write refused: {error}")),
+            };
+        }
+
+        let source_kind = explicit_source
+            .or_else(|| pillar.map(str::to_string))
             .unwrap_or_else(|| "agent".to_string());
+        let resolved_pillar = pillar.unwrap_or_else(|| pillar_of(&source_kind).as_str());
 
         let mut tags = Vec::new();
-        if pillar == Some("authoritative") {
+        if resolved_pillar == "authoritative" {
             tags.push("pillar:authoritative".to_string());
         }
         let request = MemoryWrite {
@@ -372,7 +503,11 @@ impl PhoenixTool for MemoryRememberTool {
             source_kind: Some(source_kind.clone()),
             provenance: Provenance::single(ProvenanceSource::new(source_kind.clone())),
             // An authoritative pillar is an asserted ground truth, not a guess.
-            confidence: (pillar == Some("authoritative")).then_some(0.9),
+            confidence: args
+                .confidence
+                .or_else(|| (resolved_pillar == "authoritative").then_some(0.9)),
+            valid_from: args.valid_from,
+            valid_to: args.valid_until,
             ..MemoryWrite::default()
         };
         match self.service.write(request).await {
@@ -380,14 +515,14 @@ impl PhoenixTool for MemoryRememberTool {
                 "Stored {} memory record {} (pillar {}, {}).",
                 memory_type.as_str(),
                 item.id,
-                pillar_of(&source_kind).as_str(),
+                resolved_pillar,
                 source_marker(&item.source_kind)
             ))
             .with_structured(json!({
                 "record_id": item.id,
                 "memory_type": memory_type.as_str(),
                 "category": category_of(memory_type),
-                "pillar": pillar_of(&source_kind).as_str(),
+                "pillar": resolved_pillar,
                 "about": item.key,
                 "deduplicated": item.access_count > 0,
                 "bytes": args.content.len(),
@@ -602,7 +737,7 @@ impl PhoenixTool for MemoryContextTool {
         let limit = clamp_limit(args.limit, DEFAULT_CONTEXT_LIMIT, MAX_CONTEXT_LIMIT);
 
         // The working read path: the active context-category records.
-        let working = match self
+        let mut working = match self
             .service
             .list_typed(MemoryType::Working, TOOL_SCOPE, limit)
             .await
@@ -610,6 +745,34 @@ impl PhoenixTool for MemoryContextTool {
             Ok(working) => working,
             Err(error) => return ToolOutput::error(format!("memory context failed: {error}")),
         };
+        if let Some(substrate) = self.service.substrate() {
+            if let Ok(rows) = substrate
+                .list_records(
+                    &self.service.owner_id(),
+                    TOOL_SCOPE,
+                    "",
+                    None,
+                    Some("context"),
+                    Some("active"),
+                    None,
+                    limit,
+                )
+                .await
+            {
+                let mut seen: std::collections::HashSet<String> =
+                    working.iter().map(|item| item.id.clone()).collect();
+                for row in rows {
+                    if row.state == "active" && seen.insert(row.id.clone()) {
+                        if let Ok(Some(item)) = self.service.get(&row.id).await {
+                            working.push(item);
+                        }
+                        if working.len() >= limit {
+                            break;
+                        }
+                    }
+                }
+            }
+        }
 
         // The recall hits for the task.
         let mut query = RecallQuery::new("", &args.task);
@@ -730,6 +893,100 @@ impl PhoenixTool for MemoryReflectTool {
             return ToolOutput::error(error);
         }
         let limit = clamp_limit(args.limit, 6, MAX_CONTEXT_LIMIT);
+        if let Some(substrate) = self.service.substrate() {
+            let mut query = RecallQuery::new("", &args.topic);
+            query.workspace = TOOL_SCOPE.to_string();
+            query.limit = limit;
+            let recaller = MemoryServiceRecaller::new(self.service.clone());
+            let mut hits = match recaller.recall(&query).await {
+                Ok(hits) => hits,
+                Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
+            };
+            let owner = self.service.owner_id();
+            let jobs: crate::lifecycle_jobs::Substrate =
+                Arc::new(crate::lifecycle_jobs::bridge::EngineSubstrate::new(
+                    substrate.clone(),
+                    &owner,
+                ));
+            let mut traced_queries: Vec<String> = Vec::new();
+            if let Ok(draft) = crate::lifecycle_jobs::reflector::assemble_reflection(
+                &jobs,
+                &owner,
+                &args.topic,
+                &crate::lifecycle_jobs::reflector::ReflectionWindow {
+                    limit,
+                    ..Default::default()
+                },
+            )
+            .await
+            {
+                traced_queries = draft.traced_queries;
+                let mut seen: std::collections::HashSet<String> =
+                    hits.iter().map(|hit| hit.record_id.clone()).collect();
+                for input in draft.inputs {
+                    if hits.len() >= limit {
+                        break;
+                    }
+                    if seen.insert(input.record_id.clone()) {
+                        hits.push(crate::strategies::RecallHit {
+                            record_id: input.record_id,
+                            text: input.content,
+                            score: 0.5,
+                            pillar: "experiential".to_string(),
+                            category: "knowledge".to_string(),
+                            source: Some("reflect".to_string()),
+                            at: input.at,
+                            graph_context: Vec::new(),
+                        });
+                    }
+                }
+            }
+            if hits.is_empty() {
+                return ToolOutput::ok(format!(
+                    "No stored memories matched topic {:?} — nothing to reflect on yet. Record observations with memory_remember first.",
+                    args.topic
+                ))
+                .with_structured(json!({ "topic": args.topic, "records": [], "traced_queries": traced_queries }));
+            }
+            let rendered: Vec<String> = hits
+                .iter()
+                .map(|hit| {
+                    format!(
+                        "[{}] ({} observed {}) {} {}",
+                        truncate_chars(&hit.record_id, 36),
+                        hit.category,
+                        hit.at.as_deref().unwrap_or("unknown"),
+                        truncate_chars(&hit.text, REFLECT_PREVIEW_CHARS),
+                        source_marker(&hit.source)
+                    )
+                })
+                .collect();
+            let instruction = "What runs NOW: retrieval only. The records below are the reflection input; \
+                no synthesis has run and nothing was written. Synthesize over them in this turn, then \
+                persist durable conclusions with memory_remember.";
+            return ToolOutput::ok(format!(
+                "Reflection input for topic {:?} ({} records).\n{}\n{}",
+                args.topic,
+                hits.len(),
+                instruction,
+                rendered.join("\n")
+            ))
+            .with_structured(json!({
+                "topic": args.topic,
+                "synthesis": "caller-side: no synthesis runs in this tool; persist conclusions with memory_remember",
+                "traced_queries": traced_queries,
+                "records": hits.iter().map(|hit| json!({
+                    "id": hit.record_id,
+                    "memory_type": hit.category,
+                    "category": hit.category,
+                    "pillar": hit.pillar,
+                    "text": hit.text,
+                    "source": hit.source,
+                    "observed_at": hit.at,
+                })).collect::<Vec<_>>(),
+            }));
+        }
+
         let hits = match self
             .service
             .search(&args.topic, Some(TOOL_SCOPE), limit)
@@ -847,13 +1104,19 @@ impl PhoenixTool for MemoryForgetTool {
             Ok(record_id) => record_id,
             Err(error) => return ToolOutput::error(error),
         };
-        match self.service.invalidate(record_id, MemoryState::Deleted).await {
+        let has_substrate = self.service.substrate().is_some();
+        let target_state = if has_substrate {
+            MemoryState::Forgotten
+        } else {
+            MemoryState::Deleted
+        };
+        match self.service.forget_substrate_or_invalidate(record_id).await {
             Ok(true) => ToolOutput::ok(format!(
                 "Memory record {record_id} withdrawn (soft-forget: out of retrieval, provenance retained)."
             ))
             .with_structured(json!({
                 "record_id": record_id,
-                "state": MemoryState::Deleted.as_str(),
+                "state": target_state.as_str(),
                 "soft": true,
             })),
             Ok(false) => ToolOutput::error(format!(
@@ -925,6 +1188,53 @@ impl PhoenixTool for MemoryUploadTool {
         if let Err(error) = validate_byte_budget(&args.content, MAX_CONTENT_BYTES, "content") {
             return ToolOutput::error(error);
         }
+        if self.service.substrate().is_some() {
+            let sub_request = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                workspace: Some(TOOL_SCOPE.to_string()),
+                content: args.content.clone(),
+                summary: Some(args.title.clone()),
+                pillar: "authoritative".to_string(),
+                category: "knowledge".to_string(),
+                about: Some(args.title.clone()),
+                source_kind: Some("upload".to_string()),
+                tags: vec!["pillar:authoritative".to_string()],
+                confidence: 0.9,
+                trust: 0.9,
+                ..phoenix_storage_surrealdb::memory_substrate::RememberRequest::default()
+            };
+            return match self
+                .service
+                .reconcile_or_remember_substrate_record(sub_request)
+                .await
+            {
+                Ok(outcome) => {
+                    let record_id = outcome
+                        .new_record_id
+                        .clone()
+                        .or(outcome.existing_record_id.clone())
+                        .unwrap_or_default();
+                    let deduplicated = outcome.mode
+                        == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
+                    ToolOutput::ok(format!(
+                        "Uploaded {:?} as authoritative knowledge record {}.",
+                        args.title, record_id
+                    ))
+                    .with_structured(json!({
+                        "record_id": record_id,
+                        "title": args.title,
+                        "pillar": "authoritative",
+                        "category": category_of(MemoryType::Knowledge),
+                        "deduplicated": deduplicated,
+                        "reconcile_action": outcome.mode.as_str(),
+                        "superseded_id": outcome.superseded_record_id,
+                        "uncertainty_id": outcome.uncertainty_record_id,
+                        "bytes": args.content.len(),
+                    }))
+                }
+                Err(error) => ToolOutput::error(format!("memory upload refused: {error}")),
+            };
+        }
+
         let request = MemoryWrite {
             memory_type: Some(MemoryType::Knowledge),
             scope: Some(TOOL_SCOPE.to_string()),
@@ -1024,39 +1334,137 @@ impl PhoenixTool for MemoryInspectTool {
             Err(error) => return ToolOutput::error(format!("memory inspect failed: {error}")),
         };
 
-        let pillar = pillar_of(item.source_kind.as_deref().unwrap_or_default());
+        let mut resolved_pillar = pillar_of(item.source_kind.as_deref().unwrap_or_default())
+            .as_str()
+            .to_string();
+        let mut resolved_category = category_of(item.memory_type).to_string();
+        let mut resolved_state = item.state.as_str().to_string();
+        let mut resolved_about = item.key.clone();
+        let mut resolved_trust = 0.5f64;
+        let mut asserted_at: Option<String> = item.observed_at.clone();
+        let mut valid_until: Option<String> = item.valid_to.clone();
+        let mut supersedes: Option<String> = None;
+        let superseded_by: Option<String> = None;
+        let mut corroboration_count: i64 = 0;
+        let mut trace_count: i64 = item.access_count;
+        let mut trace_entries: Vec<Value> = Vec::new();
+        let mut combined_associations: Vec<Value> = associations
+            .iter()
+            .map(|edge| {
+                json!({
+                    "to": edge.to_id,
+                    "relation": edge.relation,
+                    "weight": edge.weight,
+                })
+            })
+            .collect();
+
+        if let Some(substrate) = self.service.substrate() {
+            let owner = self.service.owner_id();
+            if let Ok(Some(sub_rec)) = substrate.get_record(&owner, record_id).await {
+                resolved_pillar = sub_rec.pillar;
+                resolved_category = sub_rec.category;
+                resolved_state = sub_rec.state;
+                if sub_rec.about.is_some() {
+                    resolved_about = sub_rec.about;
+                }
+                resolved_trust = sub_rec.trust;
+                if sub_rec.asserted_at.is_some() {
+                    asserted_at = sub_rec.asserted_at;
+                }
+                if sub_rec.valid_until.is_some() {
+                    valid_until = sub_rec.valid_until;
+                }
+                supersedes = sub_rec.supersedes;
+            }
+            if let Ok(traces) = substrate.recent_traces(&owner, record_id, 200).await {
+                if !traces.is_empty() {
+                    trace_count = trace_count.max(traces.len() as i64);
+                    trace_entries = traces
+                        .into_iter()
+                        .take(20)
+                        .map(|t| {
+                            json!({
+                                "query": t.query,
+                                "rank": t.rank,
+                                "at": t.at,
+                                "session": t.session,
+                            })
+                        })
+                        .collect();
+                }
+            }
+            if let Ok(links) = substrate.links_from(&owner, record_id, None).await {
+                for link in links {
+                    let already = combined_associations.iter().any(|existing| {
+                        existing["to"].as_str() == Some(link.to.as_str())
+                            && existing["relation"].as_str() == Some(link.kind.as_str())
+                    });
+                    if !already {
+                        combined_associations.push(json!({
+                            "to": link.to,
+                            "relation": link.kind,
+                            "weight": link.confidence,
+                        }));
+                    }
+                }
+            }
+            if let Ok(count) = substrate.corroboration_count(&owner, record_id).await {
+                corroboration_count = count;
+            }
+        }
+
         let summary = format!(
             "Record {} ({} memory, category {}, pillar {}, state {}, confidence {:.2}, recalled {}×, {} association(s)).",
             item.id,
             item.memory_type.as_str(),
-            category_of(item.memory_type),
-            pillar.as_str(),
-            item.state.as_str(),
+            resolved_category,
+            resolved_pillar,
+            resolved_state,
             item.confidence,
-            item.access_count,
-            associations.len()
+            trace_count,
+            combined_associations.len()
         );
+        let provenance_entries: Vec<Value> = item
+            .provenance
+            .sources
+            .iter()
+            .map(|source| {
+                json!({
+                    "kind": source.kind,
+                    "reference": source.reference,
+                    "observed_at": source.observed_at,
+                    "note": source.note,
+                })
+            })
+            .collect();
         ToolOutput::ok(summary).with_structured(json!({
             "record_id": item.id,
             "memory_type": item.memory_type.as_str(),
-            "category": category_of(item.memory_type),
-            "pillar": pillar.as_str(),
+            "category": resolved_category,
+            "pillar": resolved_pillar,
             "scope": item.scope,
             "workspace": item.workspace,
-            "about": item.key,
+            "about": resolved_about,
             "content": item.content,
             "summary": item.summary,
             "tags": item.tags,
             "source_kind": item.source_kind,
             "source_ref": item.source_ref,
             "confidence": item.confidence,
+            "trust": resolved_trust,
             "salience": item.salience,
             "importance": item.importance,
             "uncertainty": item.uncertainty,
             "affect": { "valence": item.affect.valence, "arousal": item.affect.arousal },
-            "state": item.state.as_str(),
+            "state": resolved_state,
+            "asserted_at": asserted_at,
             "valid_from": item.valid_from,
-            "valid_to": item.valid_to,
+            "valid_to": valid_until,
+            "valid_until": valid_until,
+            "supersedes": supersedes,
+            "superseded_by": superseded_by,
+            "corroboration_count": corroboration_count,
             "observed_at": item.observed_at,
             "accessed_at": item.accessed_at,
             "expires_at": item.expires_at,
@@ -1066,20 +1474,10 @@ impl PhoenixTool for MemoryInspectTool {
             "embedded": item.embedded,
             "success_count": item.success_count,
             "failure_count": item.failure_count,
-            // Documented drift: the trace layer's reinforcement count rides on
-            // access_count until the substrate's trace read lands.
-            "recall_trace_count": item.access_count,
-            "provenance": item.provenance.sources.iter().map(|source| json!({
-                "kind": source.kind,
-                "reference": source.reference,
-                "observed_at": source.observed_at,
-                "note": source.note,
-            })).collect::<Vec<_>>(),
-            "associations": associations.iter().map(|edge| json!({
-                "to": edge.to_id,
-                "relation": edge.relation,
-                "weight": edge.weight,
-            })).collect::<Vec<_>>(),
+            "recall_trace_count": trace_count,
+            "recall_traces": trace_entries,
+            "provenance": provenance_entries,
+            "associations": combined_associations,
         }))
     }
 }

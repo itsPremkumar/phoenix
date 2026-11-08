@@ -76,10 +76,37 @@ pub fn router() -> Router<AppState> {
         .route("/api/memory/cognitive/recall", post(recall))
         .route("/api/memory/cognitive/reconcile", post(reconcile))
         // Wave-5 panel surface: browse the canonical substrate by pillar /
-        // category / state, and inspect one record's provenance, recall traces
-        // and association edges.
+        // category / state, inspect one record's provenance, recall traces
+        // and association edges, and invoke substrate write/recall/blackboard/
+        // prospective/parametric operations under owner scoping.
         .route("/api/memory/substrate", get(substrate_records))
+        .route("/api/memory/substrate/remember", post(substrate_remember))
+        .route("/api/memory/substrate/recall", post(substrate_recall))
+        .route(
+            "/api/memory/substrate/prospective/due",
+            get(substrate_due_intentions),
+        )
+        .route(
+            "/api/memory/substrate/blackboard/{section}",
+            get(substrate_blackboard_read).post(substrate_blackboard_post),
+        )
+        .route(
+            "/api/memory/substrate/parametric",
+            get(substrate_parametric_list).post(substrate_parametric_upsert),
+        )
         .route("/api/memory/substrate/{record_id}", get(substrate_record))
+        .route(
+            "/api/memory/substrate/{record_id}/forget",
+            post(substrate_forget),
+        )
+        .route(
+            "/api/memory/substrate/{record_id}/corroborate",
+            post(substrate_corroborate),
+        )
+        .route(
+            "/api/memory/substrate/{record_id}/outcome",
+            post(substrate_procedure_outcome),
+        )
 }
 
 /// Filters for `GET /api/memory/substrate`.
@@ -158,12 +185,457 @@ async fn substrate_record(
         .links_from(&owner, &record_id, None)
         .await
         .unwrap_or_default();
+    let corroboration_count = substrate
+        .corroboration_count(&owner, &record_id)
+        .await
+        .unwrap_or(0);
     Json(json!({
         "record": record,
         "recent_traces": traces,
         "associations": associations,
+        "corroboration_count": corroboration_count,
     }))
     .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateRememberBody {
+    #[serde(default)]
+    pub content: String,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub pillar: Option<String>,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub source_kind: Option<String>,
+    #[serde(default)]
+    pub source_ref: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
+    pub predicate: Option<String>,
+    #[serde(default)]
+    pub object: Option<String>,
+    #[serde(default)]
+    pub valid_from: Option<String>,
+    #[serde(default)]
+    pub valid_until: Option<String>,
+    #[serde(default)]
+    pub confidence: Option<f64>,
+    #[serde(default)]
+    pub trust: Option<f64>,
+    #[serde(default)]
+    pub salience: Option<f64>,
+    #[serde(default)]
+    pub trigger_when: Option<Value>,
+    #[serde(default)]
+    pub steps: Option<Vec<Value>>,
+    #[serde(default)]
+    pub spatial: Option<phoenix_storage_surrealdb::memory_substrate::SpatialPayload>,
+}
+
+async fn substrate_remember(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SubstrateRememberBody>,
+) -> Response {
+    if state.memory.substrate().is_none() {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    }
+    if body.content.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "content is required");
+    }
+    let pillar = body
+        .pillar
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("experiential")
+        .to_string();
+    let category = body
+        .category
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("knowledge")
+        .to_string();
+    let confidence = body
+        .confidence
+        .unwrap_or(if pillar == "authoritative" { 0.9 } else { 0.7 })
+        .clamp(0.0, 1.0);
+    let trust = body
+        .trust
+        .unwrap_or(if pillar == "authoritative" { 0.9 } else { 0.5 })
+        .clamp(0.0, 1.0);
+    let salience = body.salience.unwrap_or(0.5).clamp(0.0, 1.0);
+    let req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+        workspace: body.workspace.or_else(|| Some("workspace".into())),
+        project: body.project,
+        content: body.content,
+        summary: body.summary,
+        pillar,
+        category,
+        about: body.about,
+        source_kind: body.source_kind.or_else(|| Some("api".into())),
+        source_ref: body.source_ref,
+        tags: body.tags,
+        predicate: body.predicate,
+        object: body.object,
+        valid_from: body.valid_from,
+        valid_until: body.valid_until,
+        confidence,
+        trust,
+        salience,
+        trigger_when: body.trigger_when,
+        steps: body.steps,
+        spatial: body.spatial,
+        ..Default::default()
+    };
+    match state.memory.reconcile_or_remember_substrate_record(req).await {
+        Ok(outcome) => {
+            let record_id = outcome
+                .new_record_id
+                .clone()
+                .or(outcome.existing_record_id.clone());
+            Json(json!({
+                "record_id": record_id,
+                "outcome": outcome,
+            }))
+            .into_response()
+        }
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateRecallBody {
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub strategy: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub project: Option<String>,
+    #[serde(default)]
+    pub category: Option<String>,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub include_uncertain: bool,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+async fn substrate_recall(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SubstrateRecallBody>,
+) -> Response {
+    use phoenix_memory::strategies::{
+        MemoryServiceRecaller, MemoryStrategy, RecallQuery, StrategyRecaller,
+    };
+    if body.query.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "query is required");
+    }
+    let owner = state.store.owner_id().to_string();
+    let mut query = RecallQuery::new(&owner, &body.query);
+    query.workspace = body.workspace.unwrap_or_default();
+    query.project = body.project.unwrap_or_default();
+    query.limit = body.limit.unwrap_or(10).clamp(1, 50);
+    query.include_uncertain = body.include_uncertain;
+    if let Some(strategy_name) = body.strategy.as_deref() {
+        let Some(strategy) = MemoryStrategy::parse(strategy_name) else {
+            return api_error(StatusCode::BAD_REQUEST, "unknown memory strategy");
+        };
+        query = strategy.preset(&query);
+    }
+    if body.category.is_some() {
+        query.category = body.category;
+    }
+    if body.about.is_some() {
+        query.about = body.about;
+    }
+    let recaller = MemoryServiceRecaller::new(state.memory.clone());
+    match recaller.recall(&query).await {
+        Ok(hits) => Json(json!({
+            "owner": owner,
+            "count": hits.len(),
+            "hits": hits,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
+async fn substrate_forget(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+) -> Response {
+    match state.memory.forget_substrate_or_invalidate(&record_id).await {
+        Ok(true) => Json(json!({
+            "record_id": record_id,
+            "state": "forgotten",
+            "forgotten": true,
+        }))
+        .into_response(),
+        Ok(false) => api_error(
+            StatusCode::NOT_FOUND,
+            "memory record not found or already not live",
+        ),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateCorroborateBody {
+    #[serde(default)]
+    pub by_agent: String,
+    #[serde(default)]
+    pub promote_threshold: Option<i64>,
+}
+
+async fn substrate_corroborate(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+    Json(body): Json<SubstrateCorroborateBody>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let by_agent = body.by_agent.trim();
+    if by_agent.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "by_agent is required");
+    }
+    let provenance_id = match substrate.corroborate(&owner, &record_id, by_agent).await {
+        Ok(id) => id,
+        Err(error) => return api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    };
+    let count = substrate
+        .corroboration_count(&owner, &record_id)
+        .await
+        .unwrap_or(1);
+    let promoted = if let Some(threshold) = body.promote_threshold {
+        substrate
+            .promote_if_corroborated(&owner, &record_id, threshold.max(1))
+            .await
+            .unwrap_or(false)
+    } else {
+        false
+    };
+    Json(json!({
+        "record_id": record_id,
+        "provenance_record_id": provenance_id,
+        "corroboration_count": count,
+        "promoted": promoted,
+    }))
+    .into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateOutcomeBody {
+    #[serde(default)]
+    pub succeeded: bool,
+}
+
+async fn substrate_procedure_outcome(
+    ScopedAppState(state): ScopedAppState,
+    Path(record_id): Path<String>,
+    Json(body): Json<SubstrateOutcomeBody>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    match substrate
+        .record_procedure_outcome(&owner, &record_id, body.succeeded)
+        .await
+    {
+        Ok(confidence) => Json(json!({
+            "record_id": record_id,
+            "succeeded": body.succeeded,
+            "confidence": confidence,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct BlackboardPostBody {
+    #[serde(default)]
+    pub key: String,
+    #[serde(default)]
+    pub payload: Value,
+    #[serde(default)]
+    pub by_agent: String,
+    #[serde(default)]
+    pub ttl_seconds: Option<u64>,
+}
+
+async fn substrate_blackboard_read(
+    ScopedAppState(state): ScopedAppState,
+    Path(section): Path<String>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    match substrate.blackboard_read(&owner, &section).await {
+        Ok(entries) => Json(json!({
+            "owner": owner,
+            "section": section,
+            "count": entries.len(),
+            "entries": entries,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+async fn substrate_blackboard_post(
+    ScopedAppState(state): ScopedAppState,
+    Path(section): Path<String>,
+    Json(body): Json<BlackboardPostBody>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let by_agent = if body.by_agent.trim().is_empty() {
+        "api"
+    } else {
+        body.by_agent.trim()
+    };
+    let redacted_payload = state.memory.redact_value(&body.payload);
+    match substrate
+        .blackboard_post(
+            &owner,
+            &section,
+            &body.key,
+            &redacted_payload,
+            by_agent,
+            body.ttl_seconds,
+        )
+        .await
+    {
+        Ok(entry_id) => Json(json!({
+            "entry_id": entry_id,
+            "section": section,
+            "key": body.key,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct DueIntentionsQuery {
+    #[serde(default)]
+    pub at: Option<String>,
+}
+
+async fn substrate_due_intentions(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<DueIntentionsQuery>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let now = query
+        .at
+        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    match substrate.due_intentions(&owner, &now).await {
+        Ok(records) => Json(json!({
+            "owner": owner,
+            "at": now,
+            "count": records.len(),
+            "intentions": records,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ParametricQuery {
+    #[serde(default)]
+    pub model_name: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+async fn substrate_parametric_list(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<ParametricQuery>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    match substrate
+        .list_parametric_registry(&owner, query.model_name.as_deref(), limit)
+        .await
+    {
+        Ok(entries) => Json(json!({
+            "owner": owner,
+            "count": entries.len(),
+            "entries": entries,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+async fn substrate_parametric_upsert(
+    ScopedAppState(state): ScopedAppState,
+    Json(mut row): Json<phoenix_storage_surrealdb::memory_substrate::ParametricRegistryRow>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    row.owner = state.store.owner_id().to_string();
+    match substrate.upsert_parametric_registry(&row).await {
+        Ok(id) => Json(json!({
+            "record_id": id,
+            "owner": row.owner,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
 }
 
 /// Body of `POST /api/memory/cognitive/episodic`.

@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn near_identical_embeddings_cluster() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             let mut a = state.insert("a", "the same sentence", Some("topic"), "experiential", "knowledge", T1);
@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn records_without_embeddings_never_merge() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             let mut a = state.insert("a", "identical text", Some("topic"), "experiential", "knowledge", T1);
@@ -375,7 +375,7 @@ mod tests {
 
     #[test]
     fn staleness_needs_enough_newer_records() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             state.insert("sum", "week 1 recap", Some("week"), "experiential", "summary", T1);
@@ -518,7 +518,7 @@ mod tests {
 
     #[test]
     fn rebuilt_text_is_extractive_deduplicated_and_newest_first() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             let summary = state.insert("sum", "old week recap", Some("week"), "experiential", "summary", T1);

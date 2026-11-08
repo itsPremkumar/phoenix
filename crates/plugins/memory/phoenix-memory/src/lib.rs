@@ -1,4 +1,5 @@
 //! Durable memory for Phoenix agents.
+#![recursion_limit = "256"]
 #![allow(unused_imports, dead_code)]
 //!
 //! Phoenix implements the full set of agent-memory types in one record store, rather
@@ -92,7 +93,10 @@ pub mod structures;
 pub mod letta;
 
 pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
-pub use benchmark::{run_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark};
+pub use benchmark::{
+    run_benchmark, run_strategy_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark,
+    StrategyBenchmarkEntry, StrategyBenchmarkReport,
+};
 pub use consensus::{ConsensusService, DivergentStatement, SubjectConsensus};
 pub use consequence::{Consequence, ConsequenceSimulator, Consequences};
 pub use consolidation::{

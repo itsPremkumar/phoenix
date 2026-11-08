@@ -971,6 +971,21 @@ pub struct RecallHit {
     /// window (the metamemory signal).
     #[serde(default)]
     pub reinforcement: i64,
+    /// The record's salience in `[0, 1]`.
+    #[serde(default = "default_salience")]
+    pub salience: f64,
+    /// How many procedural executions succeeded (`0` when non-procedural).
+    #[serde(default)]
+    pub success_count: i64,
+    /// How many procedural executions failed (`0` when non-procedural).
+    #[serde(default)]
+    pub failure_count: i64,
+    /// Summary coverage span (`covers`) when the record is a summary.
+    #[serde(default)]
+    pub covers: Option<String>,
+    /// The subject key (`about`) when stamped on the record.
+    #[serde(default)]
+    pub about: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -2550,6 +2565,7 @@ impl MemorySubstrate {
         statement.push_str(&format!(
             "LET $records = ( \
                 SELECT record_id, content, summary, pillar, category, confidence, trust, \
+                       salience, success_count, failure_count, covers, about, \
                        source_kind, created_at, \
                        {assoc_hops}.record_id AS associations, \
                        {rel_hops}.record_id AS rel_links \
@@ -3332,6 +3348,16 @@ struct RecallRow {
     #[serde(default)]
     trust: Option<f64>,
     #[serde(default)]
+    salience: Option<f64>,
+    #[serde(default)]
+    success_count: Option<i64>,
+    #[serde(default)]
+    failure_count: Option<i64>,
+    #[serde(default)]
+    covers: Option<String>,
+    #[serde(default)]
+    about: Option<String>,
+    #[serde(default)]
     source_kind: Option<String>,
     #[serde(default)]
     created_at: Option<String>,
@@ -3497,6 +3523,14 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
                 at: record.created_at.clone().unwrap_or_default(),
                 associations,
                 reinforcement: reinforcements.get(&id).copied().unwrap_or(0),
+                salience: record
+                    .salience
+                    .unwrap_or(DEFAULT_SALIENCE)
+                    .clamp(0.0, 1.0),
+                success_count: record.success_count.unwrap_or(0).max(0),
+                failure_count: record.failure_count.unwrap_or(0).max(0),
+                covers: record.covers.clone(),
+                about: record.about.clone(),
             })
         })
         .collect();

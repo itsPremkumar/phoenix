@@ -2156,6 +2156,30 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         Some(self.substrate())
     }
 
+    fn repository_owner_id(&self) -> Option<&str> {
+        self.repository_owner.as_deref()
+    }
+
+    async fn forget_substrate_record(&self, record_id: &str) -> phoenix_core::Result<Option<bool>> {
+        let owner = self.repository_owner()?;
+        let forgotten = self.substrate().forget(owner, record_id).await?;
+        Ok(Some(forgotten))
+    }
+
+    async fn trace_substrate_recall(
+        &self,
+        record_id: &str,
+        session: Option<&str>,
+        query: &str,
+        rank: usize,
+    ) -> phoenix_core::Result<bool> {
+        let owner = self.repository_owner()?;
+        self.substrate()
+            .trace_recall(owner, record_id, session, query, rank)
+            .await?;
+        Ok(true)
+    }
+
 
     async fn remember_substrate_record(
         &self,

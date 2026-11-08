@@ -324,3 +324,186 @@ impl Generator {
         token
     }
 }
+
+/// Metrics for one [`crate::strategies::MemoryStrategy`] preset in a strategy benchmark run.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StrategyBenchmarkEntry {
+    #[serde(default)]
+    pub strategy: String,
+    #[serde(default)]
+    pub query: String,
+    #[serde(default)]
+    pub expected_id: String,
+    #[serde(default)]
+    pub retrieved_ids: Vec<String>,
+    #[serde(default)]
+    pub hit_at_1: bool,
+    #[serde(default)]
+    pub hit_at_k: bool,
+    #[serde(default)]
+    pub latency_ms: f64,
+}
+
+/// Aggregate benchmark report across [`crate::strategies::MemoryStrategy`] presets.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct StrategyBenchmarkReport {
+    #[serde(default)]
+    pub strategies_evaluated: usize,
+    #[serde(default)]
+    pub precision_at_1: f64,
+    #[serde(default)]
+    pub recall_at_k: f64,
+    #[serde(default)]
+    pub latency_p50_ms: f64,
+    #[serde(default)]
+    pub latency_p95_ms: f64,
+    #[serde(default)]
+    pub entries: Vec<StrategyBenchmarkEntry>,
+}
+
+/// Seed representative records across the canonical categories and evaluate
+/// the per-type [`crate::strategies::MemoryStrategy`] presets through
+/// [`crate::strategies::MemoryServiceRecaller`].
+pub async fn run_strategy_benchmark(
+    service: &MemoryService,
+    scope: &str,
+    cleanup_after: bool,
+) -> Result<StrategyBenchmarkReport> {
+    use crate::service::MemoryWrite;
+    use crate::strategies::{MemoryServiceRecaller, MemoryStrategy, RecallQuery, StrategyRecaller};
+
+    let seeds: Vec<(MemoryStrategy, MemoryType, &str, &str)> = vec![
+        (
+            MemoryStrategy::Working,
+            MemoryType::Working,
+            "working_marker_alpha active migration step on auth gateway",
+            "working_marker_alpha auth gateway",
+        ),
+        (
+            MemoryStrategy::Episodic,
+            MemoryType::Episodic,
+            "episodic_marker_beta deployment rollback finished at 04:15 UTC",
+            "episodic_marker_beta deployment rollback",
+        ),
+        (
+            MemoryStrategy::Semantic,
+            MemoryType::Semantic,
+            "semantic_marker_gamma SurrealDB 4 uses HNSW and BM25 fusion",
+            "semantic_marker_gamma SurrealDB HNSW",
+        ),
+        (
+            MemoryStrategy::Procedural,
+            MemoryType::Procedural,
+            "procedural_marker_delta run cargo check then cargo test on touched crate",
+            "procedural_marker_delta cargo check",
+        ),
+        (
+            MemoryStrategy::Prospective,
+            MemoryType::Prospective,
+            "prospective_marker_epsilon rotate TLS certificate before Friday maintenance",
+            "prospective_marker_epsilon rotate TLS",
+        ),
+        (
+            MemoryStrategy::Affective,
+            MemoryType::Reflective,
+            "affective_marker_zeta operator prefers concise status updates during incidents",
+            "affective_marker_zeta concise status",
+        ),
+        (
+            MemoryStrategy::Summary,
+            MemoryType::Summary,
+            "summary_marker_eta weekly sprint digest covering storage and memory milestones",
+            "summary_marker_eta weekly sprint",
+        ),
+    ];
+
+    let mut seeded_ids: Vec<(MemoryStrategy, String, String)> = Vec::with_capacity(seeds.len());
+    for (strategy, mem_type, content, query_text) in seeds {
+        let id = if service.substrate().is_some() {
+            let req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                workspace: Some(scope.to_string()),
+                content: content.to_string(),
+                pillar: "experiential".to_string(),
+                category: crate::strategies::category_of(mem_type).to_string(),
+                confidence: 0.85,
+                trust: 0.7,
+                salience: 0.8,
+                ..Default::default()
+            };
+            service.remember_substrate_record(req).await?
+        } else {
+            service
+                .write(
+                    MemoryWrite::new(mem_type, content)
+                        .in_scope(scope)
+                        .with_summary(content),
+                )
+                .await?
+                .id
+        };
+        seeded_ids.push((strategy, id, query_text.to_string()));
+    }
+
+    let recaller = MemoryServiceRecaller::new(service.clone());
+    let mut entries = Vec::with_capacity(seeded_ids.len());
+    let mut latencies = Vec::with_capacity(seeded_ids.len());
+    let mut hits_at_1 = 0usize;
+    let mut hits_at_k = 0usize;
+
+    for (strategy, expected_id, query_text) in &seeded_ids {
+        let mut base = RecallQuery::new(&service.owner_id(), query_text);
+        base.workspace = scope.to_string();
+        base.limit = 5;
+        let preset_query = strategy.preset(&base);
+        let started = Instant::now();
+        let hits = recaller
+            .recall(&preset_query)
+            .await
+            .map_err(phoenix_core::PhoenixError::Storage)?;
+        let latency_ms = started.elapsed().as_secs_f64() * 1000.0;
+        latencies.push(latency_ms);
+        let retrieved_ids: Vec<String> = hits.into_iter().map(|h| h.record_id).collect();
+        let hit_at_1 = retrieved_ids.first().is_some_and(|id| id == expected_id);
+        let hit_at_k = retrieved_ids.iter().any(|id| id == expected_id);
+        if hit_at_1 {
+            hits_at_1 += 1;
+        }
+        if hit_at_k {
+            hits_at_k += 1;
+        }
+        entries.push(StrategyBenchmarkEntry {
+            strategy: strategy.as_str().to_string(),
+            query: query_text.clone(),
+            expected_id: expected_id.clone(),
+            retrieved_ids,
+            hit_at_1,
+            hit_at_k,
+            latency_ms,
+        });
+    }
+
+    if cleanup_after {
+        for (_, id, _) in &seeded_ids {
+            let _ = service.forget_substrate_or_invalidate(id).await;
+        }
+        let _ = cleanup(service, scope).await;
+    }
+
+    let count = entries.len();
+    Ok(StrategyBenchmarkReport {
+        strategies_evaluated: count,
+        precision_at_1: if count == 0 {
+            0.0
+        } else {
+            hits_at_1 as f64 / count as f64
+        },
+        recall_at_k: if count == 0 {
+            0.0
+        } else {
+            hits_at_k as f64 / count as f64
+        },
+        latency_p50_ms: percentile(&mut latencies, 0.50),
+        latency_p95_ms: percentile(&mut latencies, 0.95),
+        entries,
+    })
+}

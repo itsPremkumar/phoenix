@@ -213,7 +213,7 @@ mod tests {
 
     #[tokio::test]
     async fn post_and_read_round_trip_keeps_the_newest_per_key() {
-        let (substrate, mock) = setup();
+        let (substrate, _mock) = setup();
         let board = Blackboard::new(substrate);
 
         board

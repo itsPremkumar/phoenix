@@ -830,7 +830,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_run_repository(run_repository.clone())
         .with_routing_repository(repos.routing())
         .with_task_repository(task_repository.clone())
-        .with_tool_ledger_repository(tool_ledger_repository.clone());
+        .with_tool_ledger_repository(tool_ledger_repository.clone())
+        .with_memory_repository(memory_repository.clone());
         let agent = match repos.scorecard() {
             Some(repository) => agent.with_scorecard_repository(repository),
             None => agent,
@@ -900,7 +901,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         .with_run_repository(run_repository.clone())
         .with_routing_repository(repos.routing())
         .with_task_repository(task_repository.clone())
-        .with_tool_ledger_repository(tool_ledger_repository.clone());
+        .with_tool_ledger_repository(tool_ledger_repository.clone())
+        .with_memory_repository(memory_repository.clone());
         let autopilot_agent = match repos.scorecard() {
             Some(repository) => autopilot_agent.with_scorecard_repository(repository),
             None => autopilot_agent,

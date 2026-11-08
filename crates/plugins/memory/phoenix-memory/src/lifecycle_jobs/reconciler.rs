@@ -50,6 +50,18 @@ pub enum ReconcileMode {
     Uncertainty,
 }
 
+impl ReconcileMode {
+    /// Wire name of the reconciliation mode.
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ReconcileMode::Committed => "committed",
+            ReconcileMode::Skipped => "skipped",
+            ReconcileMode::Superseded => "superseded",
+            ReconcileMode::Uncertainty => "uncertainty",
+        }
+    }
+}
+
 /// Serde's default mode for a decoded outcome: a plain commit.
 impl Default for ReconcileMode {
     fn default() -> Self {
@@ -80,7 +92,7 @@ pub struct ReconcileOutcome {
 
 impl ReconcileOutcome {
     /// A plain-commit outcome.
-    fn committed(new_record_id: Option<String>) -> Self {
+    pub fn committed(new_record_id: Option<String>) -> Self {
         ReconcileOutcome {
             mode: ReconcileMode::Committed,
             existing_record_id: None,
@@ -292,7 +304,7 @@ mod tests {
 
     #[test]
     fn identical_content_skips_after_normalization() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         mock_state.lock().insert(
             "head",
             "Postgres   runs on port 5432",
@@ -316,7 +328,7 @@ mod tests {
 
     #[test]
     fn same_stream_conflict_supersedes() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         mock_state.lock().insert(
             "head",
             "Postgres runs on port 5432",
@@ -340,7 +352,7 @@ mod tests {
 
     #[test]
     fn authoritative_vs_experiential_reconciles_into_uncertainty() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         mock_state.lock().insert(
             "doc",
             "The vendor documents port 5432",
@@ -364,7 +376,7 @@ mod tests {
 
     #[test]
     fn the_newest_same_subject_record_is_the_stream_head() {
-        let mut mock_state = MockSubstrate::new();
+        let mock_state = MockSubstrate::new();
         {
             let mut state = mock_state.lock();
             state.insert(

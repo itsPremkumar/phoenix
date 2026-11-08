@@ -29,6 +29,9 @@ macro_rules! memory_contract {
             /// own a SurrealDB engine (the SQLite compat store and test doubles),
             /// so callers can degrade visibly instead of opening a second store.
             fn memory_substrate(&self) -> Option<crate::memory_substrate::MemorySubstrate> { None }
+            /// The authenticated owner bound to this repository, when the
+            /// backend tracks one (`Some("local")` or the caller's principal).
+            fn repository_owner_id(&self) -> Option<&str> { None }
             /// Write one typed record through the canonical substrate while
             /// deriving its owner from this repository's authenticated scope.
             async fn remember_substrate_record(
@@ -37,6 +40,24 @@ macro_rules! memory_contract {
                 Err(PhoenixError::Unavailable(
                     "this memory repository does not provide the canonical substrate writer".into(),
                 ))
+            }
+            /// Soft-forget one record in the canonical substrate (`state =
+            /// 'forgotten'`, `valid_until = time::now()`) under this
+            /// repository's bound owner. Returns `Ok(None)` when the backend
+            /// does not host a canonical substrate.
+            async fn forget_substrate_record(&self, record_id: &str) -> Result<Option<bool>> {
+                Ok(None)
+            }
+            /// Record a recall trace edge (`session -> recalled -> memory_item`)
+            /// under this repository's bound owner.
+            async fn trace_substrate_recall(
+                &self,
+                record_id: &str,
+                session: Option<&str>,
+                query: &str,
+                rank: usize,
+            ) -> Result<bool> {
+                Ok(false)
             }
             /// Replace the current thread's rolling context using the owner
             /// bound to this repository.

@@ -521,6 +521,14 @@ impl MemoryBenchmarkService {
     ) -> phoenix_core::Result<crate::RetrievalBenchmark> {
         crate::benchmark::run_benchmark(&self.0, options).await
     }
+
+    pub async fn run_strategies(
+        &self,
+        workspace: &str,
+        k: usize,
+    ) -> phoenix_core::Result<crate::StrategyBenchmarkReport> {
+        crate::benchmark::run_strategy_benchmark(&self.0, workspace, k).await
+    }
 }
 
 impl MemoryServiceBinding for MemoryBenchmarkService {
