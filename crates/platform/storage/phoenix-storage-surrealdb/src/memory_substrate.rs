@@ -111,8 +111,8 @@ use surrealdb::types::{Datetime, Duration, Object, RecordId, SurrealValue, Value
 use crate::engine::{optional, value, SurrealEngine};
 use crate::error::{SurrealError, SurrealResult};
 use crate::schema::{
-    EMBEDDING_DIMENSION, MEMORY_BLACKBOARD_TABLE, MEMORY_RECALLED_EDGE_TABLE, MEMORY_TABLE,
-    SESSION_TABLE, SUBSTRATE_SCHEMA,
+    EMBEDDING_DIMENSION, MEMORY_BLACKBOARD_TABLE, MEMORY_PARAMETRIC_REGISTRY_TABLE,
+    MEMORY_RECALLED_EDGE_TABLE, MEMORY_TABLE, SESSION_TABLE, SUBSTRATE_SCHEMA,
 };
 
 // ---------------------------------------------------------------------------
@@ -301,6 +301,10 @@ pub struct MemoryRecord {
     /// The time range a summary node covers.
     #[serde(default)]
     pub covers: Option<String>,
+    /// An optional typed spatial payload (point / region / path) with frame and
+    /// units (roadmap §4.4). Validated in Rust before it is written.
+    #[serde(default)]
+    pub spatial: Option<SpatialPayload>,
     /// The record's own embedding (the substrate's HNSW column).
     #[serde(default)]
     pub embedding: Option<Vec<f32>>,
@@ -365,6 +369,7 @@ impl Default for MemoryRecord {
             fail_count: 0,
             level: None,
             covers: None,
+            spatial: None,
             embedding: None,
             created_at: None,
         }
@@ -458,6 +463,9 @@ pub struct RememberRequest {
     /// The time range a summary node covers.
     #[serde(default)]
     pub covers: Option<String>,
+    /// An optional typed spatial payload carried by the record (roadmap §4.4).
+    #[serde(default)]
+    pub spatial: Option<SpatialPayload>,
     /// The workspace tenancy stamp. Unset keeps the record unfiltered.
     #[serde(default)]
     pub workspace: Option<String>,
@@ -494,6 +502,7 @@ impl Default for RememberRequest {
             steps: None,
             level: None,
             covers: None,
+            spatial: None,
             workspace: None,
             project: None,
             owner: String::new(),
@@ -508,6 +517,87 @@ impl RememberRequest {
             owner: owner.to_string(),
             content: content.to_string(),
             ..Self::default()
+        }
+    }
+
+    /// Attach a typed spatial payload to the request.
+    pub fn with_spatial(mut self, spatial: SpatialPayload) -> Self {
+        self.spatial = Some(spatial);
+        self
+    }
+}
+
+/// A typed spatial payload (roadmap §4.4): a point, region, or path with an
+/// explicit coordinate frame and units, and an optional positional uncertainty.
+/// It is stored as a FLEXIBLE object column on the canonical record and
+/// validated in Rust so malformed geometry never reaches the database.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SpatialPayload {
+    /// The geometry kind (`point` | `region` | `path`).
+    #[serde(default = "default_spatial_kind")]
+    pub kind: String,
+    /// The coordinate reference system / frame (e.g. `wgs84`, `utm33n`,
+    /// `local`).
+    #[serde(default)]
+    pub frame: Option<String>,
+    /// The units the coordinates are expressed in (e.g. `degrees`, `meters`).
+    #[serde(default)]
+    pub units: Option<String>,
+    /// The flattened coordinate list. A `point` carries `[x, y]`; a `region` a
+    /// closed polygon ring as `[x0, y0, x1, y1, ...]`; a `path` its vertices
+    /// the same way. Every value must be finite.
+    #[serde(default)]
+    pub coordinates: Vec<f64>,
+    /// Optional positional uncertainty in the same units as `coordinates`.
+    #[serde(default)]
+    pub uncertainty: Option<f64>,
+}
+
+fn default_spatial_kind() -> String {
+    "point".to_string()
+}
+
+/// Validate a spatial payload before it reaches the database.
+fn validate_spatial(spatial: &SpatialPayload) -> SurrealResult<()> {
+    if !matches!(spatial.kind.as_str(), "point" | "region" | "path") {
+        return Err(SurrealError::Record(format!(
+            "unknown spatial kind `{}` (expected one of point, region, path)",
+            spatial.kind
+        )));
+    }
+    if spatial.coordinates.len() < 2 || spatial.coordinates.len() % 2 != 0 {
+        return Err(SurrealError::Record(
+            "spatial coordinates must be a non-empty even-length list of [x, y] pairs".into(),
+        ));
+    }
+    if spatial.kind == "region" && spatial.coordinates.len() < 6 {
+        return Err(SurrealError::Record(
+            "a spatial region needs at least three [x, y] vertices".into(),
+        ));
+    }
+    if spatial.coordinates.iter().any(|value| !value.is_finite()) {
+        return Err(SurrealError::Record(
+            "spatial coordinates must all be finite".into(),
+        ));
+    }
+    if let Some(uncertainty) = spatial.uncertainty {
+        if !uncertainty.is_finite() || uncertainty < 0.0 {
+            return Err(SurrealError::Record(
+                "spatial uncertainty must be a finite non-negative number".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Default for SpatialPayload {
+    fn default() -> Self {
+        Self {
+            kind: default_spatial_kind(),
+            frame: None,
+            units: None,
+            coordinates: Vec::new(),
+            uncertainty: None,
         }
     }
 }
@@ -644,6 +734,61 @@ pub struct RecallTraceRow {
     /// The session the recall belonged to.
     #[serde(default)]
     pub session: Option<String>,
+}
+
+/// One row of the owner-scoped parametric registry: a model/version/training
+/// provenance entry kept explicitly apart from retrievable records (roadmap
+/// §4.3 — Phoenix never queries learned weights as if they were ordinary rows).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ParametricRegistryRow {
+    /// Phoenix's own identifier for the row.
+    #[serde(default)]
+    pub record_id: String,
+    /// The owner the row belongs to.
+    #[serde(default)]
+    pub owner: String,
+    /// The workspace tenancy stamp; `None` keeps the row unfiltered.
+    #[serde(default)]
+    pub workspace: Option<String>,
+    /// The project tenancy stamp; `None` keeps the row unfiltered.
+    #[serde(default)]
+    pub project: Option<String>,
+    /// The stable model identifier (required).
+    #[serde(default)]
+    pub model_id: String,
+    /// The human-readable model name.
+    #[serde(default)]
+    pub model_name: Option<String>,
+    /// The provider / training lab.
+    #[serde(default)]
+    pub provider: Option<String>,
+    /// The model version/tag.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// The base model the entry was fine-tuned from, when applicable.
+    #[serde(default)]
+    pub base_model: Option<String>,
+    /// How the weights were produced (e.g. `pretrained`, `sft`, `dpo`).
+    #[serde(default)]
+    pub training_method: Option<String>,
+    /// A reference to the training/validation corpus, when known.
+    #[serde(default)]
+    pub dataset_ref: Option<String>,
+    /// When the weights were trained / released (RFC3339).
+    #[serde(default)]
+    pub trained_at: Option<String>,
+    /// A repository / artifact reference for the weights.
+    #[serde(default)]
+    pub repo_ref: Option<String>,
+    /// Free-form provenance notes.
+    #[serde(default)]
+    pub notes: Option<String>,
+    /// When the row was created (RFC3339).
+    #[serde(default)]
+    pub created_at: Option<String>,
+    /// When the row was last changed (RFC3339).
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 // ---------------------------------------------------------------------------
@@ -973,6 +1118,9 @@ fn validate_request(req: &RememberRequest) -> SurrealResult<()> {
             )));
         }
     }
+    if let Some(spatial) = &req.spatial {
+        validate_spatial(spatial)?;
+    }
     Ok(())
 }
 
@@ -1103,6 +1251,14 @@ fn record_body(
     body.insert("steps", req.steps.clone());
     body.insert("level", req.level);
     body.insert("covers", optional(req.covers.as_deref()));
+    // The typed spatial payload (roadmap §4.4), stored as a FLEXIBLE object.
+    let spatial = match &req.spatial {
+        Some(spatial) => value(serde_json::to_value(spatial).map_err(|error| {
+            SurrealError::Record(format!("cannot serialize the spatial payload: {error}"))
+        })?),
+        None => Value::None,
+    };
+    body.insert("spatial", spatial);
     // The substrate's own HNSW column (the derived `memory_vector` row stays
     // written too, so the pre-substrate reads keep working — plan M1's exit
     // gate).
@@ -1174,9 +1330,16 @@ async fn write_record(
 /// pre-substrate rows decode with their columns defaulted instead of failing.
 const RECORD_PROJECTION: &str = "record_id AS id, owner_id AS owner, workspace, project, \
      content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
-     source_ref, source_span, tags, predicate, object, asserted_at, valid_from, valid_until, \
-     supersedes, state, trigger_when, steps, success_count, failure_count AS fail_count, \
-     level, covers, embedding, created_at";
+     source_ref, source_span, tags, predicate, object, spatial, asserted_at, valid_from, \
+     valid_until, supersedes, state, trigger_when, steps, success_count, \
+     failure_count AS fail_count, level, covers, embedding, created_at";
+
+/// The projection the parametric registry read helpers decode onto
+/// [`ParametricRegistryRow`].
+const PARAMETRIC_PROJECTION: &str =
+    "record_id, owner_id AS owner, workspace, project, model_id, model_name, provider, \
+     version, base_model, training_method, dataset_ref, trained_at, repo_ref, notes, \
+     created_at, updated_at";
 
 /// Decode one probed row into a [`MemoryRecord`], cleaning the engine's
 /// stringified record ids on the link fields.
@@ -1185,6 +1348,12 @@ fn decode_record(row: serde_json::Value) -> SurrealResult<MemoryRecord> {
         .map_err(|error| SurrealError::Query(format!("cannot decode a memory record: {error}")))?;
     record.supersedes = record.supersedes.take().map(|raw| clean_record_key(&raw));
     Ok(record)
+}
+
+fn decode_parametric(row: serde_json::Value) -> SurrealResult<ParametricRegistryRow> {
+    serde_json::from_value(row).map_err(|error| {
+        SurrealError::Query(format!("cannot decode a parametric registry row: {error}"))
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2084,6 +2253,138 @@ impl MemorySubstrate {
                 })
             })
             .collect())
+    }
+
+    // -- the owner-scoped parametric registry (roadmap §4.3) ------------------
+    //
+    // The parametric registry records *which* model/version/training produced a
+    // given set of weights. It is an audit/registry table, not a retrievable
+    // fact store: Phoenix never treats learned weights as ordinary records.
+
+    /// Upsert one parametric registry row. A fresh `record_id` is minted when
+    /// the caller leaves it blank; the row is written under `row.owner`.
+    pub async fn upsert_parametric_registry(
+        &self,
+        row: &ParametricRegistryRow,
+    ) -> SurrealResult<String> {
+        if row.owner.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "the parametric registry row must name an owner".to_string(),
+            ));
+        }
+        if row.model_id.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "the parametric registry row must name a model id".to_string(),
+            ));
+        }
+        let record_id = if row.record_id.trim().is_empty() {
+            uuid::Uuid::new_v4().to_string()
+        } else {
+            row.record_id.clone()
+        };
+        let timestamp = now();
+        let created_at = match &row.created_at {
+            Some(created_at) => Some(parse_datetime(created_at)?),
+            None => Some(timestamp),
+        };
+        let trained_at = match &row.trained_at {
+            Some(trained_at) => Some(parse_datetime(trained_at)?),
+            None => None,
+        };
+        let mut body = Object::new();
+        body.insert("record_id", value(record_id.as_str()));
+        body.insert("owner_id", value(row.owner.as_str()));
+        body.insert("scope", value("global"));
+        body.insert("workspace", row.workspace.clone());
+        body.insert("project", row.project.clone());
+        body.insert("model_id", value(row.model_id.as_str()));
+        body.insert("model_name", optional(row.model_name.as_deref()));
+        body.insert("provider", optional(row.provider.as_deref()));
+        body.insert("version", optional(row.version.as_deref()));
+        body.insert("base_model", optional(row.base_model.as_deref()));
+        body.insert("training_method", optional(row.training_method.as_deref()));
+        body.insert("dataset_ref", optional(row.dataset_ref.as_deref()));
+        body.insert("trained_at", trained_at);
+        body.insert("repo_ref", optional(row.repo_ref.as_deref()));
+        body.insert("notes", optional(row.notes.as_deref()));
+        body.insert("created_at", created_at);
+        body.insert("updated_at", timestamp);
+        self.engine
+            .execute_with(
+                "UPSERT $item CONTENT $body;",
+                vec![
+                    (
+                        "item",
+                        value(RecordId::new(
+                            MEMORY_PARAMETRIC_REGISTRY_TABLE,
+                            record_id.as_str(),
+                        )),
+                    ),
+                    ("body", value(body)),
+                ],
+            )
+            .await?;
+        Ok(record_id)
+    }
+
+    /// Read one parametric registry row under `owner`.
+    pub async fn get_parametric_registry(
+        &self,
+        owner: &str,
+        record_id: &str,
+    ) -> SurrealResult<Option<ParametricRegistryRow>> {
+        let statement = format!(
+            "SELECT {PARAMETRIC_PROJECTION} FROM {table} \
+             WHERE record_id = $rid AND owner_id = $owner LIMIT 1;",
+            table = MEMORY_PARAMETRIC_REGISTRY_TABLE,
+        );
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![("rid", value(record_id)), ("owner", value(owner))],
+            )
+            .await?;
+        rows.into_iter().next().map(decode_parametric).transpose()
+    }
+
+    /// List the owner's parametric registry rows, newest first.
+    pub async fn list_parametric_registry(
+        &self,
+        owner: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<ParametricRegistryRow>> {
+        let statement = format!(
+            "SELECT {PARAMETRIC_PROJECTION} FROM {table} \
+             WHERE owner_id = $owner ORDER BY created_at DESC LIMIT {limit};",
+            table = MEMORY_PARAMETRIC_REGISTRY_TABLE,
+        );
+        let rows: Vec<serde_json::Value> = self
+            .engine
+            .query_with(&statement, vec![("owner", value(owner))])
+            .await?;
+        rows.into_iter().map(decode_parametric).collect()
+    }
+
+    /// Delete one of the owner's parametric registry rows. Returns whether a row
+    /// was actually removed.
+    pub async fn delete_parametric_registry(
+        &self,
+        owner: &str,
+        record_id: &str,
+    ) -> SurrealResult<bool> {
+        let statement = format!(
+            "DELETE {table} WHERE record_id = $rid AND owner_id = $owner RETURN BEFORE;",
+            table = MEMORY_PARAMETRIC_REGISTRY_TABLE,
+        );
+        let deleted: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![("rid", value(record_id)), ("owner", value(owner))],
+            )
+            .await?;
+        Ok(!deleted.is_empty())
     }
 
     // -- the one-query recall (plan §3) ---------------------------------------

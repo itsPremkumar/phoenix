@@ -859,3 +859,169 @@ fn subject_lookup_finds_active_records_for_reconciliation() {
         assert!(found.iter().all(|record| record.state == "active"));
     });
 }
+
+// ---------------------------------------------------------------------------
+// Spatial payloads and the parametric registry (roadmap §4.3–§4.4)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn spatial_payload_roundtrips_and_validates() {
+    substrate_test(|| async {
+        let substrate = substrate().await;
+        use phoenix_storage_surrealdb::memory_substrate::SpatialPayload;
+
+        let point = SpatialPayload {
+            kind: "point".to_string(),
+            frame: Some("wgs84".to_string()),
+            units: Some("degrees".to_string()),
+            coordinates: vec![-73.935242, 40.730610],
+            uncertainty: Some(5.0),
+        };
+        let id = substrate
+            .remember(&request("the office is near union square").with_spatial(point))
+            .await
+            .unwrap();
+        let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
+        let stored = record.spatial.expect("the record carries its spatial payload");
+        assert_eq!(stored.kind, "point");
+        assert_eq!(stored.frame.as_deref(), Some("wgs84"));
+        assert_eq!(stored.units.as_deref(), Some("degrees"));
+        assert_eq!(stored.coordinates, vec![-73.935242, 40.730610]);
+        assert_eq!(stored.uncertainty, Some(5.0));
+
+        // A region with three [x, y] vertices validates.
+        let region = SpatialPayload {
+            kind: "region".to_string(),
+            frame: None,
+            units: Some("meters".to_string()),
+            coordinates: vec![0.0, 0.0, 10.0, 0.0, 0.0, 10.0],
+            uncertainty: None,
+        };
+        let region_id = substrate
+            .remember(&request("the staging area bounds").with_spatial(region))
+            .await
+            .unwrap();
+        assert_eq!(
+            substrate
+                .get_record(OWNER, &region_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .spatial
+                .unwrap()
+                .kind,
+            "region"
+        );
+
+        // Malformed geometry is rejected before it reaches the database.
+        let bad_kind = SpatialPayload {
+            kind: "circle".to_string(),
+            ..SpatialPayload::default()
+        };
+        assert!(substrate
+            .remember(&request("bad kind").with_spatial(bad_kind))
+            .await
+            .is_err());
+
+        let odd = SpatialPayload {
+            coordinates: vec![1.0, 2.0, 3.0],
+            ..SpatialPayload::default()
+        };
+        assert!(substrate
+            .remember(&request("odd length").with_spatial(odd))
+            .await
+            .is_err());
+
+        let nan = SpatialPayload {
+            coordinates: vec![f64::NAN, 0.0],
+            ..SpatialPayload::default()
+        };
+        assert!(substrate
+            .remember(&request("nan coordinate").with_spatial(nan))
+            .await
+            .is_err());
+
+        // A path is valid; an under-sized region is not.
+        let path = SpatialPayload {
+            kind: "path".to_string(),
+            coordinates: vec![0.0, 0.0, 1.0, 1.0, 2.0, 0.0],
+            ..SpatialPayload::default()
+        };
+        assert!(substrate
+            .remember(&request("the route").with_spatial(path))
+            .await
+            .is_ok());
+
+        let small_region = SpatialPayload {
+            kind: "region".to_string(),
+            coordinates: vec![0.0, 0.0, 1.0, 1.0],
+            ..SpatialPayload::default()
+        };
+        assert!(substrate
+            .remember(&request("tiny region").with_spatial(small_region))
+            .await
+            .is_err());
+    });
+}
+
+#[test]
+fn parametric_registry_roundtrips_and_is_owner_scoped() {
+    substrate_test(|| async {
+        let substrate = substrate().await;
+        use phoenix_storage_surrealdb::memory_substrate::ParametricRegistryRow;
+
+        let mut row = ParametricRegistryRow {
+            owner: OWNER.to_string(),
+            model_id: "mercury-3".to_string(),
+            provider: Some("inception".to_string()),
+            version: Some("3.0".to_string()),
+            training_method: Some("diffusion".to_string()),
+            dataset_ref: Some("phoenix-private".to_string()),
+            repo_ref: Some("github:inception/mercury".to_string()),
+            ..ParametricRegistryRow::default()
+        };
+        let id = substrate.upsert_parametric_registry(&row).await.unwrap();
+        assert!(!id.is_empty());
+
+        let got = substrate
+            .get_parametric_registry(OWNER, &id)
+            .await
+            .unwrap()
+            .expect("the row is readable");
+        assert_eq!(got.model_id, "mercury-3");
+        assert_eq!(got.provider.as_deref(), Some("inception"));
+        assert_eq!(got.training_method.as_deref(), Some("diffusion"));
+        assert!(got.created_at.is_some());
+
+        // Upserting the same record id updates in place; a fresh id is minted
+        // for a blank one.
+        row.record_id = id.clone();
+        row.version = Some("3.1".to_string());
+        let again = substrate.upsert_parametric_registry(&row).await.unwrap();
+        assert_eq!(again, id);
+
+        let list = substrate.list_parametric_registry(OWNER, 10).await.unwrap();
+        assert!(list.iter().any(|r| r.record_id == id));
+
+        // Owner isolation: the other owner sees nothing and cannot delete it.
+        assert!(substrate
+            .get_parametric_registry(OTHER_OWNER, &id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(substrate
+            .list_parametric_registry(OTHER_OWNER, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(!substrate.delete_parametric_registry(OTHER_OWNER, &id).await.unwrap());
+
+        // The owner can delete it.
+        assert!(substrate.delete_parametric_registry(OWNER, &id).await.unwrap());
+        assert!(substrate
+            .get_parametric_registry(OWNER, &id)
+            .await
+            .unwrap()
+            .is_none());
+    });
+}

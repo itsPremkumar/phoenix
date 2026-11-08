@@ -6080,6 +6080,12 @@ pub struct MemoryConfig {
     /// How often the consolidation pipeline may run, in hours.
     #[serde(default = "default_memory_consolidation_interval_hours")]
     pub consolidation_interval_hours: u64,
+    /// The owners whose substrate lifecycle jobs are scheduled. Explicit account
+    /// scheduling (roadmap Wave 5): the pass never enumerates owners from data,
+    /// so a multi-owner deployment lists the owners to maintain here. Defaults
+    /// to the single `local` owner.
+    #[serde(default = "default_memory_maintenance_owners")]
+    pub maintenance_owners: Vec<String>,
     /// The maximum number of live records of one type in one scope. Zero is unbounded.
     #[serde(default)]
     pub max_items_per_type: usize,
@@ -6323,6 +6329,7 @@ impl Default for MemoryConfig {
             record_episodes: true,
             consolidation_enabled: false,
             consolidation_interval_hours: default_memory_consolidation_interval_hours(),
+            maintenance_owners: default_memory_maintenance_owners(),
             max_items_per_type: 0,
             scope: None,
             embedding_base_url: None,
@@ -7107,6 +7114,9 @@ fn default_memory_preference_budget_bytes() -> usize {
 }
 fn default_memory_consolidation_interval_hours() -> u64 {
     24
+}
+fn default_memory_maintenance_owners() -> Vec<String> {
+    vec!["local".to_string()]
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
     30_000

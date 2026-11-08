@@ -1721,10 +1721,14 @@ fn spawn_memory_lifecycle(
             * 3600,
     );
     let workspace = config.memory.scope_name();
+    let owners = if config.memory.maintenance_owners.is_empty() {
+        vec!["local".to_string()]
+    } else {
+        config.memory.maintenance_owners.clone()
+    };
     spawn_supervised("memory-substrate-lifecycle", shutdown.clone(), move || {
-        let repository = repository.scoped_to("local");
-        let owner = "local".to_string();
         let workspace = workspace.clone();
+        let owners = owners.clone();
         let shutdown = shutdown.clone();
         Box::pin(async move {
             let mut ticker = tokio::time::interval(interval);
@@ -1733,20 +1737,31 @@ fn spawn_memory_lifecycle(
                 tokio::select! {
                     _ = shutdown.cancelled() => break,
                     _ = ticker.tick() => {
-                        match phoenix_memory::lifecycle_jobs::runner::run_owner_pass(
-                            repository.clone(), &owner, &workspace,
-                        ).await {
-                            Ok(report) => tracing::info!(
-                                workspace = %workspace,
-                                merged = report.dream.duplicates_merged,
-                                forgotten = report.dream.forgetting.forgotten,
-                                summaries_rebuilt = report.dream.summaries_rebuilt,
-                                beliefs = report.consolidation.beliefs_written,
-                                elaborated = report.elaborated_records,
-                                reflection_candidates = report.reflection_candidates,
-                                "substrate memory lifecycle pass completed"
-                            ),
-                            Err(error) => tracing::warn!(%error, workspace = %workspace, "substrate memory lifecycle pass failed"),
+                        for owner in &owners {
+                            let owner = owner.trim();
+                            if owner.is_empty() {
+                                continue;
+                            }
+                            // One bounded pass per explicitly scheduled owner. The
+                            // pass never enumerates owners from data; a workspace
+                            // is not an authorization boundary.
+                            let scoped = repository.clone().scoped_to(owner);
+                            match phoenix_memory::lifecycle_jobs::runner::run_owner_pass(
+                                scoped, owner, &workspace,
+                            ).await {
+                                Ok(report) => tracing::info!(
+                                    workspace = %workspace,
+                                    owner = %owner,
+                                    merged = report.dream.duplicates_merged,
+                                    forgotten = report.dream.forgetting.forgotten,
+                                    summaries_rebuilt = report.dream.summaries_rebuilt,
+                                    beliefs = report.consolidation.beliefs_written,
+                                    elaborated = report.elaborated_records,
+                                    reflection_candidates = report.reflection_candidates,
+                                    "substrate memory lifecycle pass completed"
+                                ),
+                                Err(error) => tracing::warn!(%error, workspace = %workspace, owner = %owner, "substrate memory lifecycle pass failed"),
+                            }
                         }
                     }
                 }

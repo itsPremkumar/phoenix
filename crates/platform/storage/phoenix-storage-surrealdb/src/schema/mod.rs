@@ -159,6 +159,10 @@ pub const MEMORY_AGENT_MODEL_TABLE: &str = "memory_agent_model";
 pub const MEMORY_CALIBRATION_TABLE: &str = "memory_calibration";
 /// The fact-invalidation audit sink written by the schema event (phase 2).
 pub const MEMORY_FACT_EVENT_TABLE: &str = "memory_fact_event";
+/// The owner-scoped parametric registry: model/version/training provenance, kept
+/// explicitly apart from retrievable records so Phoenix never queries learned
+/// weights as if they were ordinary rows (roadmap §4.3).
+pub const MEMORY_PARAMETRIC_REGISTRY_TABLE: &str = "memory_parametric_registry";
 
 // ---------------------------------------------------------- the graph engine
 //
@@ -862,6 +866,28 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_lifecycle TYPE datetime;
     DEFINE INDEX IF NOT EXISTS memory_lifecycle_owner_kind
         ON TABLE memory_lifecycle FIELDS owner_id, kind UNIQUE;
+    "#,
+    r#"
+    DEFINE TABLE IF NOT EXISTS memory_parametric_registry SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE memory_parametric_registry TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE memory_parametric_registry TYPE string DEFAULT '__legacy__';
+    DEFINE FIELD IF NOT EXISTS scope ON TABLE memory_parametric_registry TYPE string DEFAULT 'global';
+    DEFINE FIELD IF NOT EXISTS workspace ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS project ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS model_id ON TABLE memory_parametric_registry TYPE string;
+    DEFINE FIELD IF NOT EXISTS model_name ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS provider ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS version ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS base_model ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS training_method ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS dataset_ref ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS trained_at ON TABLE memory_parametric_registry TYPE option<datetime>;
+    DEFINE FIELD IF NOT EXISTS repo_ref ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS notes ON TABLE memory_parametric_registry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE memory_parametric_registry TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE memory_parametric_registry TYPE datetime;
+    DEFINE INDEX IF NOT EXISTS memory_parametric_registry_model
+        ON TABLE memory_parametric_registry FIELDS owner_id, scope, model_id UNIQUE;
     "#,
 ];
 
@@ -3816,6 +3842,10 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     // canonical record, so a bi-temporal fact needs no parallel table.
     DEFINE FIELD IF NOT EXISTS predicate ON TABLE memory_item TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS object ON TABLE memory_item TYPE option<string>;
+    // The typed spatial payload (roadmap §4.4): point / region / path with
+    // frame, units and uncertainty. FLEXIBLE so callers can extend the shape;
+    // validation lives in Rust (`crate::memory_substrate`).
+    DEFINE FIELD IF NOT EXISTS spatial ON TABLE memory_item TYPE option<object> FLEXIBLE;
     DEFINE INDEX IF NOT EXISTS memory_item_fact
         ON TABLE memory_item FIELDS owner_id, about, predicate, state;
     "#,
