@@ -372,7 +372,7 @@ impl HybridRetriever {
                 let mut hits: Vec<HybridHit> = native_hits
                     .into_iter()
                     .filter_map(|candidate| {
-                        let item = crate::service::row_to_item(candidate.row);
+                        let item = crate::service::try_row_to_item(candidate.row).ok()?;
                         if !item.state.is_live()
                             || scope.is_some_and(|scope| item.scope != scope)
                             || !self.service.retrieval_enabled(item.memory_type)

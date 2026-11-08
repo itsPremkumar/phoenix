@@ -135,10 +135,12 @@ pub use retrieval::{
     NullEmbedder, Reranker, RetrievalOptions, TrustReranker,
 };
 pub use sentinel::{RepairReport, Sentinel};
+#[allow(deprecated)]
 pub use service::{
-    cosine, render_tree, row_to_item, truncate_utf8, Embedder, MemoryContext, MemoryItem,
-    MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite, MemoryTreeNode,
-    MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH, MAX_TREE_ITEMS,
+    cosine, render_tree, row_to_item, truncate_utf8, try_row_to_item, Embedder, MemoryContext,
+    MemoryItem, MemoryKind, MemoryRelation, MemoryService, MemorySummary, MemorySummaryWrite,
+    MemoryTreeNode, MemoryWrite, PendingMemoryProposal, SearchHit, TreeLevel, MAX_TREE_DEPTH,
+    MAX_TREE_ITEMS,
 };
 pub use summarize::{ExtractiveSummarizer, ModelSummarizer, Summarizer, SummaryService, Turn};
 pub use types::MemoryType;

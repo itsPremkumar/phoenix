@@ -1476,6 +1476,11 @@ pub(crate) mod mock {
         ) -> MemoryRecord {
             let record = MemoryRecord {
                 id: id.to_string(),
+                memory_type: if category == "episodic" {
+                    "episodic".to_string()
+                } else {
+                    "semantic".to_string()
+                },
                 content: content.to_string(),
                 summary: None,
                 trigger_when: None,
@@ -1546,6 +1551,10 @@ pub(crate) mod mock {
             let now = super::now_rfc3339();
             let record = MemoryRecord {
                 id: id.clone(),
+                memory_type: req
+                    .memory_type
+                    .clone()
+                    .unwrap_or_else(|| "semantic".to_string()),
                 content: req.content.clone(),
                 summary: req.summary.clone(),
                 trigger_when: None,
@@ -1793,6 +1802,7 @@ pub(crate) mod mock {
             let now = super::now_rfc3339();
             let record = MemoryRecord {
                 id: id.clone(),
+                memory_type: "summary".to_string(),
                 content: content.to_string(),
                 summary: None,
                 trigger_when: None,

@@ -668,7 +668,9 @@ impl MemoryService {
             .await?;
         let items: Vec<MemoryItem> = rows
             .into_iter()
-            .map(row_to_item)
+            .map(try_row_to_item)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
             .filter(|item| self.retrieval_enabled(item.memory_type))
             .collect();
 
@@ -1288,7 +1290,7 @@ impl MemoryService {
         // Deduplicate on the content hash within the same scope and type.
         if let Some(existing) = self.find_duplicate(&row).await? {
             self.store.touch_memory_record(&existing.id).await?;
-            let mut item = row_to_item(existing);
+            let mut item = try_row_to_item(existing)?;
             item.access_count += 1;
             item.accessed_at = Some(chrono::Utc::now().to_rfc3339());
             return Ok(item);
@@ -1356,7 +1358,7 @@ impl MemoryService {
             }
         }
 
-        Ok(row_to_item(row))
+        try_row_to_item(row)
     }
 
     /// Write a record of a given type with the minimum of ceremony.
@@ -1707,7 +1709,11 @@ impl MemoryService {
 
     /// Fetch a memory by id.
     pub async fn get(&self, id: &str) -> Result<Option<MemoryItem>> {
-        Ok(self.store.get_memory(id).await?.map(row_to_item))
+        self.store
+            .get_memory(id)
+            .await?
+            .map(try_row_to_item)
+            .transpose()
     }
 
     /// List recent, live records in one scope.
@@ -1742,7 +1748,9 @@ impl MemoryService {
             .await?;
         Ok(rows
             .into_iter()
-            .map(row_to_item)
+            .map(try_row_to_item)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
             // Defense in depth for repositories that have not yet implemented SQL-level
             // excluded-kind filtering.
             .filter(|item| self.retrieval_enabled(item.memory_type))
@@ -1781,12 +1789,14 @@ impl MemoryService {
                     return None;
                 }
                 let lexical = keyword_score(&terms, &row);
-                (lexical > 0.0).then(|| SearchHit {
-                    score: lexical * 0.75
-                        + unit_interval(row.salience) * 0.15
-                        + unit_interval(row.confidence) * 0.10,
-                    item: row_to_item(row),
-                })
+                if lexical <= 0.0 {
+                    return None;
+                }
+                let score = lexical * 0.75
+                    + unit_interval(row.salience) * 0.15
+                    + unit_interval(row.confidence) * 0.10;
+                let item = try_row_to_item(row).ok()?;
+                Some(SearchHit { score, item })
             })
             .collect();
 
@@ -2172,7 +2182,7 @@ impl MemoryService {
                 limit.clamp(1, 500),
             )
             .await?;
-        Ok(rows.into_iter().map(row_to_item).collect())
+        rows.into_iter().map(try_row_to_item).collect()
     }
 
     /// Withdraw a record. The record is marked, not erased, so its provenance and the
@@ -2373,15 +2383,23 @@ pub fn truncate_utf8(value: &str, max_bytes: usize) -> &str {
     &value[..end]
 }
 
-/// Read a stored row into the public record type.
-pub fn row_to_item(row: MemoryRow) -> MemoryItem {
-    let memory_type = MemoryType::parse(&row.kind).unwrap_or(MemoryType::Note);
+/// Fallible conversion that rejects malformed or future memory types.
+///
+/// Retrieval and persistence paths should use this function so unknown records are
+/// never silently reclassified.
+pub fn try_row_to_item(row: MemoryRow) -> Result<MemoryItem> {
+    let memory_type = MemoryType::parse(&row.kind).ok_or_else(|| {
+        PhoenixError::Invalid(format!(
+            "memory record `{}` has unknown type `{}`",
+            row.id, row.kind
+        ))
+    })?;
     let state = row
         .state
         .as_deref()
         .and_then(MemoryState::parse)
         .unwrap_or(MemoryState::Active);
-    MemoryItem {
+    Ok(MemoryItem {
         kind: MemoryKind::parse(&row.kind),
         memory_type,
         id: row.id,
@@ -2429,5 +2447,51 @@ pub fn row_to_item(row: MemoryRow) -> MemoryItem {
         expires_at: row.expires_at,
         content_hash: row.content_hash,
         embedded: row.embedding.is_some(),
+    })
+}
+
+/// Compatibility conversion for callers that rely on the original infallible API.
+/// New code should use [`try_row_to_item`] and handle unknown stored types explicitly.
+#[deprecated(note = "use try_row_to_item to reject unknown persisted memory types")]
+pub fn row_to_item(mut row: MemoryRow) -> MemoryItem {
+    if MemoryType::parse(&row.kind).is_none() {
+        row.kind = MemoryType::Note.as_str().to_string();
+    }
+    try_row_to_item(row).expect("note is a supported memory type")
+}
+
+#[cfg(test)]
+mod row_conversion_tests {
+    use super::{try_row_to_item, MemoryType};
+    use phoenix_core::PhoenixError;
+    use phoenix_storage_surrealdb::MemoryRow;
+
+    #[test]
+    fn every_supported_memory_type_round_trips_without_coercion() {
+        for memory_type in MemoryType::ALL {
+            let row = MemoryRow::new("memory-test", memory_type.as_str(), "workspace", "content");
+            let item = try_row_to_item(row).expect("every declared type should decode");
+            assert_eq!(item.memory_type, *memory_type);
+        }
+    }
+
+    #[test]
+    fn unknown_persisted_memory_types_are_rejected_without_exposing_content() {
+        let row = MemoryRow::new(
+            "memory-corrupt",
+            "future_type",
+            "workspace",
+            "private memory content",
+        );
+        let error = try_row_to_item(row).expect_err("unknown types must not become notes");
+
+        match error {
+            PhoenixError::Invalid(message) => {
+                assert!(message.contains("memory-corrupt"));
+                assert!(message.contains("future_type"));
+                assert!(!message.contains("private memory content"));
+            }
+            other => panic!("expected an invalid-record error, got {other:?}"),
+        }
     }
 }

@@ -183,7 +183,7 @@ impl ContextAssembler {
                 .await
                 .unwrap_or_default();
             for record in records {
-                let item = crate::service::row_to_item(record);
+                let item = crate::service::try_row_to_item(record)?;
                 if !item.state.is_live() {
                     continue;
                 }

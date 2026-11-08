@@ -214,7 +214,7 @@ impl ConsensusService {
                 .list_memory_records(&filter, 500)
                 .await?
             {
-                let item = crate::service::row_to_item(row);
+                let item = crate::service::try_row_to_item(row)?;
                 grouped.entry(subject_of(&item)).or_default().push(item);
             }
         }

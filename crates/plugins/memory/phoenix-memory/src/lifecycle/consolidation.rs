@@ -21,7 +21,7 @@ use phoenix_storage_surrealdb::{MemoryConflictRow, MemoryRecordFilter};
 use serde::{Deserialize, Serialize};
 
 use crate::policy::{MemoryState, Provenance, ProvenanceSource, RelationKind};
-use crate::service::{row_to_item, MemoryItem, MemoryService};
+use crate::service::{try_row_to_item, MemoryItem, MemoryService};
 use crate::types::MemoryType;
 
 /// One record that was moved between memory types.
@@ -604,8 +604,8 @@ impl ConsolidationService {
             .list_memory_records(&filter, 500)
             .await?
             .into_iter()
-            .map(crate::service::row_to_item)
-            .collect();
+            .map(crate::service::try_row_to_item)
+            .collect::<Result<Vec<_>>>()?;
         // The edges that already exist, so the pass does not create them twice.
         let mut existing: HashSet<(String, String)> = HashSet::new();
         for record in &records {
@@ -665,7 +665,9 @@ impl ConsolidationService {
             .list_memory_records(&filter, 500)
             .await?
             .into_iter()
-            .map(crate::service::row_to_item)
+            .map(crate::service::try_row_to_item)
+            .collect::<Result<Vec<_>>>()?
+            .into_iter()
             .filter(|item| item.salience >= self.policy.episode_strength)
             .collect();
         let mut groups: HashMap<String, Vec<&crate::service::MemoryItem>> = HashMap::new();
@@ -719,7 +721,7 @@ impl ConsolidationService {
                 .list_memory_records(&filter, 500)
                 .await?
             {
-                let item = crate::service::row_to_item(record);
+                let item = crate::service::try_row_to_item(record)?;
                 // A record that is both salient and *used* has earned its promotion.
                 if item.salience >= self.policy.promotion_salience && item.access_count >= 1 {
                     candidates.push(item);
@@ -832,7 +834,10 @@ impl ConsolidationService {
                 .store()
                 .list_memory_records(&filter, 500)
                 .await?;
-            let records: Vec<MemoryItem> = records.into_iter().map(row_to_item).collect();
+            let records: Vec<MemoryItem> = records
+                .into_iter()
+                .map(try_row_to_item)
+                .collect::<Result<Vec<_>>>()?;
             for (index, first) in records.iter().enumerate() {
                 for second in records.iter().skip(index + 1) {
                     if first.content_hash.is_some() && first.content_hash == second.content_hash {

@@ -234,14 +234,13 @@ impl ConsequenceSimulator {
             state: Some(crate::policy::MemoryState::Active.as_str().to_string()),
             ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
         };
-        Ok(self
-            .service
+        self.service
             .store()
             .list_memory_records(&filter, 200)
             .await?
             .into_iter()
-            .map(crate::service::row_to_item)
-            .collect())
+            .map(crate::service::try_row_to_item)
+            .collect()
     }
 }
 

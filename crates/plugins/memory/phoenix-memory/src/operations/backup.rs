@@ -91,7 +91,10 @@ pub async fn export(service: &MemoryService, scope: &str) -> Result<MemoryBackup
         ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
     };
     let rows = service.store().list_memory_records(&filter, 20_000).await?;
-    let records: Vec<MemoryItem> = rows.into_iter().map(crate::service::row_to_item).collect();
+    let records: Vec<MemoryItem> = rows
+        .into_iter()
+        .map(crate::service::try_row_to_item)
+        .collect::<Result<Vec<_>>>()?;
     let preferences = PreferenceService::new(service.clone()).list(scope).await?;
     let summaries = service.summaries(scope, None, 1_000).await?;
     let mut relations: Vec<MemoryRelation> = Vec::new();

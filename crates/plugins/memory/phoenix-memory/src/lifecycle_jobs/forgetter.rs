@@ -298,6 +298,7 @@ mod tests {
         let created = shift_days(NOW, -days);
         let mut record = MemoryRecord {
             id: id.to_string(),
+            memory_type: "semantic".to_string(),
             content: format!("record {id}"),
             summary: None,
             pillar: "experiential".to_string(),
