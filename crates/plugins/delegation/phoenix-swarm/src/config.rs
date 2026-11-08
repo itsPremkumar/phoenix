@@ -33,7 +33,9 @@ pub struct SwarmConfig {
     pub replay_batch: usize,
     /// When true, plan proposals require explicit operator activation.
     pub operator_activation_required: bool,
-    /// When true, the SurrealDB backend is used instead of SQLite.
+    /// Legacy flag retained for configuration compatibility. SurrealDB is now
+    /// the only swarm backend, so this field is informational and does not
+    /// change which store is used.
     pub enable_surrealdb: bool,
     /// Optional SurrealDB endpoint (WS). When `enable_surrealdb` is set but this is none,
     /// an in-process memory store is used for development.

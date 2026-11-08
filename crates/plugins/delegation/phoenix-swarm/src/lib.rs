@@ -3,7 +3,7 @@
 //!
 //! This crate implements the remaining swarm capabilities called out in the integration
 //! plan: authenticated worker identity, fenced and reclaim-safe task leases, complete
-//! SQLite/SurrealDB storage parity, typed peer messaging, a provenance-rich shared
+//! SurrealDB-backed storage, typed peer messaging, a provenance-rich shared
 //! blackboard, self-organizing plan proposals, operator telemetry, and an audited operator
 //! API.
 //!

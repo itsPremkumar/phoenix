@@ -30,14 +30,13 @@ of SQLite code locations.
 - `default = ["surrealdb", "server"]` (SQLite stays opt-in, unbuilt by default).
 - Verify: `cargo check -p phoenix-swarm` (with default features) — green.
 
-### Phase 3 — Swarm: remove the SQLite backend entirely (decision required)
-- Delete `src/storage/sqlite.rs`, the `Sql` error variant, the `sqlite`
+### Phase 3 — Swarm: remove the SQLite backend entirely (done)
+- Deleted `src/storage/sqlite.rs`, the `Sql` error variant, the `sqlite`
   feature, the `open_sqlite` factory, and the module wiring.
-- Confirm nothing enables `--features sqlite` (grep workspace).
+- Simplified `storage/migrate.rs` to the SurrealQL catalog only (removed the
+  `Dialect` enum and the SQLite DDL list); updated config/lib/types/error docs.
 - Verify: `cargo check -p phoenix-swarm -p phoenix-swarms`, full `cargo test
   -p phoenix-swarm`.
-- Note: this is the deletion you earlier asked to restore; it is the natural
-  end state of "everything SurrealDB", but it is gated on your explicit OK.
 
 ### Phase 4 — brain-agent (experimental, not built)
 - Option A (recommended): leave as-is; it is not in the workspace, so it adds

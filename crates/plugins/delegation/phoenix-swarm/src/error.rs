@@ -10,7 +10,7 @@ use thiserror::Error;
 /// The unified error type for all swarm operations.
 #[derive(Debug, Error)]
 pub enum SwarmError {
-    /// A failure in the backing store (SQLite or SurrealDB) that is not otherwise specific.
+    /// A failure in the backing store (SurrealDB) that is not otherwise specific.
     #[error("storage error: {0}")]
     Storage(String),
 
@@ -61,10 +61,6 @@ pub enum SwarmError {
     /// A denial of service / abuse guard tripped (e.g. too many concurrent leases).
     #[error("policy denied: {0}")]
     PolicyDenied(String),
-
-    /// SQLite backend error.
-    #[error("sqlite: {0}")]
-    Sql(#[from] rusqlite::Error),
 
     /// SurrealDB backend error.
     #[error("surrealdb: {0}")]

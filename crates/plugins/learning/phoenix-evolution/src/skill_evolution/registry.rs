@@ -1,7 +1,4 @@
-use std::{
-    path::Path,
-    sync::Arc,
-};
+use std::{path::Path, sync::Arc};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -301,7 +298,9 @@ impl EvolutionRegistry {
 
     pub async fn candidate(&self, id: &str) -> Result<CandidateRecord, RegistryError> {
         let _guard = self.gate.lock().await;
-        self.candidate_row(id).await?.ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
+        self.candidate_row(id)
+            .await?
+            .ok_or_else(|| RegistryError::CandidateNotFound(id.to_owned()))
     }
 
     pub async fn best_candidate(
@@ -390,8 +389,7 @@ impl EvolutionRegistry {
             )
             .await
             .map_err(|e| RegistryError::Store(e.to_string()))?;
-        rows
-            .first()
+        rows.first()
             .and_then(|row| row.get("previous_content"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned)
@@ -415,7 +413,10 @@ impl EvolutionRegistry {
             )
             .await
             .map_err(|e| RegistryError::Store(e.to_string()))?;
-        rows.into_iter().next().map(CandidateRow::into_record).transpose()
+        rows.into_iter()
+            .next()
+            .map(CandidateRow::into_record)
+            .transpose()
     }
 
     pub async fn run(&self, id: &str) -> Result<RunRecord, RegistryError> {
@@ -443,7 +444,10 @@ impl EvolutionRegistry {
             )
             .await
             .map_err(|e| RegistryError::Store(e.to_string()))?;
-        rows.into_iter().next().map(CandidateRow::into_record).transpose()
+        rows.into_iter()
+            .next()
+            .map(CandidateRow::into_record)
+            .transpose()
     }
 }
 

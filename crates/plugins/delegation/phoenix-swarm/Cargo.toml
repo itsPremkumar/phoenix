@@ -19,7 +19,6 @@ uuid.workspace = true
 chrono.workspace = true
 regex.workspace = true
 tokio-util.workspace = true
-rusqlite = { workspace = true, optional = true }
 surrealdb = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 phoenix-models = { workspace = true, optional = true }
@@ -39,9 +38,7 @@ tower-http = { workspace = true, optional = true }
 
 [features]
 default = ["surrealdb", "server"]
-## SQLite-backed durable store (opt-in; not built by default).
-sqlite = ["dep:rusqlite"]
-## SurrealDB-backed durable store (parity with SQLite; also backs the swarms store).
+## SurrealDB-backed durable store (also backs the swarms store).
 surrealdb = ["dep:surrealdb"]
 ## Operator HTTP API (axum; includes the swarms API at /api/plugins/phoenix.swarms/v1).
 server = ["dep:axum", "dep:tower-http"]

@@ -1,11 +1,11 @@
 //! Storage abstraction for the swarm subsystem.
 //!
-//! [`SwarmStore`] is the single interface every module talks to. Two production backends
-//! implement it — [`crate::storage::sqlite::SqliteSwarmStore`] and
-//! [`crate::storage::surrealdb::SurrealSwarmStore`] — and an in-memory backend
-//! ([`MemorySwarmStore`]) backs unit tests and development. The atomic lease claim,
-//! event sequencing, and cursor replay are expressed *entirely* through this trait, so
-//! the scheduler and API never learn which database is underneath.
+//! [`SwarmStore`] is the single interface every module talks to. The production
+//! backend is [`crate::storage::surrealdb::SurrealSwarmStore`], and an
+//! in-memory backend ([`MemorySwarmStore`]) backs unit tests and development.
+//! The atomic lease claim, event sequencing, and cursor replay are expressed
+//! *entirely* through this trait, so the scheduler and API never learn which
+//! database is underneath.
 //!
 //! Implementors MUST preserve these guarantees:
 //! * `claim_lease` is atomic: only one worker wins a task, enforced by a compare-and-set
@@ -26,9 +26,6 @@ use crate::error::{Result, SwarmError};
 use crate::types::*;
 
 pub mod migrate;
-#[cfg(feature = "sqlite")]
-pub mod sqlite;
-#[cfg(feature = "surrealdb")]
 pub mod surrealdb;
 
 /// The durable contract every swarm backend satisfies.
@@ -505,16 +502,7 @@ pub(crate) fn add_secs_rfc3339_pub(now: &str, secs: u64) -> String {
     }
 }
 
-/// Build a SQLite-backed store for `path` (or `:memory:`), running migrations.
-#[cfg(feature = "sqlite")]
-pub async fn open_sqlite(path: &str) -> Result<sqlite::SqliteSwarmStore> {
-    let store = sqlite::SqliteSwarmStore::open(path)?;
-    store.migrate().await?;
-    Ok(store)
-}
-
 /// Build a SurrealDB-backed store, running migrations.
-#[cfg(feature = "surrealdb")]
 pub async fn open_surrealdb(
     endpoint: Option<&str>,
     namespace: &str,

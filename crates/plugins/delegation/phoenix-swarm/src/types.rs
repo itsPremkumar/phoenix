@@ -1,7 +1,7 @@
 //! Shared domain types for the swarm subsystem.
 //!
 //! These types are the stable contract between every module. They are plain `serde`
-//! structures (snake_case on the wire) so both the SQLite and SurrealDB backends can
+//! structures (snake_case on the wire) so the SurrealDB backend can
 //! persist them without transformation, and the operator API can return them directly.
 //!
 //! Identity is separated from trust: a [`WorkerId`] identifies a process, a [`Credential`]
