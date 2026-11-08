@@ -159,3 +159,32 @@ export function workspaceViewUrlFor(
   }
   return workspaceViewUrl(view, pathname, kept);
 }
+
+/**
+ * Deep links to a specific target, built in one place.
+ *
+ * Every surface that links to a project, its board, a room, or a company used
+ * to spell out the query itself; a missing key or a renamed parameter then
+ * produced a link that silently landed on the section with no target selected.
+ * These builders are the single spelling, so `ChatView`'s resolver and the
+ * links that feed it cannot disagree about the key names.
+ */
+export function projectViewUrl(projectId: string): string {
+  return workspaceViewUrlFor("projects", "/", { project: projectId });
+}
+
+export function boardViewUrl(projectId: string): string {
+  return workspaceViewUrlFor("kanban", "/", { project: projectId });
+}
+
+export function roomViewUrl(room: string): string {
+  return workspaceViewUrlFor("messages", "/", { room });
+}
+
+export function companyViewUrl(companyId: string, panel?: string): string {
+  return workspaceViewUrlFor(
+    "company",
+    "/",
+    panel ? { company: companyId, panel } : { company: companyId },
+  );
+}

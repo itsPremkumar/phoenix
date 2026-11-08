@@ -35,7 +35,7 @@ import {
 } from "@/lib/bot-detail";
 import { elapsedWords, type FleetHealthSummary } from "@/lib/bot-working-status";
 import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
-import { workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
+import { projectViewUrl, companyViewUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { CapabilityScopePanel } from "./CapabilityScopePanel";
@@ -489,7 +489,7 @@ export function BotDetailView({ name }: { name: string }) {
                         </p>
                         {row.id && (
                           <Link
-                            href={workspaceViewUrl("projects", "/", { project: row.id })}
+                            href={projectViewUrl(row.id)}
                             className="mt-2 inline-block text-[11px] font-medium text-primary hover:underline"
                           >
                             Open project hub
@@ -622,10 +622,7 @@ export function BotDetailView({ name }: { name: string }) {
                         <li key={row.company_id} className="rounded-lg border border-border/60 p-2 text-xs">
                           <div className="flex flex-wrap items-center gap-1.5">
                             <Link
-                              href={workspaceViewUrl("company", "/", {
-                                company: row.company_id,
-                                panel: "workforce",
-                              })}
+                              href={companyViewUrl(row.company_id, "workforce")}
                               className="font-medium text-primary hover:underline"
                             >
                               {row.name || row.company_id}

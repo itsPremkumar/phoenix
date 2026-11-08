@@ -87,3 +87,14 @@ test("the parameter allow-list is the one the deep-link resolver reads", () => {
   assert.deepEqual([...view.workspaceViewParamsFor("messages")], ["room"]);
   assert.deepEqual([...view.workspaceViewParamsFor("bots")], []);
 });
+
+test("the shared target builders spell the keys the resolver reads", () => {
+  assert.equal(view.projectViewUrl("proj-1"), "/?view=projects&project=proj-1");
+  assert.equal(view.boardViewUrl("proj-1"), "/?view=kanban&project=proj-1");
+  assert.equal(view.roomViewUrl("room-1"), "/?view=messages&room=room-1");
+  assert.equal(view.companyViewUrl("co-1"), "/?view=company&company=co-1");
+  assert.equal(
+    view.companyViewUrl("co-1", "workforce"),
+    "/?view=company&company=co-1&panel=workforce",
+  );
+});
