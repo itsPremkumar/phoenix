@@ -928,14 +928,6 @@ impl MemoryService {
         );
         let uncertainty = unit_interval(request.uncertainty.unwrap_or(1.0 - confidence));
 
-        // An uncertain inference must not become a permanent fact without a source.
-        if memory_type.requires_provenance() && request.provenance.is_empty() {
-            return Err(PhoenixError::Invalid(format!(
-                "a {} memory requires a provenance source",
-                memory_type.as_str()
-            )));
-        }
-
         let source_kind = request
             .source_kind
             .clone()
@@ -943,6 +935,14 @@ impl MemoryService {
         if source_kind.trim().is_empty() || source_kind.len() > 64 {
             return Err(PhoenixError::Invalid("memory provenance is invalid".into()));
         }
+        // A fact without a source is a guess, so a write that names no provenance
+        // chain inherits its source_kind as the first link. The record always
+        // carries at least one source rather than being refused outright.
+        let provenance = if request.provenance.is_empty() {
+            Provenance::single(ProvenanceSource::new(source_kind.clone()))
+        } else {
+            request.provenance.clone()
+        };
         let affect = request.affect.clamped();
         // A record that does not state its own tone gets one inferred from its
         // words, so the affect dimension is actually populated rather than being
@@ -988,7 +988,7 @@ impl MemoryService {
             superseded_by: None,
             metadata: None,
             memory_key: request.key.clone(),
-            provenance: Some(request.provenance.to_json()),
+            provenance: Some(provenance.to_json()),
             state: Some(MemoryState::Active.as_str().to_string()),
             importance,
             uncertainty,

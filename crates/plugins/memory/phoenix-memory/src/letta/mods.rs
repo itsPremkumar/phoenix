@@ -64,21 +64,27 @@ pub const GLOBAL_MOD_DIR: &str = ".phoenix/mods";
 
 /// A surface a mod may reach.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum Capability {
     /// The `turn_start` and `turn_end` hooks.
+    #[serde(rename = "events.turns")]
     EventTurns,
     /// The `conversation_open` and `conversation_close` hooks.
+    #[serde(rename = "events.lifecycle")]
     EventLifecycle,
     /// A status panel.
+    #[serde(rename = "ui.panels")]
     UiPanels,
     /// A modal dialog.
+    #[serde(rename = "ui.dialogs")]
     UiDialogs,
     /// A slash command.
+    #[serde(rename = "commands")]
     Commands,
     /// A tool the model may call.
+    #[serde(rename = "tools")]
     Tools,
     /// A model provider.
+    #[serde(rename = "providers")]
     Providers,
 }
 

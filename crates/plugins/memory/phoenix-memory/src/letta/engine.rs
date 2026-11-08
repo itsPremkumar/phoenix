@@ -175,6 +175,18 @@ impl SurrealEngine {
     /// The write is an upsert, so a record written again is updated in place
     /// rather than duplicated.
     pub async fn upsert(&self, table: &str, key: &str, content: Value) -> LettaResult<()> {
+        // SurrealDB tells NONE (an omitted field) apart from NULL. A field typed
+        // `option<T>` rejects an explicit NULL, so a JSON null in the body is
+        // dropped here: under the full-replace `.content()` an absent field is
+        // NONE, which is exactly what "no value" must mean.
+        let content = match content {
+            Value::Object(map) => Value::Object(
+                map.into_iter()
+                    .filter(|(_, value)| !value.is_null())
+                    .collect(),
+            ),
+            other => other,
+        };
         let _: Option<Value> = self
             .db
             .upsert((table, key.to_string()))

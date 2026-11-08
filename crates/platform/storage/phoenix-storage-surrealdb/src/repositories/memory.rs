@@ -1898,8 +1898,17 @@ fn memory_record_from_row(owner_id: &str, row: &crate::MemoryRow) -> SurrealResu
             })?;
             match parsed {
                 serde_json::Value::Array(values) => values,
-                serde_json::Value::Object(map) if map.is_empty() => Vec::new(),
-                serde_json::Value::Object(map) => vec![serde_json::Value::Object(map)],
+                serde_json::Value::Object(map) => {
+                    // The compat `Provenance` wrapper carries its chain under
+                    // `sources`; the substrate stores the bare array of sources.
+                    if let Some(serde_json::Value::Array(sources)) = map.get("sources") {
+                        sources.clone()
+                    } else if map.is_empty() {
+                        Vec::new()
+                    } else {
+                        vec![serde_json::Value::Object(map)]
+                    }
+                }
                 serde_json::Value::Null => Vec::new(),
                 _ => {
                     return Err(SurrealError::Record(format!(
@@ -2000,13 +2009,13 @@ fn memory_row_from_record(record: MemoryRecord) -> SurrealResult<crate::MemoryRo
     row.tags = record.tags.join(",");
     row.state = Some(record.state);
     row.provenance = Some(
-        serde_json::Value::Array(
-            record
+        serde_json::json!({
+            "sources": record
                 .provenance
                 .into_iter()
                 .map(surrealdb::types::Value::into_json_value)
-                .collect(),
-        )
+                .collect::<Vec<_>>(),
+        })
         .to_string(),
     );
     row.valid_from = record.valid_from.map(|value| value.to_string());
@@ -2254,48 +2263,67 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         patch: &crate::MemoryRecordPatch,
     ) -> phoenix_core::Result<bool> {
         let owner = self.repository_owner()?;
-        let Some(mut row) = self.get_phoenix_row(owner, id).await? else {
-            return Ok(false);
-        };
-        if let Some(value) = &patch.content {
-            row.content = value.clone();
+        // A targeted UPDATE touches only the patched fields. The compat row does
+        // not carry the substrate's pillar/category/trust/about/tri-temporal
+        // stamps, so a full read->write round-trip would drop them and the
+        // schema's non-optional `category`/`pillar` would reject the resulting
+        // NONE. This mirrors the sibling reinforce/supersede/touch writers.
+        let mut sets = vec!["updated_at = time::now()".to_string()];
+        let mut params = vec![("id", value(id)), ("owner", value(owner))];
+        if let Some(content) = &patch.content {
+            sets.push("content = $content".to_string());
+            params.push(("content", value(content.clone())));
         }
-        if let Some(value) = &patch.summary {
-            row.summary = Some(value.clone());
+        if let Some(summary) = &patch.summary {
+            sets.push("summary = $summary".to_string());
+            params.push(("summary", value(summary.clone())));
         }
-        if let Some(value) = patch.confidence {
-            row.confidence = value.clamp(0.0, 1.0);
+        if let Some(confidence) = patch.confidence {
+            sets.push("confidence = $confidence".to_string());
+            params.push(("confidence", value(confidence.clamp(0.0, 1.0))));
         }
-        if let Some(value) = patch.salience {
-            row.salience = value.clamp(0.0, 1.0);
+        if let Some(salience) = patch.salience {
+            sets.push("salience = $salience".to_string());
+            params.push(("salience", value(salience.clamp(0.0, 1.0))));
         }
-        if let Some(value) = patch.importance {
-            row.importance = value.clamp(0.0, 1.0);
+        if let Some(importance) = patch.importance {
+            sets.push("importance = $importance".to_string());
+            params.push(("importance", value(importance.clamp(0.0, 1.0))));
         }
-        if let Some(value) = patch.uncertainty {
-            row.uncertainty = value.clamp(0.0, 1.0);
+        if let Some(uncertainty) = patch.uncertainty {
+            sets.push("uncertainty = $uncertainty".to_string());
+            params.push(("uncertainty", value(uncertainty.clamp(0.0, 1.0))));
         }
-        if let Some(value) = &patch.state {
-            row.state = Some(value.clone());
+        if let Some(state) = &patch.state {
+            sets.push("state = $state".to_string());
+            params.push(("state", value(state.clone())));
         }
-        if let Some(value) = &patch.expires_at {
-            row.expires_at = Some(value.clone());
+        if let Some(expires_at) = &patch.expires_at {
+            sets.push("expires_at = $expires_at".to_string());
+            params.push(("expires_at", value(parse_datetime(expires_at)?)));
         }
-        if let Some(value) = &patch.valid_from {
-            row.valid_from = Some(value.clone());
+        if let Some(valid_from) = &patch.valid_from {
+            sets.push("valid_from = $valid_from".to_string());
+            params.push(("valid_from", value(parse_datetime(valid_from)?)));
         }
-        if let Some(value) = &patch.valid_to {
-            row.valid_to = Some(value.clone());
+        if let Some(valid_to) = &patch.valid_to {
+            sets.push("valid_to = $valid_to".to_string());
+            params.push(("valid_to", value(parse_datetime(valid_to)?)));
         }
-        if let Some(value) = patch.affect_valence {
-            row.affect_valence = value.clamp(-1.0, 1.0);
+        if let Some(valence) = patch.affect_valence {
+            sets.push("affect.valence = $affect_valence".to_string());
+            params.push(("affect_valence", value(valence.clamp(-1.0, 1.0))));
         }
-        if let Some(value) = patch.affect_arousal {
-            row.affect_arousal = value.clamp(0.0, 1.0);
+        if let Some(arousal) = patch.affect_arousal {
+            sets.push("affect.arousal = $affect_arousal".to_string());
+            params.push(("affect_arousal", value(arousal.clamp(0.0, 1.0))));
         }
-        row.updated_at = now().to_string();
-        self.write_phoenix_row(owner, &row).await?;
-        Ok(true)
+        let statement = format!(
+            "UPDATE memory_item SET {} WHERE record_id = $id AND owner_id = $owner RETURN AFTER;",
+            sets.join(", ")
+        );
+        let updated: Vec<MemoryRecord> = self.engine.query_with(&statement, params).await?;
+        Ok(!updated.is_empty())
     }
 
     async fn reinforce_memory_record(&self, id: &str) -> phoenix_core::Result<bool> {
