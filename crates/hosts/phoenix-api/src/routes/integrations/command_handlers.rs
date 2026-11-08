@@ -1286,7 +1286,12 @@ async fn subagent_spawn(
     let id = batch
         .get("id")
         .and_then(Value::as_str)
-        .unwrap_or("unknown")
+        .ok_or_else(|| {
+            crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "queued subagent batch has no id",
+            )
+        })?
         .to_owned();
     Ok(json!({
         "status": "success",
