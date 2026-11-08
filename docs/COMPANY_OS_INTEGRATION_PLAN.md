@@ -164,6 +164,7 @@ feature.
 | G10 | **View switching does not update the URL.** `handleViewChange` only calls `setView`; `window.history` is never touched on navigation. URL is read once on mount for `?view=`, `?project=`, `?company=`, `?panel=`. | `components/ChatView.tsx:3375-3378`, `:815-823`. |
 | G11 | `?room=` deep link is not handled in the `ChatView` mount effect. `?project=` and `?company=` are; `?panel=` only maps `workforce`, every other panel value is dropped. | `ChatView.tsx:949-960`. |
 | G12 | `NavTabs` selection never produces a shareable link, so back/forward, refresh, and copy-link do not restore the current section. | `components/NavTabs.tsx:382` (`onClick={() => props.onChange(t.id)}`). |
+| G13 | Company workforce reads scope the bot repository by the company doc's `owner_id` (`local-user`), but the bot rows answer to the shared store's owner (`local`). Every bot therefore looks "missing" and none look unassigned in the company overview, and hiring an existing bot refuses with "No existing bot profile has this handle" — while `/api/bots` lists all of them. | `routes/enterprise/companies.rs` `workforce_drift`, `existing_bot_profile`, employee-profile route (all use `state.bots().scoped_to(&doc.owner_id)`). |
 
 ---
 
@@ -270,9 +271,16 @@ through `/api/companies/*`, and proves a second tenant cannot read them.
    (the route exists; add the filters).
 4. Bot mode DMs and A2A: route `POST /api/bots/{id}/dm` through
    `phoenix-messages` rooms so DM and group messages share one store (G5).
+5. **One roster, one answer (G13):** company workforce reads (drift, hire,
+   employee profile) resolve bots against the same store `/api/bots` uses
+   instead of scoping by the company document's `owner_id`. An employee row
+   links to `/bots/<handle>` (the full profile route) when the profile exists;
+   without it the row renders plain text with the reason.
 
 **Exit gate:** test that an unassigned bot is refused a card; test that a DM
-appears in the same room store as a group message.
+appears in the same room store as a group message; test that the company
+overview reports a hired bot as employed (not missing) and as assigned (not
+unassigned) when `/api/bots` lists it.
 
 ### Phase 3 — Canonical project + board
 
