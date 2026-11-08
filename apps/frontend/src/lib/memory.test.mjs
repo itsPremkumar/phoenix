@@ -502,3 +502,129 @@ test("streamBlackboardSection connects EventSource to the stream route and clean
   }
 });
 
+test("triggerSubstrateLifecyclePass posts to lifecycle run route", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    owner: "local",
+    workspace: "default",
+    report: { passes_completed: 1, due_intentions: 2, watermark_saved: true },
+  }));
+
+  const result = await memory.triggerSubstrateLifecyclePass("default");
+  assert.equal(result.owner, "local");
+  assert.equal(result.report.due_intentions, 2);
+  assert.deepEqual(sends, [{
+    path: "/memory/substrate/lifecycle/run",
+    method: "POST",
+    payload: { workspace: "default" },
+    timeoutMs: undefined,
+  }]);
+});
+
+test("recordSubstrateRecallFeedback posts strategy reward to recall feedback route", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    owner: "local",
+    arm: { strategy: "adaptive", pulls: 3, reward_sum: 2.5, reward_sq: 2.25 },
+  }));
+
+  const result = await memory.recordSubstrateRecallFeedback({
+    strategy: "adaptive",
+    useful: true,
+    hit_count: 5,
+  });
+
+  assert.equal(result.arm.strategy, "adaptive");
+  assert.equal(result.arm.pulls, 3);
+  assert.deepEqual(sends, [{
+    path: "/memory/substrate/recall/feedback",
+    method: "POST",
+    payload: { strategy: "adaptive", useful: true, hit_count: 5 },
+    timeoutMs: undefined,
+  }]);
+});
+
+test("exportSubstrateBundle queries export endpoint with optional filters", async () => {
+  const { memory, calls } = loadMemory(() => ({
+    version: 1,
+    owner: "local",
+    workspace: "ws_alpha",
+    exported_at: "2026-11-08T12:00:00Z",
+    records: [{ id: "rec_1", content: "data" }],
+    associations: [],
+    parametric_registry: [],
+    checksum: "sha256:abcd",
+  }));
+
+  const bundle = await memory.exportSubstrateBundle({ workspace: "ws_alpha", limit: 50 });
+  assert.equal(bundle.version, 1);
+  assert.equal(bundle.checksum, "sha256:abcd");
+  assert.deepEqual(calls, [{
+    path: "/memory/substrate/export?workspace=ws_alpha&limit=50",
+    method: "GET",
+    timeoutMs: undefined,
+  }]);
+});
+
+test("importSubstrateBundle posts bundle with dry_run flag", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    dry_run: true,
+    committed: 10,
+    superseded: 2,
+    uncertain_gated: 1,
+    skipped: 0,
+    relations_restored: 4,
+    parametric_restored: 1,
+  }));
+
+  const mockBundle = {
+    version: 1,
+    owner: "local",
+    workspace: "default",
+    exported_at: "2026-11-08T12:00:00Z",
+    records: [],
+    associations: [],
+    parametric_registry: [],
+    checksum: "sha256:abcd",
+  };
+
+  const report = await memory.importSubstrateBundle(mockBundle, true);
+  assert.equal(report.dry_run, true);
+  assert.equal(report.committed, 10);
+  assert.deepEqual(sends, [{
+    path: "/memory/substrate/import",
+    method: "POST",
+    payload: { bundle: mockBundle, dry_run: true },
+    timeoutMs: undefined,
+  }]);
+});
+
+test("runSubstrateBenchmark posts benchmark execution request", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    strategies_evaluated: 7,
+    precision_at_1: 0.85,
+    recall_at_k: 0.95,
+    latency_p50_ms: 2.1,
+    latency_p95_ms: 6.4,
+    entries: [
+      {
+        strategy: "adaptive",
+        query: "rust memory safety",
+        expected_id: "rec_target",
+        retrieved_ids: ["rec_target"],
+        hit_at_1: true,
+        hit_at_k: true,
+        latency_ms: 1.8,
+      },
+    ],
+  }));
+
+  const report = await memory.runSubstrateBenchmark({ workspace: "test_ws", cleanup: true });
+  assert.equal(report.strategies_evaluated, 7);
+  assert.equal(report.entries[0].hit_at_1, true);
+  assert.deepEqual(sends, [{
+    path: "/memory/substrate/benchmark",
+    method: "POST",
+    payload: { workspace: "test_ws", cleanup: true },
+    timeoutMs: undefined,
+  }]);
+});
+

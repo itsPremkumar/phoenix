@@ -44,6 +44,102 @@ pub trait LifecycleSynthesizer: Send + Sync {
     ) -> Result<String, String>;
 }
 
+/// Concrete grounded synthesizer that strips [`UNTRUSTED_PREFIX`] framing and
+/// extracts a concise, evidence-backed insight from observed records and traced
+/// queries so [`ClaimGrounder`] can deterministically verify support.
+#[derive(Debug, Clone, Default)]
+pub struct GroundedExtractiveSynthesizer;
+
+#[async_trait]
+impl LifecycleSynthesizer for GroundedExtractiveSynthesizer {
+    async fn synthesize_reflection(
+        &self,
+        topic: &str,
+        untrusted_evidence: &[String],
+        traced_queries: &[String],
+    ) -> Result<String, String> {
+        let mut fragments = Vec::new();
+        for raw in untrusted_evidence.iter().take(4) {
+            let cleaned = raw
+                .trim()
+                .strip_prefix(UNTRUSTED_PREFIX)
+                .unwrap_or(raw)
+                .trim();
+            if !cleaned.is_empty() {
+                fragments.push(super::truncate_chars(cleaned, 120));
+            }
+        }
+        if fragments.is_empty() {
+            return Err("no non-empty evidence available for synthesis".into());
+        }
+        let query_note = if traced_queries.is_empty() {
+            String::new()
+        } else {
+            let sample: Vec<String> = traced_queries
+                .iter()
+                .take(3)
+                .map(|q| super::truncate_chars(q.trim(), 60))
+                .collect();
+            format!(" (queries: {})", sample.join(", "))
+        };
+        Ok(format!(
+            "Grounded insight on {}: {}{}",
+            super::truncate_chars(topic.trim(), 64),
+            fragments.join(" | "),
+            query_note
+        ))
+    }
+}
+
+/// Check whether at least `min_new_episodes` active episodic records were created
+/// after the last recorded `_lifecycle_watermark.last_pass_at` for `(owner, workspace)`.
+pub async fn should_trigger_reactive_pass(
+    repository: Arc<dyn MemoryRepository>,
+    owner: &str,
+    workspace: &str,
+    min_new_episodes: usize,
+) -> Result<bool, String> {
+    let owner = owner.trim();
+    if owner.is_empty() {
+        return Err("reactive lifecycle check requires a bound owner".into());
+    }
+    let substrate = repository
+        .memory_substrate()
+        .ok_or_else(|| "repository has no canonical SurrealDB memory substrate".to_string())?;
+    let threshold = min_new_episodes.max(1);
+    let last_pass_dt = read_owner_watermark(repository.clone(), owner, workspace)
+        .await?
+        .and_then(|wm| chrono::DateTime::parse_from_rfc3339(&wm.last_pass_at).ok())
+        .map(|dt| dt.with_timezone(&chrono::Utc));
+    let episodes = substrate
+        .list_records(
+            owner,
+            workspace,
+            "",
+            None,
+            Some("episodic"),
+            Some("active"),
+            None,
+            128,
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    let new_count = match last_pass_dt {
+        Some(cutoff) => episodes
+            .iter()
+            .filter(|rec| {
+                rec.created_at
+                    .as_deref()
+                    .and_then(|ts| chrono::DateTime::parse_from_rfc3339(ts).ok())
+                    .map(|dt| dt.with_timezone(&chrono::Utc) > cutoff)
+                    .unwrap_or(false)
+            })
+            .count(),
+        None => episodes.len(),
+    };
+    Ok(new_count >= threshold)
+}
+
 /// Counts from one owner-scoped lifecycle pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct LifecyclePassReport {
@@ -145,11 +241,29 @@ pub async fn run_owner_pass_with_synthesizer(
     let due_intentions = due_rows.len();
     let mut dispatched_intention_ids = Vec::with_capacity(due_rows.len());
     for intention in &due_rows {
-        if substrate
-            .mark_intention_done_as(owner, &intention.id, super::states::DERIVED)
-            .await
-            .unwrap_or(false)
-        {
+        let interval_secs = intention
+            .trigger_when
+            .as_ref()
+            .and_then(|tw| {
+                tw.get("cooldown_secs")
+                    .and_then(|v| v.as_u64())
+                    .or_else(|| tw.get("min_interval_secs").and_then(|v| v.as_u64()))
+                    .or_else(|| tw.get("cron").and_then(|v| v.as_str()).filter(|s| !s.trim().is_empty()).map(|_| 3600))
+            })
+            .filter(|&secs| secs > 0);
+        let handled = if let Some(secs) = interval_secs {
+            let next_at = (chrono::Utc::now() + chrono::Duration::seconds(secs as i64)).to_rfc3339();
+            substrate
+                .reschedule_intention(owner, &intention.id, &next_at)
+                .await
+                .unwrap_or(false)
+        } else {
+            substrate
+                .mark_intention_done_as(owner, &intention.id, super::states::DERIVED)
+                .await
+                .unwrap_or(false)
+        };
+        if handled {
             dispatched_intention_ids.push(intention.id.clone());
         }
     }

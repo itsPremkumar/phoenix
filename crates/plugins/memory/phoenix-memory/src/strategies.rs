@@ -576,6 +576,149 @@ impl MemoryStrategy {
         }
         query
     }
+
+    /// Select the next strategy preset for `owner` using UCB1 over the durable
+    /// `"_retrieval_bandit"` blackboard section, incrementing `pulls` immediately.
+    pub async fn select_adaptive(
+        substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
+        owner: &str,
+        exploration_c: f64,
+    ) -> MemoryStrategy {
+        let mut arms = load_adaptive_bandit(substrate, owner).await;
+        let chosen = ucb1_strategy(&arms, exploration_c);
+        if let Some(arm) = arms.iter_mut().find(|a| a.strategy == chosen.as_str()) {
+            arm.pulls += 1;
+        } else {
+            arms.push(AdaptiveBanditArm {
+                strategy: chosen.as_str().to_string(),
+                pulls: 1,
+                reward_sum: 0.0,
+                reward_sq: 0.0,
+            });
+        }
+        save_adaptive_bandit(substrate, owner, &arms).await;
+        chosen
+    }
+}
+
+/// Blackboard section reserved for adaptive UCB1 retrieval arm statistics.
+pub const RETRIEVAL_BANDIT_SECTION: &str = "_retrieval_bandit";
+
+/// Durable UCB1 statistics for one [`MemoryStrategy`] arm.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AdaptiveBanditArm {
+    #[serde(default)]
+    pub strategy: String,
+    #[serde(default)]
+    pub pulls: i64,
+    #[serde(default)]
+    pub reward_sum: f64,
+    #[serde(default)]
+    pub reward_sq: f64,
+}
+
+/// Pure UCB1 selection over [`MemoryStrategy::ALL`] arms.
+///
+/// Cold arms (`pulls <= 0` or missing) win in [`MemoryStrategy::ALL`] order;
+/// warm arms maximize `mean_reward + c * sqrt(ln(total_pulls) / pulls)`.
+pub fn ucb1_strategy(arms: &[AdaptiveBanditArm], c: f64) -> MemoryStrategy {
+    let total: i64 = arms.iter().map(|arm| arm.pulls.max(0)).sum();
+    for strategy in MemoryStrategy::ALL {
+        match arms.iter().find(|arm| arm.strategy == strategy.as_str()) {
+            None => return *strategy,
+            Some(arm) if arm.pulls <= 0 => return *strategy,
+            Some(_) => {}
+        }
+    }
+    let log_total = (total.max(1) as f64).ln();
+    let mut best = MemoryStrategy::ALL[0];
+    let mut best_score = f64::NEG_INFINITY;
+    for strategy in MemoryStrategy::ALL {
+        let Some(arm) = arms.iter().find(|arm| arm.strategy == strategy.as_str()) else {
+            continue;
+        };
+        if arm.pulls <= 0 {
+            continue;
+        }
+        let mean = arm.reward_sum / arm.pulls as f64;
+        let score = mean + c * (log_total / arm.pulls as f64).sqrt();
+        if score > best_score {
+            best = *strategy;
+            best_score = score;
+        }
+    }
+    best
+}
+
+/// Load the owner's durable UCB1 retrieval bandit arms from the canonical blackboard.
+pub async fn load_adaptive_bandit(
+    substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
+    owner: &str,
+) -> Vec<AdaptiveBanditArm> {
+    if let Ok(Some(entry)) = substrate
+        .blackboard_read_key(owner, RETRIEVAL_BANDIT_SECTION, "ucb1")
+        .await
+    {
+        if let Some(payload) = entry.payload {
+            if let Some(arms_val) = payload.get("arms") {
+                if let Ok(arms) = serde_json::from_value::<Vec<AdaptiveBanditArm>>(arms_val.clone())
+                {
+                    return arms;
+                }
+            }
+        }
+    }
+    Vec::new()
+}
+
+async fn save_adaptive_bandit(
+    substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
+    owner: &str,
+    arms: &[AdaptiveBanditArm],
+) {
+    let payload = serde_json::json!({
+        "owner": owner,
+        "updated_at": chrono::Utc::now().to_rfc3339(),
+        "arms": arms,
+    });
+    let _ = substrate
+        .blackboard_post(owner, RETRIEVAL_BANDIT_SECTION, "ucb1", payload, "adaptive_bandit")
+        .await;
+}
+
+/// Record reward feedback for a [`MemoryStrategy`] recall outcome and return
+/// the updated arm statistics.
+pub async fn record_strategy_feedback(
+    substrate: &crate::storage_backend::memory_substrate::MemorySubstrate,
+    owner: &str,
+    strategy_name: &str,
+    useful: bool,
+    hit_count: usize,
+) -> Result<AdaptiveBanditArm, String> {
+    let Some(strategy) = MemoryStrategy::parse(strategy_name) else {
+        return Err(format!("unknown memory strategy `{strategy_name}`"));
+    };
+    let reward = crate::cognition_engine::bandit::reward_from(useful, hit_count);
+    let mut arms = load_adaptive_bandit(substrate, owner).await;
+    let updated = if let Some(arm) = arms.iter_mut().find(|a| a.strategy == strategy.as_str()) {
+        if arm.pulls <= 0 {
+            arm.pulls = 1;
+        }
+        arm.reward_sum += reward;
+        arm.reward_sq += reward * reward;
+        arm.clone()
+    } else {
+        let arm = AdaptiveBanditArm {
+            strategy: strategy.as_str().to_string(),
+            pulls: 1,
+            reward_sum: reward,
+            reward_sq: reward * reward,
+        };
+        arms.push(arm.clone());
+        arm
+    };
+    save_adaptive_bandit(substrate, owner, &arms).await;
+    Ok(updated)
 }
 
 // ---------------------------------------------------------------------------

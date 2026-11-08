@@ -2801,6 +2801,36 @@ impl MemorySubstrate {
         Ok(!existing.is_empty())
     }
 
+    /// Reschedule a recurring due intention so it stays `'active'` with its
+    /// next scheduled fire timestamp (`next_at` RFC3339), instead of retiring it.
+    pub async fn reschedule_intention(
+        &self,
+        owner: &str,
+        record_id: &str,
+        next_at: &str,
+    ) -> SurrealResult<bool> {
+        let next_dt = parse_datetime(next_at)?;
+        let updated: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "UPDATE memory_item \
+                 SET state = 'active', \
+                     trigger_when.at = $next_dt, \
+                     trigger_when.fire_at = $next_dt, \
+                     trigger_when.last_fired_at = time::now(), \
+                     updated_at = time::now() \
+                 WHERE record_id = $rid AND owner_id = $owner AND category = 'instructions' \
+                 RETURN AFTER;",
+                vec![
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                    ("next_dt", value(next_dt)),
+                ],
+            )
+            .await?;
+        Ok(!updated.is_empty())
+    }
+
     // -- the blackboard --------------------------------------------------------
 
     /// Post one structured payload to the owner's blackboard (plan §2.2's

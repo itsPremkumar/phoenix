@@ -247,3 +247,278 @@ pub async fn all_live(service: &MemoryService, scope: &str) -> Result<bool> {
     let live = service.store().list_memory_records(&filter, 1).await?;
     Ok(!live.is_empty())
 }
+
+/// Version of the signed portable substrate bundle format.
+pub const SUBSTRATE_BUNDLE_VERSION: u32 = 1;
+
+/// Portable, SHA-256 checksummed bundle of canonical substrate records,
+/// `linked_to` association edges, and parametric registry rows.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct SubstrateBundle {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub exported_at: String,
+    #[serde(default)]
+    pub records: Vec<crate::storage_backend::memory_substrate::MemoryRecord>,
+    #[serde(default)]
+    pub associations: Vec<crate::storage_backend::memory_substrate::AssociationRow>,
+    #[serde(default)]
+    pub parametric_registry: Vec<crate::storage_backend::memory_substrate::ParametricRegistryRow>,
+    #[serde(default)]
+    pub checksum: String,
+}
+
+impl SubstrateBundle {
+    fn payload_json(&self) -> String {
+        serde_json::to_string(&serde_json::json!({
+            "version": self.version,
+            "owner": self.owner,
+            "workspace": self.workspace,
+            "exported_at": self.exported_at,
+            "records": self.records,
+            "associations": self.associations,
+            "parametric_registry": self.parametric_registry,
+        }))
+        .unwrap_or_default()
+    }
+
+    /// Compute the SHA-256 hex digest over the bundle's canonical payload.
+    pub fn compute_checksum(&self) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.payload_json().as_bytes());
+        format!("{:x}", hasher.finalize())
+    }
+
+    /// Verify that the stored `checksum` matches the recomputed SHA-256 digest.
+    pub fn verify(&self) -> bool {
+        !self.checksum.trim().is_empty() && self.compute_checksum() == self.checksum
+    }
+}
+
+/// Report from importing (or dry-run previewing) a [`SubstrateBundle`].
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubstrateImportReport {
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    pub committed: usize,
+    #[serde(default)]
+    pub superseded: usize,
+    #[serde(default)]
+    pub uncertain_gated: usize,
+    #[serde(default)]
+    pub skipped: usize,
+    #[serde(default)]
+    pub relations_restored: usize,
+    #[serde(default)]
+    pub parametric_restored: usize,
+}
+
+/// Export an owner-scoped, redacted, SHA-256 signed [`SubstrateBundle`] from
+/// the canonical SurrealDB substrate.
+pub async fn export_substrate_bundle(
+    service: &MemoryService,
+    workspace: &str,
+    limit: usize,
+) -> Result<SubstrateBundle> {
+    let substrate = service.substrate().ok_or_else(|| {
+        PhoenixError::Storage("canonical SurrealDB memory substrate is unavailable".into())
+    })?;
+    let owner = service.owner_id();
+    let cap = limit.clamp(1, 256);
+    let raw_records = substrate
+        .list_records(&owner, workspace.trim(), "", None, None, Some("active"), None, cap)
+        .await
+        .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+
+    let mut records = Vec::with_capacity(raw_records.len());
+    let mut associations = Vec::new();
+    for mut rec in raw_records {
+        rec.content = service.redact_text(&rec.content);
+        if let Some(summary) = rec.summary.as_deref() {
+            rec.summary = Some(service.redact_text(summary));
+        }
+        if let Ok(edges) = substrate.links_from(&owner, &rec.id, None).await {
+            for edge in edges {
+                if !associations.iter().any(|existing: &crate::storage_backend::memory_substrate::AssociationRow| {
+                    existing.from == edge.from && existing.to == edge.to && existing.kind == edge.kind
+                }) {
+                    associations.push(edge);
+                }
+            }
+        }
+        records.push(rec);
+    }
+
+    let parametric_registry = substrate
+        .list_parametric_registry(&owner, 100)
+        .await
+        .unwrap_or_default();
+
+    let mut bundle = SubstrateBundle {
+        version: SUBSTRATE_BUNDLE_VERSION,
+        owner,
+        workspace: workspace.trim().to_string(),
+        exported_at: chrono::Utc::now().to_rfc3339(),
+        records,
+        associations,
+        parametric_registry,
+        checksum: String::new(),
+    };
+    bundle.checksum = bundle.compute_checksum();
+    Ok(bundle)
+}
+
+/// Import (or dry-run preview) a [`SubstrateBundle`] into the caller's owner partition,
+/// verifying the SHA-256 checksum and routing records through reconciliation and
+/// calibration gates.
+pub async fn import_substrate_bundle(
+    service: &MemoryService,
+    bundle: &SubstrateBundle,
+    dry_run: bool,
+) -> Result<SubstrateImportReport> {
+    if bundle.version > SUBSTRATE_BUNDLE_VERSION {
+        return Err(PhoenixError::Invalid(format!(
+            "substrate bundle version {} is newer than supported version {}",
+            bundle.version, SUBSTRATE_BUNDLE_VERSION
+        )));
+    }
+    if !bundle.verify() {
+        return Err(PhoenixError::Invalid(
+            "substrate bundle SHA-256 checksum verification failed".into(),
+        ));
+    }
+    let substrate = service.substrate().ok_or_else(|| {
+        PhoenixError::Storage("canonical SurrealDB memory substrate is unavailable".into())
+    })?;
+    let owner = service.owner_id();
+    let mut report = SubstrateImportReport {
+        dry_run,
+        ..SubstrateImportReport::default()
+    };
+
+    for rec in &bundle.records {
+        if rec.content.trim().is_empty() {
+            report.skipped += 1;
+            continue;
+        }
+        let existing_same_id = substrate
+            .get_record(&owner, &rec.id)
+            .await
+            .ok()
+            .flatten();
+        if existing_same_id.is_some() {
+            report.skipped += 1;
+            continue;
+        }
+
+        if dry_run {
+            if rec.confidence < crate::storage_backend::memory_substrate::CALIBRATION_FLOOR {
+                report.uncertain_gated += 1;
+            } else if let Some(about) = rec.about.as_deref().filter(|a| !a.trim().is_empty()) {
+                let matches = substrate
+                    .find_active_about(&owner, about, 4)
+                    .await
+                    .unwrap_or_default();
+                if matches.is_empty() {
+                    report.committed += 1;
+                } else if matches.iter().any(|m| m.pillar != rec.pillar) {
+                    report.uncertain_gated += 1;
+                } else {
+                    report.superseded += 1;
+                }
+            } else {
+                report.committed += 1;
+            }
+            continue;
+        }
+
+        let req = crate::storage_backend::memory_substrate::RememberRequest {
+            owner: owner.clone(),
+            workspace: rec
+                .workspace
+                .clone()
+                .or_else(|| (!bundle.workspace.is_empty()).then(|| bundle.workspace.clone())),
+            project: rec.project.clone(),
+            content: service.redact_text(&rec.content),
+            summary: rec.summary.as_deref().map(|s| service.redact_text(s)),
+            pillar: rec.pillar.clone(),
+            category: rec.category.clone(),
+            about: rec.about.clone(),
+            source_kind: Some("bundle_import".to_string()),
+            source_ref: rec.source_ref.clone().or_else(|| Some(rec.id.clone())),
+            tags: rec.tags.clone(),
+            predicate: rec.predicate.clone(),
+            object: rec.object.clone(),
+            valid_from: rec.valid_from.clone().filter(|s| !s.is_empty()),
+            valid_until: rec.valid_until.clone(),
+            confidence: rec.confidence,
+            trust: rec.trust,
+            salience: rec.salience,
+            trigger_when: rec.trigger_when.clone(),
+            steps: rec.steps.clone(),
+            spatial: rec.spatial.clone(),
+            ..Default::default()
+        };
+        match service.reconcile_or_remember_substrate_record(req).await {
+            Ok(outcome) => match outcome.mode {
+                crate::lifecycle_jobs::reconciler::ReconcileMode::Superseded => {
+                    report.superseded += 1;
+                }
+                crate::lifecycle_jobs::reconciler::ReconcileMode::Uncertainty => {
+                    report.uncertain_gated += 1;
+                }
+                crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped => {
+                    report.skipped += 1;
+                }
+                crate::lifecycle_jobs::reconciler::ReconcileMode::Committed => {
+                    if rec.confidence < crate::storage_backend::memory_substrate::CALIBRATION_FLOOR {
+                        report.uncertain_gated += 1;
+                    } else {
+                        report.committed += 1;
+                    }
+                }
+            },
+            Err(_) => {
+                report.skipped += 1;
+            }
+        }
+    }
+
+    for edge in &bundle.associations {
+        if dry_run {
+            if !edge.from.is_empty() && !edge.to.is_empty() && !edge.kind.is_empty() {
+                report.relations_restored += 1;
+            }
+            continue;
+        }
+        if substrate
+            .link_records(&owner, &edge.from, &edge.to, &edge.kind, edge.confidence)
+            .await
+            .is_ok()
+        {
+            report.relations_restored += 1;
+        }
+    }
+
+    for mut param in bundle.parametric_registry.clone() {
+        if param.model_id.trim().is_empty() {
+            continue;
+        }
+        if dry_run {
+            report.parametric_restored += 1;
+            continue;
+        }
+        param.owner = owner.clone();
+        if substrate.upsert_parametric_registry(&param).await.is_ok() {
+            report.parametric_restored += 1;
+        }
+    }
+
+    Ok(report)
+}

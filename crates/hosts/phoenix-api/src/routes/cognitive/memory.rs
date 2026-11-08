@@ -83,6 +83,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/memory/substrate/remember", post(substrate_remember))
         .route("/api/memory/substrate/recall", post(substrate_recall))
         .route(
+            "/api/memory/substrate/recall/feedback",
+            post(substrate_recall_feedback),
+        )
+        .route(
             "/api/memory/substrate/prospective/due",
             get(substrate_due_intentions),
         )
@@ -103,6 +107,22 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/memory/substrate/lifecycle/watermark",
             get(substrate_lifecycle_watermark),
+        )
+        .route(
+            "/api/memory/substrate/lifecycle/run",
+            post(substrate_lifecycle_run),
+        )
+        .route(
+            "/api/memory/substrate/export",
+            get(substrate_export_bundle),
+        )
+        .route(
+            "/api/memory/substrate/import",
+            post(substrate_import_bundle),
+        )
+        .route(
+            "/api/memory/substrate/benchmark",
+            post(substrate_benchmark),
         )
         .route(
             "/api/memory/substrate/parametric",
@@ -367,11 +387,24 @@ async fn substrate_recall(
     query.project = body.project.unwrap_or_default();
     query.limit = body.limit.unwrap_or(10).clamp(1, 50);
     query.include_uncertain = body.include_uncertain;
+    let mut selected_strategy: Option<String> = None;
     if let Some(strategy_name) = body.strategy.as_deref() {
-        let Some(strategy) = MemoryStrategy::parse(strategy_name) else {
-            return api_error(StatusCode::BAD_REQUEST, "unknown memory strategy");
-        };
-        query = strategy.preset(&query);
+        let trimmed = strategy_name.trim();
+        if trimmed.eq_ignore_ascii_case("adaptive") {
+            let chosen = if let Some(substrate) = state.memory.substrate() {
+                MemoryStrategy::select_adaptive(&substrate, &owner, 1.2).await
+            } else {
+                MemoryStrategy::Semantic
+            };
+            selected_strategy = Some(chosen.as_str().to_string());
+            query = chosen.preset(&query);
+        } else if !trimmed.is_empty() {
+            let Some(strategy) = MemoryStrategy::parse(trimmed) else {
+                return api_error(StatusCode::BAD_REQUEST, "unknown memory strategy");
+            };
+            selected_strategy = Some(strategy.as_str().to_string());
+            query = strategy.preset(&query);
+        }
     }
     if body.category.is_some() {
         query.category = body.category;
@@ -384,10 +417,51 @@ async fn substrate_recall(
         Ok(hits) => Json(json!({
             "owner": owner,
             "count": hits.len(),
+            "selected_strategy": selected_strategy,
             "hits": hits,
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateRecallFeedbackBody {
+    #[serde(default)]
+    pub strategy: String,
+    #[serde(default)]
+    pub useful: bool,
+    #[serde(default)]
+    pub hit_count: Option<usize>,
+}
+
+async fn substrate_recall_feedback(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SubstrateRecallFeedbackBody>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let hit_count = body.hit_count.unwrap_or(1);
+    match phoenix_memory::strategies::record_strategy_feedback(
+        &substrate,
+        &owner,
+        body.strategy.trim(),
+        body.useful,
+        hit_count,
+    )
+    .await
+    {
+        Ok(arm) => Json(json!({
+            "owner": owner,
+            "arm": arm,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error),
     }
 }
 
@@ -607,9 +681,18 @@ async fn substrate_blackboard_clear(
     }
 }
 
+#[derive(Debug, Default, Deserialize)]
+pub struct BlackboardStreamQuery {
+    #[serde(default)]
+    pub follow: bool,
+    #[serde(default)]
+    pub interval_ms: Option<u64>,
+}
+
 async fn substrate_blackboard_stream(
     ScopedAppState(state): ScopedAppState,
     Path(section): Path<String>,
+    Query(query): Query<BlackboardStreamQuery>,
 ) -> Response {
     use axum::response::sse::{Event, Sse};
     use std::convert::Infallible;
@@ -621,20 +704,71 @@ async fn substrate_blackboard_stream(
         );
     };
     let owner = state.store.owner_id().to_string();
-    let entries = substrate
-        .blackboard_read(&owner, &section)
-        .await
-        .unwrap_or_default();
-    let payload = json!({
-        "owner": owner,
-        "section": section,
-        "count": entries.len(),
-        "entries": entries,
-    });
-    let event = Event::default()
-        .event("blackboard_snapshot")
-        .data(payload.to_string());
-    Sse::new(tokio_stream::once(Ok::<Event, Infallible>(event))).into_response()
+    let follow = query.follow;
+    let interval_ms = query.interval_ms.unwrap_or(1000).clamp(200, 10_000);
+    let stream = async_stream::stream! {
+        let initial_entries: Vec<_> = substrate
+            .blackboard_read(&owner, &section)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|entry| {
+                !entry
+                    .payload
+                    .as_ref()
+                    .map(phoenix_memory::structures::blackboard::is_tombstone)
+                    .unwrap_or(false)
+            })
+            .collect();
+        let initial_payload = json!({
+            "owner": owner,
+            "section": section,
+            "count": initial_entries.len(),
+            "entries": initial_entries,
+        });
+        let mut last_serialized = initial_payload.to_string();
+        yield Ok::<Event, Infallible>(
+            Event::default()
+                .event("blackboard_snapshot")
+                .data(last_serialized.clone()),
+        );
+        if follow {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_millis(interval_ms));
+            ticker.tick().await;
+            for _ in 0..120 {
+                ticker.tick().await;
+                let entries: Vec<_> = substrate
+                    .blackboard_read(&owner, &section)
+                    .await
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|entry| {
+                        !entry
+                            .payload
+                            .as_ref()
+                            .map(phoenix_memory::structures::blackboard::is_tombstone)
+                            .unwrap_or(false)
+                    })
+                    .collect();
+                let payload = json!({
+                    "owner": owner,
+                    "section": section,
+                    "count": entries.len(),
+                    "entries": entries,
+                });
+                let serialized = payload.to_string();
+                if serialized != last_serialized {
+                    last_serialized = serialized.clone();
+                    yield Ok::<Event, Infallible>(
+                        Event::default()
+                            .event("blackboard_update")
+                            .data(serialized),
+                    );
+                }
+            }
+        }
+    };
+    Sse::new(stream).into_response()
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -707,6 +841,147 @@ async fn substrate_lifecycle_watermark(
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, &error),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LifecycleRunBody {
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+async fn substrate_lifecycle_run(
+    ScopedAppState(state): ScopedAppState,
+    body: Option<Json<LifecycleRunBody>>,
+) -> Response {
+    let owner = state.store.owner_id().to_string();
+    let ws = body
+        .as_ref()
+        .and_then(|b| b.workspace.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("default");
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
+        std::sync::Arc::new(state.store.clone());
+    let synth = phoenix_memory::lifecycle_jobs::runner::GroundedExtractiveSynthesizer;
+    match phoenix_memory::lifecycle_jobs::runner::run_owner_pass_with_synthesizer(
+        repository.clone(),
+        &owner,
+        ws,
+        Some(&synth),
+    )
+    .await
+    {
+        Ok(report) => {
+            if let Some(proactive_repo) = state.proactive_candidate_repository.as_ref() {
+                if let Some(substrate) = state.memory.substrate() {
+                    for id in &report.dispatched_intention_ids {
+                        if let Ok(Some(rec)) = substrate.get_record(&owner, id).await {
+                            let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
+                                owner_id: owner.clone(),
+                                dedup_key: format!("prospective:{id}"),
+                                source: "memory.prospective".into(),
+                                source_event_id: Some(id.clone()),
+                                title: phoenix_memory::truncate_utf8(&rec.content, 100).to_string(),
+                                summary: rec.summary.unwrap_or_else(|| rec.content.clone()),
+                                evidence: json!({
+                                    "record_id": id,
+                                    "about": rec.about,
+                                    "trigger_when": rec.trigger_when,
+                                }),
+                                confidence: rec.confidence.clamp(0.0, 1.0),
+                                urgency: rec.salience.clamp(0.0, 1.0),
+                                impact: rec.trust.clamp(0.0, 1.0),
+                                risk: 0.2,
+                                goal_id: None,
+                                expires_at: rec.valid_until,
+                            };
+                            let _ = proactive_repo.upsert(&input).await;
+                        }
+                    }
+                }
+            }
+            let watermark = phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(
+                repository,
+                &owner,
+                ws,
+            )
+            .await
+            .ok()
+            .flatten();
+            Json(json!({
+                "owner": owner,
+                "workspace": ws,
+                "report": report,
+                "watermark": watermark,
+            }))
+            .into_response()
+        }
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateExportQuery {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+async fn substrate_export_bundle(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<SubstrateExportQuery>,
+) -> Response {
+    let ws = query.workspace.as_deref().unwrap_or("");
+    let limit = query.limit.unwrap_or(200);
+    match phoenix_memory::export_substrate_bundle(&state.memory, ws, limit).await {
+        Ok(bundle) => Json(bundle).into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateImportBody {
+    pub bundle: phoenix_memory::SubstrateBundle,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+async fn substrate_import_bundle(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SubstrateImportBody>,
+) -> Response {
+    match phoenix_memory::import_substrate_bundle(&state.memory, &body.bundle, body.dry_run).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SubstrateBenchmarkBody {
+    #[serde(default)]
+    pub workspace: Option<String>,
+    #[serde(default = "default_benchmark_cleanup")]
+    pub cleanup: bool,
+}
+
+fn default_benchmark_cleanup() -> bool {
+    true
+}
+
+async fn substrate_benchmark(
+    ScopedAppState(state): ScopedAppState,
+    body: Option<Json<SubstrateBenchmarkBody>>,
+) -> Response {
+    let ws = body
+        .as_ref()
+        .and_then(|b| b.workspace.as_deref())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("benchmark_scope");
+    let cleanup = body.as_ref().map(|b| b.cleanup).unwrap_or(true);
+    match phoenix_memory::run_strategy_benchmark(&state.memory, ws, cleanup).await {
+        Ok(report) => Json(report).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
 

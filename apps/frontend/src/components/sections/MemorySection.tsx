@@ -50,12 +50,20 @@ import {
   upsertParametricEntry,
   fetchLifecycleWatermark,
   promoteSensoryFrame,
+  triggerSubstrateLifecyclePass,
+  recordSubstrateRecallFeedback,
+  exportSubstrateBundle,
+  importSubstrateBundle,
+  runSubstrateBenchmark,
   LifecycleWatermark,
   SubstrateRecord,
   SubstrateDetail,
   SubstrateRecallHit,
   SubstrateBlackboardEntry,
   ParametricRegistryItem,
+  SubstrateBundle,
+  SubstrateImportReport,
+  StrategyBenchmarkReport,
 } from "@/lib/memory";
 import {
   Section,
@@ -362,6 +370,11 @@ export function MemorySection() {
   const [sensoryImportance, setSensoryImportance] = useState("0.8");
   const [sensorySalience, setSensorySalience] = useState("0.8");
 
+  const [benchmarkReport, setBenchmarkReport] = useState<StrategyBenchmarkReport | null>(null);
+  const [bundleJsonText, setBundleJsonText] = useState("");
+  const [bundleImportReport, setBundleImportReport] = useState<SubstrateImportReport | null>(null);
+  const [bundleDryRun, setBundleDryRun] = useState(true);
+
   const flash = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(null), 4500);
@@ -634,7 +647,84 @@ export function MemorySection() {
   };
 
   // The panel watches the canonical rows and their traces land: a bounded
-  // 5-second refresh while the tab is open, stopped as soon as it closes.
+  const onRecallFeedback = async (helpful: boolean) => {
+    setActionBusy(true);
+    try {
+      await recordSubstrateRecallFeedback({
+        strategy: subRecallStrategy,
+        useful: helpful,
+        hit_count: subRecallHits.length,
+      });
+      flash(`Recorded feedback (${helpful ? "+1 useful" : "0 unhelpful"}) for strategy ${subRecallStrategy}.`);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onTriggerLifecyclePass = async () => {
+    setActionBusy(true);
+    try {
+      const res = await triggerSubstrateLifecyclePass(watermarkOwner.trim() || undefined);
+      flash(`Lifecycle pass completed (watermark saved: ${res.report?.watermark_saved ? "yes" : "no"}).`);
+      await loadWatermark();
+      await loadSubstrate();
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onExportBundle = async () => {
+    setActionBusy(true);
+    try {
+      const bundle = await exportSubstrateBundle({ limit: 500 });
+      setBundleJsonText(JSON.stringify(bundle, null, 2));
+      flash(`Exported substrate bundle (${bundle.records.length} records, ${bundle.associations.length} associations).`);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onImportBundle = async () => {
+    if (!bundleJsonText.trim()) return;
+    setActionBusy(true);
+    try {
+      const parsed = JSON.parse(bundleJsonText) as SubstrateBundle;
+      const report = await importSubstrateBundle(parsed, bundleDryRun);
+      setBundleImportReport(report);
+      flash(
+        report.dry_run
+          ? `Dry run: ${report.committed} would commit, ${report.skipped} would skip.`
+          : `Imported: ${report.committed} records, ${report.relations_restored} relations.`,
+      );
+      if (!bundleDryRun) {
+        await loadSubstrate();
+      }
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onRunBenchmark = async () => {
+    setActionBusy(true);
+    try {
+      const report = await runSubstrateBenchmark({ cleanup: true });
+      setBenchmarkReport(report);
+      flash(`Benchmark complete across ${report.strategies_evaluated} strategies.`);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+    // 5-second refresh while the tab is open, stopped as soon as it closes.
   useEffect(() => {
     if (tab !== "substrate") return;
     void loadSubstrate();
@@ -1645,7 +1735,7 @@ export function MemorySection() {
                       className={inputCls}
                       aria-label="Recall strategy preset"
                     >
-                      {["semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
+                      {["adaptive", "semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
                         <option key={s} value={s}>{s}</option>
                       ))}
                     </select>
@@ -1676,7 +1766,25 @@ export function MemorySection() {
                         <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
                           <div className="flex items-center justify-between gap-2">
                             <span className="font-medium truncate">{hit.text}</span>
-                            <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
+                              <button
+                                type="button"
+                                onClick={() => void onRecallFeedback(true)}
+                                className="text-[10px] px-1.5 py-0.5 rounded border border-emerald-500/30 text-emerald-400 hover:bg-emerald-500/10"
+                                title="Upvote (+1 helpful)"
+                              >
+                                +1
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void onRecallFeedback(false)}
+                                className="text-[10px] px-1.5 py-0.5 rounded border border-border/60 text-muted-foreground hover:bg-muted"
+                                title="Downvote (0 unhelpful)"
+                              >
+                                0
+                              </button>
+                            </div>
                           </div>
                           <p className="text-[10px] text-muted-foreground">
                             {hit.pillar} · {hit.category} · conf {hit.confidence.toFixed(2)}
@@ -1809,6 +1917,9 @@ export function MemorySection() {
                     />
                     <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
                       <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh
+                    </Btn>
+                    <Btn onClick={() => void onTriggerLifecyclePass()} disabled={actionBusy}>
+                      <Zap className="size-3.5" /> Run Pass
                     </Btn>
                   </div>
                 </div>
@@ -1982,6 +2093,99 @@ export function MemorySection() {
                         </div>
                       ))}
                     </div>
+                  )}
+                </div>
+              </div>
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-medium">Portable Substrate Bundle</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Export &amp; import signed cryptographic substrate bundles with SHA-256 verification and calibration gating.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1 text-xs text-muted-foreground">
+                        <input
+                          type="checkbox"
+                          checked={bundleDryRun}
+                          onChange={(e) => setBundleDryRun(e.target.checked)}
+                        />
+                        Dry-run
+                      </label>
+                      <Btn onClick={() => void onExportBundle()} disabled={actionBusy}>
+                        Export
+                      </Btn>
+                      <Btn onClick={() => void onImportBundle()} disabled={actionBusy || !bundleJsonText.trim()}>
+                        Import
+                      </Btn>
+                    </div>
+                  </div>
+                  <textarea
+                    value={bundleJsonText}
+                    onChange={(e) => setBundleJsonText(e.target.value)}
+                    placeholder="Substrate bundle JSON payload..."
+                    rows={4}
+                    className={`${inputCls} font-mono text-[11px]`}
+                    aria-label="Substrate bundle JSON"
+                  />
+                  {bundleImportReport && (
+                    <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-[11px] text-muted-foreground space-y-1">
+                      <div className="flex flex-wrap gap-x-4 gap-y-1">
+                        <span>Committed: <strong className="text-foreground">{bundleImportReport.committed}</strong></span>
+                        <span>Superseded: <strong className="text-foreground">{bundleImportReport.superseded}</strong></span>
+                        <span>Skipped: <strong className="text-foreground">{bundleImportReport.skipped}</strong></span>
+                        <span>Uncertainties: <strong className="text-foreground">{bundleImportReport.uncertain_gated}</strong></span>
+                        <span>Relations: <strong className="text-foreground">{bundleImportReport.relations_restored}</strong></span>
+                        <span>Parametric: <strong className="text-foreground">{bundleImportReport.parametric_restored}</strong></span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-medium">Strategy Benchmark</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Profile recall strategies across candidate volume, precision, and latency distributions.
+                      </p>
+                    </div>
+                    <Btn onClick={() => void onRunBenchmark()} disabled={actionBusy}>
+                      <Zap className="size-3.5" /> Benchmark
+                    </Btn>
+                  </div>
+                  {benchmarkReport ? (
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>Evaluated <strong className="text-foreground">{benchmarkReport.strategies_evaluated}</strong> strategies</span>
+                        <Badge tone="blue">p50: {benchmarkReport.latency_p50_ms.toFixed(1)}ms · p95: {benchmarkReport.latency_p95_ms.toFixed(1)}ms</Badge>
+                      </div>
+                      <div className="flex items-center gap-4 text-xs font-semibold text-foreground">
+                        <span>Precision@1: {(benchmarkReport.precision_at_1 * 100).toFixed(0)}%</span>
+                        <span>Recall@K: {(benchmarkReport.recall_at_k * 100).toFixed(0)}%</span>
+                      </div>
+                      <div className="space-y-1 pt-1">
+                        {benchmarkReport.entries.map((entry, idx) => (
+                          <div key={idx} className="rounded-xl border border-border/50 bg-background/50 p-2 text-xs">
+                            <div className="flex items-center justify-between">
+                              <span className="font-semibold text-foreground capitalize">{entry.strategy}</span>
+                              <span className="text-[10px] text-muted-foreground">{entry.latency_ms.toFixed(1)}ms</span>
+                            </div>
+                            <div className="mt-1 flex items-center gap-2 text-[10px] text-muted-foreground">
+                              <span>query: &ldquo;{entry.query}&rdquo;</span>
+                              <Badge tone={entry.hit_at_1 ? "green" : "gray"}>hit@1: {entry.hit_at_1 ? "yes" : "no"}</Badge>
+                              <Badge tone={entry.hit_at_k ? "green" : "gray"}>hit@k: {entry.hit_at_k ? "yes" : "no"}</Badge>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      No benchmark run recorded yet. Click &ldquo;Benchmark&rdquo; to profile all recall strategies against current corpus.
+                    </p>
                   )}
                 </div>
               </div>

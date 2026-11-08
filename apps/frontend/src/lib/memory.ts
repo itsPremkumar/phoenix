@@ -1016,6 +1016,7 @@ export function streamBlackboardSection(
   };
 
   es.addEventListener("blackboard_snapshot", handleMessage as EventListener);
+  es.addEventListener("blackboard_update", handleMessage as EventListener);
   es.onmessage = handleMessage;
 
   if (onError) {
@@ -1027,5 +1028,117 @@ export function streamBlackboardSection(
   return () => {
     es.close();
   };
+}
+
+export interface LifecycleRunResponse {
+  owner: string;
+  workspace: string;
+  report: LifecyclePassReport;
+  watermark: LifecycleWatermark | null;
+}
+
+/** Trigger an immediate bounded lifecycle pass for the caller's owner/workspace (`POST /api/memory/substrate/lifecycle/run`). */
+export async function triggerSubstrateLifecyclePass(
+  workspace?: string,
+): Promise<LifecycleRunResponse> {
+  return send<LifecycleRunResponse>(
+    "/memory/substrate/lifecycle/run",
+    "POST",
+    workspace ? { workspace } : {},
+  );
+}
+
+export interface AdaptiveBanditArm {
+  strategy: string;
+  pulls: number;
+  reward_sum: number;
+  reward_sq: number;
+}
+
+/** Record UCB1 reward feedback for a substrate recall strategy outcome (`POST /api/memory/substrate/recall/feedback`). */
+export async function recordSubstrateRecallFeedback(input: {
+  strategy: string;
+  useful: boolean;
+  hit_count?: number;
+}): Promise<{ owner: string; arm: AdaptiveBanditArm }> {
+  return send<{ owner: string; arm: AdaptiveBanditArm }>(
+    "/memory/substrate/recall/feedback",
+    "POST",
+    input,
+  );
+}
+
+export interface SubstrateBundle {
+  version: number;
+  owner: string;
+  workspace: string;
+  exported_at: string;
+  records: SubstrateRecord[];
+  associations: SubstrateAssociation[];
+  parametric_registry: ParametricRegistryItem[];
+  checksum: string;
+}
+
+export interface SubstrateImportReport {
+  dry_run: boolean;
+  committed: number;
+  superseded: number;
+  uncertain_gated: number;
+  skipped: number;
+  relations_restored: number;
+  parametric_restored: number;
+}
+
+/** Export a SHA-256 signed portable substrate bundle (`GET /api/memory/substrate/export`). */
+export async function exportSubstrateBundle(opts: {
+  workspace?: string;
+  limit?: number;
+} = {}): Promise<SubstrateBundle> {
+  const params = new URLSearchParams();
+  if (opts.workspace) params.set("workspace", opts.workspace);
+  if (opts.limit) params.set("limit", String(opts.limit));
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  return get<SubstrateBundle>(`/memory/substrate/export${suffix}`);
+}
+
+/** Import (or dry-run preview) a SHA-256 signed portable substrate bundle (`POST /api/memory/substrate/import`). */
+export async function importSubstrateBundle(
+  bundle: SubstrateBundle,
+  dryRun = false,
+): Promise<SubstrateImportReport> {
+  return send<SubstrateImportReport>("/memory/substrate/import", "POST", {
+    bundle,
+    dry_run: dryRun,
+  });
+}
+
+export interface StrategyBenchmarkEntry {
+  strategy: string;
+  query: string;
+  expected_id: string;
+  retrieved_ids: string[];
+  hit_at_1: boolean;
+  hit_at_k: boolean;
+  latency_ms: number;
+}
+
+export interface StrategyBenchmarkReport {
+  strategies_evaluated: number;
+  precision_at_1: number;
+  recall_at_k: number;
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  entries: StrategyBenchmarkEntry[];
+}
+
+/** Run the canonical strategy preset benchmark (`POST /api/memory/substrate/benchmark`). */
+export async function runSubstrateBenchmark(opts: {
+  workspace?: string;
+  cleanup?: boolean;
+} = {}): Promise<StrategyBenchmarkReport> {
+  return send<StrategyBenchmarkReport>("/memory/substrate/benchmark", "POST", {
+    workspace: opts.workspace,
+    cleanup: opts.cleanup ?? true,
+  });
 }
 

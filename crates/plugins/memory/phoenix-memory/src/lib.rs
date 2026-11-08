@@ -93,7 +93,11 @@ pub mod lifecycle_jobs;
 pub mod structures;
 pub mod letta;
 
-pub use backup::{export, import, parse_backup, MemoryBackup, RestoreReport, BACKUP_VERSION};
+pub use backup::{
+    export, export_substrate_bundle, import, import_substrate_bundle, parse_backup, MemoryBackup,
+    RestoreReport, SubstrateBundle, SubstrateImportReport, BACKUP_VERSION,
+    SUBSTRATE_BUNDLE_VERSION,
+};
 pub use benchmark::{
     run_benchmark, run_strategy_benchmark, BenchmarkCase, BenchmarkOptions, RetrievalBenchmark,
     StrategyBenchmarkEntry, StrategyBenchmarkReport,
