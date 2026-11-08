@@ -1311,28 +1311,27 @@ async fn subagent_spawn(
     }))
 }
 
-/// `/subagent:list` — spawn contracts from the ledger plus the managed records
-/// the workforce surface holds, each tagged with where it came from.
+/// `/subagent:list` — owner-scoped spawn history, managed records, and batches
+/// for the current thread, each tagged with where it came from.
 async fn subagent_list(
     state: &AppState,
     owner: &str,
     context: Option<&Value>,
 ) -> Result<Value, Response> {
     let mut rows: Vec<Value> = Vec::new();
-    if let Ok(ledger) = ledger(state, owner) {
-        let records = ledger
-            .list(SUBAGENT_CONTRACTS, None, CONTRACT_PAGE)
-            .await
-            .map_err(storage_error)?;
-        for record in records {
-            rows.push(json!({
-                "subagent_id": record.record_id,
-                "role": record.body.get("role").and_then(Value::as_str).unwrap_or_default(),
-                "status": record.state,
-                "objective": record.body.get("objective").and_then(Value::as_str).unwrap_or_default(),
-                "source": "spawn_contract",
-            }));
-        }
+    let ledger = ledger(state, owner)?;
+    let records = ledger
+        .list(SUBAGENT_CONTRACTS, None, CONTRACT_PAGE)
+        .await
+        .map_err(storage_error)?;
+    for record in records {
+        rows.push(json!({
+            "subagent_id": record.record_id,
+            "role": record.body.get("role").and_then(Value::as_str).unwrap_or_default(),
+            "status": record.state,
+            "objective": record.body.get("objective").and_then(Value::as_str).unwrap_or_default(),
+            "source": "spawn_contract",
+        }));
     }
     if let Some(repository) = state.managed_subagent_repository.clone() {
         for managed in repository
@@ -1363,26 +1362,24 @@ async fn subagent_list(
                 "invalid thread_id in command context",
             )
         })?;
-        if let Ok(ledger) = ledger(state, owner) {
-            let batches = ledger
-                .list_by_thread_id(
-                    "thread_subagent_batch",
-                    &thread_id.to_string(),
-                    CONTRACT_PAGE,
-                )
-                .await
-                .map_err(storage_error)?;
-            for batch in batches {
-                let items = batch.body.get("items").and_then(Value::as_array);
-                let first = items.and_then(|items| items.first());
-                rows.push(json!({
-                    "subagent_id": batch.record_id,
-                    "role": first.and_then(|item| item.get("label")).and_then(Value::as_str).unwrap_or("specialist"),
-                    "status": batch.body.get("status").and_then(Value::as_str).unwrap_or("unknown"),
-                    "objective": first.and_then(|item| item.get("prompt")).and_then(Value::as_str).unwrap_or_default(),
-                    "source": "agent_batch",
-                }));
-            }
+        let batches = ledger
+            .list_by_thread_id(
+                "thread_subagent_batch",
+                &thread_id.to_string(),
+                CONTRACT_PAGE,
+            )
+            .await
+            .map_err(storage_error)?;
+        for batch in batches {
+            let items = batch.body.get("items").and_then(Value::as_array);
+            let first = items.and_then(|items| items.first());
+            rows.push(json!({
+                "subagent_id": batch.record_id,
+                "role": first.and_then(|item| item.get("label")).and_then(Value::as_str).unwrap_or("specialist"),
+                "status": batch.body.get("status").and_then(Value::as_str).unwrap_or("unknown"),
+                "objective": first.and_then(|item| item.get("prompt")).and_then(Value::as_str).unwrap_or_default(),
+                "source": "agent_batch",
+            }));
         }
     }
     if rows.is_empty() {
