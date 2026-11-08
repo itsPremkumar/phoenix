@@ -1335,7 +1335,12 @@ async fn subagent_list(
         }
     }
     if let Some(repository) = state.managed_subagent_repository.clone() {
-        for managed in repository.list().await.map_err(storage_error)? {
+        for managed in repository
+            .scoped_to(owner)
+            .list()
+            .await
+            .map_err(storage_error)?
+        {
             rows.push(json!({
                 "subagent_id": managed.id,
                 "name": managed.name,
