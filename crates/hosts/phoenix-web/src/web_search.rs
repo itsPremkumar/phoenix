@@ -4,9 +4,10 @@
 //! tool at any endpoint that returns the same JSON shape. Results are trimmed to a small
 //! number of snippets so a search can never flood the context window.
 
+use serde::Deserialize;
 use std::time::Duration;
 
-use serde::Deserialize;
+use crate::http::WebClient;
 
 /// One search result.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -79,39 +80,41 @@ pub async fn search(
         return Err("the search query must be at most 512 bytes".into());
     }
     let limit = limit.clamp(1, 10);
-    let client = reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
-        .user_agent("phoenix-web-search/1.0")
-        .build()
-        .map_err(|error| error.to_string())?;
+    let mut config = crate::http::ClientConfig::default();
+    config.timeout = Duration::from_secs(10);
+    config.user_agent = "phoenix-web-search/1.0".into();
+    let client = WebClient::with_config(config).map_err(|error| error.to_string())?;
     let results = match backend {
         SearchBackend::DuckDuckGo => search_duckduckgo(&client, query, limit).await?,
         SearchBackend::Custom(url) => search_custom(&client, url, query, limit).await?,
     };
-    Ok(results)
+    Ok(filter_safe_results(results, limit))
+}
+
+fn filter_safe_results(results: Vec<SearchResult>, limit: usize) -> Vec<SearchResult> {
+    results
+        .into_iter()
+        .filter(|result| crate::http::guard::check_url(&result.url).is_ok())
+        .take(limit)
+        .collect()
 }
 
 async fn search_duckduckgo(
-    client: &reqwest::Client,
+    client: &WebClient,
     query: &str,
     limit: usize,
 ) -> Result<Vec<SearchResult>, String> {
     let response = client
-        .post("https://html.duckduckgo.com/html/")
-        .form(&[("q", query)])
-        .send()
+        .post_form("https://html.duckduckgo.com/html/", &[("q", query)])
         .await
         .map_err(|error| format!("the search request failed: {error}"))?;
-    if !response.status().is_success() {
+    if !(200..300).contains(&response.status) {
         return Err(format!(
             "the search backend answered with status {}",
-            response.status().as_u16()
+            response.status
         ));
     }
-    let body = response
-        .text()
-        .await
-        .map_err(|error| format!("cannot read the search response: {error}"))?;
+    let body = response.text();
     Ok(parse_duckduckgo_html(&body, limit))
 }
 
@@ -164,26 +167,26 @@ fn decode_html_entities(value: &str) -> String {
 }
 
 async fn search_custom(
-    client: &reqwest::Client,
+    client: &WebClient,
     url: &str,
     query: &str,
     limit: usize,
 ) -> Result<Vec<SearchResult>, String> {
+    let mut endpoint = url::Url::parse(url)
+        .map_err(|error| format!("the search backend URL is invalid: {error}"))?;
+    endpoint.query_pairs_mut().append_pair("q", query);
     let response = client
-        .get(url)
-        .query(&[("q", query)])
-        .send()
+        .get(endpoint.as_str())
         .await
         .map_err(|error| format!("the search request failed: {error}"))?;
-    if !response.status().is_success() {
+    if !(200..300).contains(&response.status) {
         return Err(format!(
             "the search backend answered with status {}",
-            response.status().as_u16()
+            response.status
         ));
     }
     let parsed: BackendResponse = response
         .json()
-        .await
         .map_err(|error| format!("cannot read the search response: {error}"))?;
     Ok(parsed
         .results
@@ -239,5 +242,46 @@ mod tests {
             <a class="result__snippet">two</a>
         "#;
         assert_eq!(parse_duckduckgo_html(body, 1).len(), 1);
+    }
+
+    #[tokio::test]
+    async fn private_custom_search_backend_is_blocked_before_connecting() {
+        let backend = SearchBackend::Custom("http://127.1:11434/search".into());
+        let error = search(&backend, "query", 3)
+            .await
+            .expect_err("a private configured destination must be refused");
+
+        assert!(error.contains("private"));
+    }
+
+    #[test]
+    fn unsafe_result_destinations_are_not_returned_as_citations() {
+        let results = vec![
+            SearchResult {
+                title: "safe".into(),
+                url: "https://example.com/research".into(),
+                snippet: "safe result".into(),
+            },
+            SearchResult {
+                title: "script".into(),
+                url: "javascript:alert(1)".into(),
+                snippet: "unsafe scheme".into(),
+            },
+            SearchResult {
+                title: "private".into(),
+                url: "http://2130706433/admin".into(),
+                snippet: "obfuscated loopback".into(),
+            },
+            SearchResult {
+                title: "secret".into(),
+                url: "https://example.com/?token=secret".into(),
+                snippet: "credential-bearing URL".into(),
+            },
+        ];
+
+        let filtered = filter_safe_results(results, 10);
+
+        assert_eq!(filtered.len(), 1);
+        assert_eq!(filtered[0].url, "https://example.com/research");
     }
 }

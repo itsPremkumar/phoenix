@@ -266,6 +266,10 @@ impl WebClient {
         let client = reqwest::Client::builder()
             .timeout(config.timeout)
             .user_agent(config.user_agent.clone())
+            // Ambient proxy variables can resolve the destination outside our
+            // vetted resolver, so only an explicitly configured transport may
+            // introduce a proxy in the future.
+            .no_proxy()
             .dns_resolver(std::sync::Arc::new(PublicNetworkResolver))
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 10 {
@@ -288,6 +292,7 @@ impl WebClient {
         let form_client = reqwest::Client::builder()
             .timeout(config.timeout)
             .user_agent(config.user_agent.clone())
+            .no_proxy()
             .dns_resolver(std::sync::Arc::new(PublicNetworkResolver))
             .redirect(reqwest::redirect::Policy::none())
             .default_headers(default_headers())
@@ -669,6 +674,14 @@ pub mod guard {
         if let Some(error) = crate::url_policy::evaluate_url_safety(parsed.as_str(), false) {
             return Err(error.message);
         }
+        if let Some(host) = parsed.host_str() {
+            let host = host.trim_start_matches('[').trim_end_matches(']');
+            if let Ok(address) = host.parse::<IpAddr>() {
+                if !is_public_address(address) {
+                    return Err("the URL points at a non-public address".into());
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -721,6 +734,9 @@ mod tests {
             "http://127.1/",
             "http://0x7f000001/",
             "http://2130706433/",
+            "http://192.0.2.1/",
+            "http://[2001:db8::1]/",
+            "http://[fe80::1]/",
             "https://user:secret@example.com/",
         ] {
             assert!(guard::check_url(url).is_err(), "{url} must be refused");
@@ -755,6 +771,18 @@ mod tests {
         let addresses: [SocketAddr; 2] =
             ["127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap()];
         assert!(filter_public_addresses(addresses).is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolver_rejects_a_hostname_that_resolves_only_to_loopback() {
+        use reqwest::dns::Resolve;
+
+        let name = "localhost"
+            .parse::<reqwest::dns::Name>()
+            .expect("localhost is a valid DNS name");
+        let result = PublicNetworkResolver.resolve(name).await;
+
+        assert!(result.is_err());
     }
 
     #[tokio::test]

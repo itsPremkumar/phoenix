@@ -2285,6 +2285,85 @@ async fn create_batch(
         Err(BatchSubmissionError::Storage(error)) => crate::routes::parity::map_error(error),
     }
 }
+/// Enqueue one independently executing agent task from the `/subagent:spawn`
+/// command. Keep the command on this path so it gets the same durable batch
+/// state, owner-scoped thread check, worker supervision, and restart recovery as
+/// the thread batch API.
+pub(crate) async fn enqueue_command_subagent(
+    state: AppState,
+    owner_id: &str,
+    raw_thread_id: &str,
+    role: &str,
+    objective: &str,
+) -> Result<Value, Response> {
+    if state.run_repository.is_none() {
+        return Err(crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "run storage is required to execute a subagent",
+        ));
+    }
+    let thread_id = parse_thread_id(raw_thread_id)?;
+    let Some(conversations) = state.conversation_repository.as_ref() else {
+        return Err(crate::api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "conversation storage is required to execute a subagent",
+        ));
+    };
+    match conversations
+        .scoped_to(owner_id)
+        .get_thread(thread_id.clone())
+        .await
+    {
+        Ok(Some(_)) => {}
+        Ok(None) => return Err(crate::routes::parity::not_found("Thread")),
+        Err(error) => return Err(crate::routes::parity::map_error(error)),
+    }
+
+    let ledger = ledger_for_owner(&state, owner_id)?;
+    let input = CreateBatchRequest {
+        title: format!("{role} subagent task"),
+        items: vec![CreateBatchItem {
+            key: None,
+            label: Some(role.to_owned()),
+            prompt: format!(
+                "Act as the {role} specialist. Complete this objective using the available tools, and report the work performed, verification evidence, and any remaining blockers: {objective}"
+            ),
+            acceptance_criteria: Vec::new(),
+        }],
+        max_concurrent: Some(1),
+        max_running_items: None,
+        subagent_type: None,
+        idempotency_key: None,
+        max_live_items: Some(1),
+    };
+    let record =
+        match persist_batch_submission(&state.config, &ledger, owner_id, &thread_id, input).await {
+            Ok(record) => record,
+            Err(BatchSubmissionError::Invalid(error)) => {
+                return Err(crate::api_error(StatusCode::UNPROCESSABLE_ENTITY, error))
+            }
+            Err(BatchSubmissionError::Conflict(error)) => {
+                return Err(crate::api_error(StatusCode::CONFLICT, error))
+            }
+            Err(BatchSubmissionError::Storage(error)) => {
+                return Err(crate::routes::parity::map_error(error))
+            }
+        };
+    let summary = public_batch_summary(record.body);
+    let batch_id = summary
+        .get("id")
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "stored subagent batch has no id",
+            )
+        })?
+        .to_owned();
+    spawn_batch_worker(state, owner_id.to_owned(), thread_id, batch_id);
+    Ok(summary)
+}
+
 async fn get_batch(
     State(state): State<AppState>,
     Path((raw_thread_id, id)): Path<(String, String)>,

@@ -353,8 +353,8 @@ pub(crate) async fn execute(
         }
         "goal:create" => goal_create(state, &owner, arguments, context).await,
         "goal:decompose" => goal_decompose(arguments),
-        "subagent:spawn" => subagent_spawn(state, &owner, arguments).await,
-        "subagent:list" => subagent_list(state, &owner).await,
+        "subagent:spawn" => subagent_spawn(state, &owner, arguments, context).await,
+        "subagent:list" => subagent_list(state, &owner, context).await,
         "doctor" => doctor(state).await,
         "compact" => compact(state, &owner, context).await,
         "security-review" => security_review(state),
@@ -1233,10 +1233,14 @@ fn goal_decompose(arguments: &str) -> Result<Value, Response> {
 
 // ---- subagents ---------------------------------------------------------------
 
-/// `/subagent:spawn` — a durable spawn contract in the capability ledger plus a
-/// managed-subagent record the workforce surface can see.
-async fn subagent_spawn(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
-    let ledger = ledger(state, owner)?;
+/// `/subagent:spawn` — enqueue a real, supervised one-item agent batch for the
+/// current thread. The batch worker owns execution and restart recovery.
+async fn subagent_spawn(
+    state: &AppState,
+    owner: &str,
+    arguments: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
     let mut parts = arguments.trim().splitn(2, char::is_whitespace);
     let role = parts
         .next()
@@ -1261,77 +1265,54 @@ async fn subagent_spawn(state: &AppState, owner: &str, arguments: &str) -> Resul
             "objective must be at most 2000 bytes",
         ));
     }
-    let id = crate::routes::parity::new_id("subc");
-    // The display suffix comes from the contract id itself, which is ASCII by
-    // construction (`subc_` + a uuid), so byte slicing cannot split a glyph.
-    let short = &id[id.len().saturating_sub(8)..];
-    let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
-    let lease_expires_at = now + 60.0;
-    let body = json!({
-        "contract_id": id,
-        "parent_agent_id": "lead_agent",
-        "role": role,
-        "objective": task,
-        "instructions": format!("Execute {task} as specialist {role}."),
-        "timeout_seconds": 300,
-        "lease_duration_seconds": 60,
-        "lease_expires_at": lease_expires_at,
-        "owner_id": owner,
-        "state": "spawned",
-        "created_at": now,
-    });
-    ledger
-        .put_and_append_event(
-            SUBAGENT_CONTRACTS,
-            &id,
-            "spawned",
-            body,
-            Some(0),
-            "subagent_spawned",
-            json!({"role": role, "objective": task}),
-        )
-        .await
-        .map_err(storage_error)?;
-    // The workforce surface keeps its own row so the existing subagent routes
-    // list the contract alongside adopted specialists.
-    let managed = ManagedSubagentRow {
-        id: id.clone(),
-        name: format!("{role}-{short}"),
-        role: role.clone(),
-        bot_name: None,
-        parent_run_id: None,
-        state: "spawned".to_string(),
-        checkpoint: String::new(),
-        result: String::new(),
-        last_heartbeat_at: None,
-        created_at: chrono::Utc::now().to_rfc3339(),
-        updated_at: None,
-    };
-    if let Some(repository) = state.managed_subagent_repository.clone() {
-        let _ = repository.upsert(&managed).await;
-    }
+    let thread_id = context
+        .and_then(|context| context.get("thread_id"))
+        .and_then(Value::as_str)
+        .filter(|thread_id| !thread_id.trim().is_empty())
+        .ok_or_else(|| {
+            crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "/subagent:spawn requires the current thread_id in command context",
+            )
+        })?;
+    let batch = crate::routes::collaboration::subagent_batches::enqueue_command_subagent(
+        state.clone(),
+        owner,
+        thread_id,
+        &role,
+        &task,
+    )
+    .await?;
+    let id = batch
+        .get("id")
+        .and_then(Value::as_str)
+        .unwrap_or("unknown")
+        .to_owned();
     Ok(json!({
         "status": "success",
-        "verdict": "succeeded",
+        "verdict": "queued",
         "command": "/subagent:spawn",
         "output": format!(
-            "Subagent spawned successfully:\n• Subagent ID: `{id}`\n• Role: `{role}`\n• Status: `spawned`\n• Objective: {task}\n• Lease Expiry: {lease_expires_at:.0}"
+            "Subagent task queued:\n• Batch ID: `{id}`\n• Role: `{role}`\n• Status: `queued`\n• Objective: {task}"
         ),
         "data": {
             "subagent_id": id,
+            "batch": batch,
             "role": role,
-            "status": "spawned",
+            "status": "queued",
             "objective": task,
         },
-        "autonomous_directives": [
-            format!("Delegate the objective to subagent `{id}`."),
-        ],
+        "autonomous_directives": [],
     }))
 }
 
 /// `/subagent:list` — spawn contracts from the ledger plus the managed records
 /// the workforce surface holds, each tagged with where it came from.
-async fn subagent_list(state: &AppState, owner: &str) -> Result<Value, Response> {
+async fn subagent_list(
+    state: &AppState,
+    owner: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
     let mut rows: Vec<Value> = Vec::new();
     if let Ok(ledger) = ledger(state, owner) {
         let records = ledger
@@ -1359,6 +1340,39 @@ async fn subagent_list(state: &AppState, owner: &str) -> Result<Value, Response>
                 "bot_name": managed.bot_name,
                 "source": "managed",
             }));
+        }
+    }
+    if let Some(thread_id) = context
+        .and_then(|context| context.get("thread_id"))
+        .and_then(Value::as_str)
+        .filter(|thread_id| !thread_id.trim().is_empty())
+    {
+        let thread_id = phoenix_core::ThreadId::from_str(thread_id).map_err(|_| {
+            crate::api_error(
+                StatusCode::BAD_REQUEST,
+                "invalid thread_id in command context",
+            )
+        })?;
+        if let Ok(ledger) = ledger(state, owner) {
+            let batches = ledger
+                .list_by_thread_id(
+                    "thread_subagent_batch",
+                    &thread_id.to_string(),
+                    CONTRACT_PAGE,
+                )
+                .await
+                .map_err(storage_error)?;
+            for batch in batches {
+                let items = batch.body.get("items").and_then(Value::as_array);
+                let first = items.and_then(|items| items.first());
+                rows.push(json!({
+                    "subagent_id": batch.record_id,
+                    "role": first.and_then(|item| item.get("label")).and_then(Value::as_str).unwrap_or("specialist"),
+                    "status": batch.body.get("status").and_then(Value::as_str).unwrap_or("unknown"),
+                    "objective": first.and_then(|item| item.get("prompt")).and_then(Value::as_str).unwrap_or_default(),
+                    "source": "agent_batch",
+                }));
+            }
         }
     }
     if rows.is_empty() {
