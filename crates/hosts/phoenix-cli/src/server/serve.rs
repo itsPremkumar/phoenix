@@ -1763,7 +1763,9 @@ fn spawn_memory_lifecycle(
                                     reflection_candidates = report.reflection_candidates,
                                     reflections_committed = report.reflections_committed,
                                     due_intentions = report.due_intentions,
+                                    dispatched_intentions = report.dispatched_intention_ids.len(),
                                     open_uncertainties = report.open_uncertainties,
+                                    watermark_saved = report.watermark_saved,
                                     "substrate memory lifecycle pass completed"
                                 ),
                                 Err(error) => tracing::warn!(%error, workspace = %workspace, owner = %owner, "substrate memory lifecycle pass failed"),

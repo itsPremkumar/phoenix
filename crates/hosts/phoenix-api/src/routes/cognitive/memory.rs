@@ -88,7 +88,21 @@ pub fn router() -> Router<AppState> {
         )
         .route(
             "/api/memory/substrate/blackboard/{section}",
-            get(substrate_blackboard_read).post(substrate_blackboard_post),
+            get(substrate_blackboard_read)
+                .post(substrate_blackboard_post)
+                .delete(substrate_blackboard_clear),
+        )
+        .route(
+            "/api/memory/substrate/blackboard/{section}/stream",
+            get(substrate_blackboard_stream),
+        )
+        .route(
+            "/api/memory/substrate/sensory/promote",
+            post(substrate_sensory_promote),
+        )
+        .route(
+            "/api/memory/substrate/lifecycle/watermark",
+            get(substrate_lifecycle_watermark),
         )
         .route(
             "/api/memory/substrate/parametric",
@@ -402,6 +416,8 @@ pub struct SubstrateCorroborateBody {
     pub by_agent: String,
     #[serde(default)]
     pub promote_threshold: Option<i64>,
+    #[serde(default)]
+    pub promotion_threshold: Option<i64>,
 }
 
 async fn substrate_corroborate(
@@ -428,18 +444,20 @@ async fn substrate_corroborate(
         .corroboration_count(&owner, &record_id)
         .await
         .unwrap_or(1);
-    let promoted = if let Some(threshold) = body.promote_threshold {
-        substrate
-            .promote_if_corroborated(&owner, &record_id, threshold.max(1))
-            .await
-            .unwrap_or(false)
-    } else {
-        false
-    };
+    let threshold = body
+        .promotion_threshold
+        .or(body.promote_threshold)
+        .unwrap_or(3)
+        .max(1);
+    let promoted = substrate
+        .promote_if_corroborated(&owner, &record_id, threshold)
+        .await
+        .unwrap_or(false);
     Json(json!({
         "record_id": record_id,
         "provenance_record_id": provenance_id,
         "corroboration_count": count,
+        "promotion_threshold": threshold,
         "promoted": promoted,
     }))
     .into_response()
@@ -449,6 +467,8 @@ async fn substrate_corroborate(
 pub struct SubstrateOutcomeBody {
     #[serde(default)]
     pub succeeded: bool,
+    #[serde(default)]
+    pub failure_note: Option<String>,
 }
 
 async fn substrate_procedure_outcome(
@@ -456,21 +476,20 @@ async fn substrate_procedure_outcome(
     Path(record_id): Path<String>,
     Json(body): Json<SubstrateOutcomeBody>,
 ) -> Response {
-    let Some(substrate) = state.memory.substrate() else {
-        return api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "the canonical memory substrate is unavailable on this backend",
-        );
-    };
-    let owner = state.store.owner_id().to_string();
-    match substrate
-        .record_procedure_outcome(&owner, &record_id, body.succeeded)
+    match state
+        .memory
+        .record_procedural_outcome_with_lesson(
+            &record_id,
+            body.succeeded,
+            body.failure_note.as_deref(),
+        )
         .await
     {
-        Ok(confidence) => Json(json!({
+        Ok((confidence, failure_lesson_id)) => Json(json!({
             "record_id": record_id,
             "succeeded": body.succeeded,
             "confidence": confidence,
+            "failure_lesson_id": failure_lesson_id,
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
@@ -501,13 +520,25 @@ async fn substrate_blackboard_read(
     };
     let owner = state.store.owner_id().to_string();
     match substrate.blackboard_read(&owner, &section).await {
-        Ok(entries) => Json(json!({
-            "owner": owner,
-            "section": section,
-            "count": entries.len(),
-            "entries": entries,
-        }))
-        .into_response(),
+        Ok(raw_entries) => {
+            let entries: Vec<_> = raw_entries
+                .into_iter()
+                .filter(|entry| {
+                    !entry
+                        .payload
+                        .as_ref()
+                        .map(phoenix_memory::structures::blackboard::is_tombstone)
+                        .unwrap_or(false)
+                })
+                .collect();
+            Json(json!({
+                "owner": owner,
+                "section": section,
+                "count": entries.len(),
+                "entries": entries,
+            }))
+            .into_response()
+        }
         Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
     }
 }
@@ -547,6 +578,135 @@ async fn substrate_blackboard_post(
         }))
         .into_response(),
         Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+async fn substrate_blackboard_clear(
+    ScopedAppState(state): ScopedAppState,
+    Path(section): Path<String>,
+) -> Response {
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let job_substrate: phoenix_memory::lifecycle_jobs::Substrate = std::sync::Arc::new(
+        phoenix_memory::lifecycle_jobs::bridge::EngineSubstrate::new(substrate, &owner),
+    );
+    let board = phoenix_memory::structures::Blackboard::new(job_substrate);
+    match board.clear_section(&owner, "workspace", &section, "api").await {
+        Ok(cleared) => Json(json!({
+            "owner": owner,
+            "section": section,
+            "cleared_keys": cleared,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+async fn substrate_blackboard_stream(
+    ScopedAppState(state): ScopedAppState,
+    Path(section): Path<String>,
+) -> Response {
+    use axum::response::sse::{Event, Sse};
+    use std::convert::Infallible;
+
+    let Some(substrate) = state.memory.substrate() else {
+        return api_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "the canonical memory substrate is unavailable on this backend",
+        );
+    };
+    let owner = state.store.owner_id().to_string();
+    let entries = substrate
+        .blackboard_read(&owner, &section)
+        .await
+        .unwrap_or_default();
+    let payload = json!({
+        "owner": owner,
+        "section": section,
+        "count": entries.len(),
+        "entries": entries,
+    });
+    let event = Event::default()
+        .event("blackboard_snapshot")
+        .data(payload.to_string());
+    Sse::new(tokio_stream::once(Ok::<Event, Infallible>(event))).into_response()
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct SensoryPromoteBody {
+    #[serde(default)]
+    pub frame_id: String,
+    #[serde(default)]
+    pub modality: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub about: Option<String>,
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+async fn substrate_sensory_promote(
+    ScopedAppState(state): ScopedAppState,
+    Json(body): Json<SensoryPromoteBody>,
+) -> Response {
+    let ws = body.workspace.as_deref().unwrap_or("workspace");
+    match state
+        .memory
+        .promote_sensory_frame(
+            &body.frame_id,
+            &body.modality,
+            &body.summary,
+            body.about.as_deref(),
+            ws,
+        )
+        .await
+    {
+        Ok(record_id) => Json(json!({
+            "record_id": record_id,
+            "frame_id": body.frame_id,
+            "modality": body.modality,
+            "category": "episodic",
+            "source_kind": "sensory",
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::BAD_REQUEST, &error.to_string()),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+pub struct LifecycleWatermarkQuery {
+    #[serde(default)]
+    pub workspace: Option<String>,
+}
+
+async fn substrate_lifecycle_watermark(
+    ScopedAppState(state): ScopedAppState,
+    Query(query): Query<LifecycleWatermarkQuery>,
+) -> Response {
+    let owner = state.store.owner_id().to_string();
+    let ws = query.workspace.as_deref().unwrap_or("default");
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
+        std::sync::Arc::new(state.store.clone());
+    match phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(
+        repository,
+        &owner,
+        ws,
+    )
+    .await
+    {
+        Ok(watermark) => Json(json!({
+            "owner": owner,
+            "workspace": ws,
+            "watermark": watermark,
+        }))
+        .into_response(),
+        Err(error) => api_error(StatusCode::SERVICE_UNAVAILABLE, &error),
     }
 }
 

@@ -604,11 +604,12 @@ impl Default for SpatialPayload {
 
 /// How [`MemorySubstrate::reconcile`] resolved a new assertion against an
 /// existing one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ReconcileMode {
     /// The new assertion was below the calibration floor and was written as
     /// uncertainty; the existing record was not touched.
+    #[default]
     Gated,
     /// The existing record is authoritative and the new one experiential: both
     /// assertions stand and a separate uncertainty record links them through
@@ -620,29 +621,36 @@ pub enum ReconcileMode {
 }
 
 /// What [`MemorySubstrate::reconcile`] did.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct ReconcileOutcome {
     /// How the conflict was resolved.
+    #[serde(default)]
     pub mode: ReconcileMode,
     /// The Phoenix record id of the new assertion.
+    #[serde(default)]
     pub new_record_id: String,
     /// The uncertainty record linking both assertions, for
     /// [`ReconcileMode::Uncertainty`].
+    #[serde(default)]
     pub uncertainty_record_id: Option<String>,
     /// The record that was superseded, for [`ReconcileMode::Superseded`].
+    #[serde(default)]
     pub superseded_record_id: Option<String>,
 }
 
 /// What [`MemorySubstrate::supersede`] did.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
 pub struct SupersedeOutcome {
     /// The Phoenix record id of the new record.
+    #[serde(default)]
     pub new_record_id: String,
     /// Whether the calibration gate fired (then nothing was chained: a
     /// below-floor assertion never replaces anything).
+    #[serde(default)]
     pub gated: bool,
     /// Whether the old record was closed (`state = 'superseded'`,
     /// `valid_until = now`, `superseded_by` = the new record).
+    #[serde(default)]
     pub chained: bool,
 }
 
@@ -1525,6 +1533,7 @@ impl MemorySubstrate {
                 Box::pin(async move {
                     #[derive(Debug, Deserialize, SurrealValue)]
                     struct ActiveContextId {
+                        #[serde(default)]
                         record_id: String,
                     }
 
@@ -2665,9 +2674,13 @@ impl MemorySubstrate {
     // -- prospective memory ---------------------------------------------------
 
     /// The owner's due intentions (plan §2.1's prospective category): active
-    /// `category = 'instructions'` records whose `trigger_when.at` datetime has
-    /// passed. Event-triggered intentions (no `at`) surface through the recall,
-    /// not here — their "due" moment is the caller's to define.
+    /// `category = 'instructions'` records whose scheduled datetime has passed
+    /// (`trigger_when.at <= $now` or `trigger_when.fire_at <= $now`) and whose
+    /// validity window has not expired.
+    ///
+    /// Event-triggered intentions (no `at`/`fire_at`) surface through
+    /// [`MemorySubstrate::matching_intentions`], not here — their "due" moment
+    /// is event-driven, keeping clock ticks pure and deterministic.
     ///
     /// `now` is an RFC3339 timestamp; passing the caller's clock keeps the
     /// listing deterministic for tests and schedulers alike.
@@ -2676,7 +2689,11 @@ impl MemorySubstrate {
         let statement = format!(
             "SELECT {RECORD_PROJECTION} FROM memory_item \
              WHERE owner_id = $owner AND state = 'active' AND category = 'instructions' \
-               AND trigger_when.at IS NOT NONE AND trigger_when.at <= $now \
+               AND (valid_until IS NONE OR valid_until > $now) \
+               AND ( \
+                 (trigger_when.at IS NOT NONE AND trigger_when.at <= $now) \
+                 OR (trigger_when.fire_at IS NOT NONE AND trigger_when.fire_at <= $now) \
+               ) \
              ORDER BY trigger_when.at ASC LIMIT {SCAN_LIMIT};"
         );
         let probed: Vec<serde_json::Value> = self
@@ -2689,21 +2706,99 @@ impl MemorySubstrate {
         probed.into_iter().map(decode_record).collect()
     }
 
+    /// Retrieve active prospective intentions matching an event cue, tag, or
+    /// milestone condition.
+    ///
+    /// Matches records where `trigger_when.event = $event`,
+    /// `trigger_when.event_match.kind = $event`, `trigger_when.after_milestone = $event`,
+    /// or `tags CONTAINS $event`.
+    pub async fn matching_intentions(
+        &self,
+        owner: &str,
+        event: &str,
+    ) -> SurrealResult<Vec<MemoryRecord>> {
+        let statement = format!(
+            "SELECT {RECORD_PROJECTION} FROM memory_item \
+             WHERE owner_id = $owner AND state = 'active' AND category = 'instructions' \
+               AND (valid_until IS NONE OR valid_until > time::now()) \
+               AND ( \
+                 trigger_when.event = $event \
+                 OR trigger_when.event_match.kind = $event \
+                 OR trigger_when.after_milestone = $event \
+                 OR tags CONTAINS $event \
+               ) \
+             ORDER BY created_at ASC LIMIT {SCAN_LIMIT};"
+        );
+        let probed: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![("owner", value(owner)), ("event", value(event))],
+            )
+            .await?;
+        probed.into_iter().map(decode_record).collect()
+    }
+
     /// Mark a due intention done: `state = 'archived'` — an intention that
     /// fired and completed leaves the active set; like every substrate state
     /// change it is a soft transition, never a delete.
     ///
-    /// Returns whether the intention was archived now.
+    /// Delegates to [`MemorySubstrate::mark_intention_done_as`].
     pub async fn mark_intention_done(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
-        let archived: Vec<serde_json::Value> = self
+        self.mark_intention_done_as(owner, record_id, "archived").await
+    }
+
+    /// Mark an intention done transitioning to a specific target state
+    /// (`"derived"` or `"archived"`).
+    ///
+    /// Idempotent: repeated calls on an intention already in `target_state`
+    /// (or archived) return `Ok(true)` without mutating or failing.
+    pub async fn mark_intention_done_as(
+        &self,
+        owner: &str,
+        record_id: &str,
+        target_state: &str,
+    ) -> SurrealResult<bool> {
+        let target = match target_state {
+            "derived" => "derived",
+            _ => "archived",
+        };
+
+        let updated: Vec<serde_json::Value> = self
             .engine
             .query_with(
-                "UPDATE memory_item SET state = 'archived', updated_at = time::now() \
-                 WHERE record_id = $rid AND owner_id = $owner AND state = 'active' RETURN AFTER;",
-                vec![("rid", value(record_id)), ("owner", value(owner))],
+                "UPDATE memory_item \
+                 SET state = $state, trigger_when.fired = true, updated_at = time::now() \
+                 WHERE record_id = $rid AND owner_id = $owner \
+                   AND (state = 'active' OR (state = 'derived' AND $state = 'archived')) \
+                 RETURN AFTER;",
+                vec![
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                    ("state", value(target)),
+                ],
             )
             .await?;
-        Ok(!archived.is_empty())
+
+        if !updated.is_empty() {
+            return Ok(true);
+        }
+
+        let existing: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT state FROM memory_item \
+                 WHERE record_id = $rid AND owner_id = $owner \
+                   AND (state = $state OR state = 'archived');",
+                vec![
+                    ("rid", value(record_id)),
+                    ("owner", value(owner)),
+                    ("state", value(target)),
+                ],
+            )
+            .await?;
+
+        Ok(!existing.is_empty())
     }
 
     // -- the blackboard --------------------------------------------------------
@@ -2813,6 +2908,40 @@ impl MemorySubstrate {
                 })
             })
             .collect()
+    }
+
+    /// Read one key from a section of the owner's blackboard, newest change first.
+    pub async fn blackboard_read_key(
+        &self,
+        owner: &str,
+        section: &str,
+        key: &str,
+    ) -> SurrealResult<Option<BlackboardEntry>> {
+        let probed: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                "SELECT record_id AS id, topic, key, payload, written_by, created_at, updated_at \
+                 FROM memory_blackboard \
+                 WHERE owner_id = $owner AND swarm_id = $partition AND topic = $section \
+                   AND key = $key AND state = 'active' \
+                 ORDER BY updated_at DESC LIMIT 1;",
+                vec![
+                    ("owner", value(owner)),
+                    ("partition", value(BLACKBOARD_PARTITION)),
+                    ("section", value(section)),
+                    ("key", value(key)),
+                ],
+            )
+            .await?;
+        probed
+            .into_iter()
+            .next()
+            .map(|row| {
+                serde_json::from_value::<BlackboardEntry>(row).map_err(|error| {
+                    SurrealError::Query(format!("cannot decode a blackboard entry: {error}"))
+                })
+            })
+            .transpose()
     }
 
     // -- procedural memory ------------------------------------------------------

@@ -715,6 +715,109 @@ fn due_intentions_fire_and_archive() {
 }
 
 #[test]
+fn due_intentions_derived_then_archived_idempotent() {
+    substrate_test(|| async {
+        let substrate = substrate().await;
+        let now = rfc3339(0);
+
+        let mut intention = request("synchronize local vector store when index updates");
+        intention.category = "instructions".to_string();
+        intention.trigger_when = Some(serde_json::json!({ "at": rfc3339(-2), "kind": "time" }));
+        let id = substrate.remember(&intention).await.unwrap();
+
+        // 1. Appears in due_intentions
+        let due = substrate.due_intentions(OWNER, &now).await.unwrap();
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].id, id);
+
+        // 2. Transition to 'derived'
+        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+        let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
+        assert_eq!(record.state, "derived");
+        assert_eq!(
+            record.trigger_when.as_ref().and_then(|v| v.get("fired")).and_then(|v| v.as_bool()),
+            Some(true)
+        );
+
+        // 3. Leaves due_intentions because state is 'derived'
+        assert!(substrate.due_intentions(OWNER, &now).await.unwrap().is_empty());
+
+        // 4. Repeated call to mark_intention_done_as with 'derived' is idempotent (returns true)
+        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+
+        // 5. Transition from 'derived' to 'archived' via mark_intention_done
+        assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
+        let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
+        assert_eq!(record.state, "archived");
+
+        // 6. Repeated call to mark_intention_done is idempotent (returns true)
+        assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
+
+        // 7. Calling mark_intention_done_as 'derived' on an archived record returns true (idempotent fallback)
+        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+
+        // 8. Non-existent record returns false
+        assert!(!substrate.mark_intention_done_as(OWNER, "missing-id", "derived").await.unwrap());
+        assert!(!substrate.mark_intention_done(OWNER, "missing-id").await.unwrap());
+    });
+}
+
+#[test]
+fn matching_intentions() {
+    substrate_test(|| async {
+        let substrate = substrate().await;
+
+        let mut event_req = request("notify slack on release");
+        event_req.category = "instructions".to_string();
+        event_req.trigger_when = Some(serde_json::json!({ "event": "release_event" }));
+        let event_id = substrate.remember(&event_req).await.unwrap();
+
+        let mut match_req = request("run integration suite on deploy finish");
+        match_req.category = "instructions".to_string();
+        match_req.trigger_when = Some(serde_json::json!({ "event_match": { "kind": "deploy.finished" } }));
+        let match_id = substrate.remember(&match_req).await.unwrap();
+
+        let mut milestone_req = request("promote staging after m1");
+        milestone_req.category = "instructions".to_string();
+        milestone_req.trigger_when = Some(serde_json::json!({ "after_milestone": "m1_complete" }));
+        let milestone_id = substrate.remember(&milestone_req).await.unwrap();
+
+        let mut tag_req = request("run security scan on tagged commit");
+        tag_req.category = "instructions".to_string();
+        tag_req.tags = vec!["tag_hook".to_string()];
+        let tag_id = substrate.remember(&tag_req).await.unwrap();
+
+        // Query matching event
+        let results = substrate.matching_intentions(OWNER, "release_event").await.unwrap();
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![event_id.as_str()]);
+
+        // Query matching event_match.kind
+        let results = substrate.matching_intentions(OWNER, "deploy.finished").await.unwrap();
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![match_id.as_str()]);
+
+        // Query matching after_milestone
+        let results = substrate.matching_intentions(OWNER, "m1_complete").await.unwrap();
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![milestone_id.as_str()]);
+
+        // Query matching tags
+        let results = substrate.matching_intentions(OWNER, "tag_hook").await.unwrap();
+        let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
+        assert_eq!(ids, vec![tag_id.as_str()]);
+
+        // Query with non-matching cue
+        let results = substrate.matching_intentions(OWNER, "non_existent").await.unwrap();
+        assert!(results.is_empty());
+
+        // Other owner does not see OWNER's intentions
+        let intruder = substrate.matching_intentions(OTHER_OWNER, "release_event").await.unwrap();
+        assert!(intruder.is_empty());
+    });
+}
+
+#[test]
 fn procedural_outcomes_accumulate() {
     substrate_test(|| async {
         let substrate = substrate().await;
@@ -827,6 +930,13 @@ fn blackboard_roundtrip_and_sections() {
             .await
             .unwrap()
             .is_empty());
+
+        // Direct key read: hit, miss, and owner isolation.
+        let direct_refuel = substrate.blackboard_read_key(OWNER, "tasks", "refuel").await.unwrap();
+        assert!(direct_refuel.is_some());
+        assert_eq!(direct_refuel.unwrap().id, first);
+        assert!(substrate.blackboard_read_key(OWNER, "tasks", "nonexistent").await.unwrap().is_none());
+        assert!(substrate.blackboard_read_key(OTHER_OWNER, "tasks", "refuel").await.unwrap().is_none());
 
         // The payload must be a JSON object.
         assert!(substrate

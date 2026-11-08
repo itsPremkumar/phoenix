@@ -2,8 +2,47 @@
 
 use std::sync::Arc;
 
+use async_trait::async_trait;
+use crate::grounding::{ClaimGrounder, Evidence, Grounding};
+use crate::context::UNTRUSTED_PREFIX;
 use crate::storage_backend::MemoryRepository;
 use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Blackboard section reserved for durable lifecycle watermarks.
+pub const LIFECYCLE_WATERMARK_SECTION: &str = "_lifecycle_watermark";
+
+/// Durable watermark persisted in the canonical blackboard after each owner pass.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LifecycleWatermark {
+    #[serde(default)]
+    pub owner: String,
+    #[serde(default)]
+    pub workspace: String,
+    #[serde(default)]
+    pub last_pass_at: String,
+    #[serde(default)]
+    pub passes_completed: u64,
+    #[serde(default)]
+    pub last_dispatched_intentions: Vec<String>,
+    #[serde(default)]
+    pub last_report: LifecyclePassReport,
+}
+
+/// Optional synthesis seam for background reflection passes.
+///
+/// Any candidate insight returned by an implementation is verified against
+/// source records wrapped with [`UNTRUSTED_PREFIX`] via [`ClaimGrounder`]
+/// before being committed at low trust.
+#[async_trait]
+pub trait LifecycleSynthesizer: Send + Sync {
+    async fn synthesize_reflection(
+        &self,
+        topic: &str,
+        untrusted_evidence: &[String],
+        traced_queries: &[String],
+    ) -> Result<String, String>;
+}
 
 /// Counts from one owner-scoped lifecycle pass.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -23,7 +62,44 @@ pub struct LifecyclePassReport {
     #[serde(default)]
     pub due_intentions: usize,
     #[serde(default)]
+    pub dispatched_intention_ids: Vec<String>,
+    #[serde(default)]
     pub open_uncertainties: usize,
+    #[serde(default)]
+    pub watermark_saved: bool,
+}
+
+/// Read the latest durable lifecycle watermark for `(owner, workspace)` from
+/// the canonical blackboard without opening a parallel store.
+pub async fn read_owner_watermark(
+    repository: Arc<dyn MemoryRepository>,
+    owner: &str,
+    workspace: &str,
+) -> Result<Option<LifecycleWatermark>, String> {
+    let owner = owner.trim();
+    if owner.is_empty() {
+        return Err("memory lifecycle watermark requires a bound owner".into());
+    }
+    let substrate = repository
+        .memory_substrate()
+        .ok_or_else(|| "repository has no canonical SurrealDB memory substrate".to_string())?;
+    let key = if workspace.trim().is_empty() {
+        "default"
+    } else {
+        workspace.trim()
+    };
+    if let Some(entry) = substrate
+        .blackboard_read_key(owner, LIFECYCLE_WATERMARK_SECTION, key)
+        .await
+        .map_err(|error| error.to_string())?
+    {
+        if let Some(payload) = entry.payload {
+            if let Ok(watermark) = serde_json::from_value::<LifecycleWatermark>(payload) {
+                return Ok(Some(watermark));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Run bounded deterministic jobs using the owner-bound repository and its
@@ -32,6 +108,16 @@ pub async fn run_owner_pass(
     repository: Arc<dyn MemoryRepository>,
     owner: &str,
     workspace: &str,
+) -> Result<LifecyclePassReport, String> {
+    run_owner_pass_with_synthesizer(repository, owner, workspace, None).await
+}
+
+/// Run bounded lifecycle jobs with an optional grounded reflection synthesizer.
+pub async fn run_owner_pass_with_synthesizer(
+    repository: Arc<dyn MemoryRepository>,
+    owner: &str,
+    workspace: &str,
+    synthesizer: Option<&dyn LifecycleSynthesizer>,
 ) -> Result<LifecyclePassReport, String> {
     use super::{
         bridge::EngineSubstrate,
@@ -50,11 +136,24 @@ pub async fn run_owner_pass(
     let substrate = repository
         .memory_substrate()
         .ok_or_else(|| "repository has no canonical SurrealDB memory substrate".to_string())?;
-    let due_intentions = substrate
-        .due_intentions(owner, &chrono::Utc::now().to_rfc3339())
+
+    let now_rfc3339 = chrono::Utc::now().to_rfc3339();
+    let due_rows = substrate
+        .due_intentions(owner, &now_rfc3339)
         .await
-        .map(|rows| rows.len())
-        .unwrap_or(0);
+        .unwrap_or_default();
+    let due_intentions = due_rows.len();
+    let mut dispatched_intention_ids = Vec::with_capacity(due_rows.len());
+    for intention in &due_rows {
+        if substrate
+            .mark_intention_done_as(owner, &intention.id, super::states::DERIVED)
+            .await
+            .unwrap_or(false)
+        {
+            dispatched_intention_ids.push(intention.id.clone());
+        }
+    }
+
     let open_uncertainties = substrate
         .list_records(
             owner,
@@ -92,6 +191,7 @@ pub async fn run_owner_pass(
         elaborated_records += usize::from(!links.is_empty());
     }
 
+    let grounder = ClaimGrounder::new().with_support_threshold(0.3);
     let mut reflection_candidates = 0;
     let mut reflections_committed = 0;
     let mut seen_topics = std::collections::HashSet::new();
@@ -123,18 +223,55 @@ pub async fn run_owner_pass(
                     )
                     .await
                     .unwrap_or_default();
-                if existing_reflections.is_empty()
-                    && run_reflection(&jobs, owner, workspace, topic, &window, None)
+                if existing_reflections.is_empty() {
+                    let grounded_insight = if let Some(synth) = synthesizer {
+                        let untrusted_inputs: Vec<String> = draft
+                            .inputs
+                            .iter()
+                            .map(|item| format!("{UNTRUSTED_PREFIX} {}", item.content))
+                            .collect();
+                        let evidence: Vec<Evidence> = draft
+                            .inputs
+                            .iter()
+                            .map(|item| {
+                                Evidence::new("memory", item.content.clone())
+                                    .with_id(item.record_id.clone())
+                            })
+                            .collect();
+                        match synth
+                            .synthesize_reflection(topic, &untrusted_inputs, &draft.traced_queries)
+                            .await
+                        {
+                            Ok(candidate) => match grounder.ground(&candidate, &evidence) {
+                                Grounding::Supported { .. } => Some(candidate),
+                                Grounding::Contradicted { .. } | Grounding::Ungrounded { .. } => {
+                                    None
+                                }
+                            },
+                            Err(_) => None,
+                        }
+                    } else {
+                        None
+                    };
+                    if run_reflection(&jobs, owner, workspace, topic, &window, grounded_insight)
                         .await
                         .is_ok()
-                {
-                    reflections_committed += 1;
+                    {
+                        reflections_committed += 1;
+                    }
                 }
             }
         }
     }
 
-    Ok(LifecyclePassReport {
+    let previous_passes = read_owner_watermark(repository.clone(), owner, workspace)
+        .await
+        .ok()
+        .flatten()
+        .map(|wm| wm.passes_completed)
+        .unwrap_or(0);
+
+    let mut report = LifecyclePassReport {
         dream,
         consolidation,
         forgetting,
@@ -142,6 +279,41 @@ pub async fn run_owner_pass(
         reflection_candidates,
         reflections_committed,
         due_intentions,
+        dispatched_intention_ids: dispatched_intention_ids.clone(),
         open_uncertainties,
-    })
+        watermark_saved: false,
+    };
+
+    let watermark_key = if workspace.trim().is_empty() {
+        "default"
+    } else {
+        workspace.trim()
+    };
+    let watermark = LifecycleWatermark {
+        owner: owner.to_string(),
+        workspace: watermark_key.to_string(),
+        last_pass_at: now_rfc3339,
+        passes_completed: previous_passes.saturating_add(1),
+        last_dispatched_intentions: dispatched_intention_ids,
+        last_report: report.clone(),
+    };
+    if let Ok(payload) = serde_json::to_value(&watermark) {
+        if substrate
+            .blackboard_post(
+                owner,
+                LIFECYCLE_WATERMARK_SECTION,
+                watermark_key,
+                payload,
+                "lifecycle_runner",
+            )
+            .await
+            .is_ok()
+        {
+            report.watermark_saved = true;
+        }
+    } else {
+        let _ = json!({});
+    }
+
+    Ok(report)
 }

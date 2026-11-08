@@ -396,3 +396,109 @@ test("a failed write rejects with the runtime's reason", async () => {
 
   await assert.rejects(memory.addWorkingMemory("task", "goal", "value"), /working memory store unavailable/);
 });
+
+test("fetchLifecycleWatermark queries the substrate route and returns the watermark response", async () => {
+  const sample = {
+    owner: "default",
+    workspace: "default",
+    watermark: {
+      owner: "default",
+      workspace: "default",
+      last_pass_at: "2026-11-08T09:00:00Z",
+      passes_completed: 12,
+      last_dispatched_intentions: ["int_1", "int_2"],
+      last_report: { due_intentions: 2, watermark_saved: true },
+    },
+  };
+  const { memory, calls } = loadMemory(() => sample);
+
+  const res = await memory.fetchLifecycleWatermark();
+  assert.deepEqual(res, sample);
+  assert.deepEqual(calls, [{ path: "/memory/substrate/lifecycle/watermark", method: "GET", timeoutMs: undefined }]);
+
+  const resScoped = await memory.fetchLifecycleWatermark("custom_owner");
+  assert.deepEqual(resScoped, sample);
+  assert.deepEqual(calls[1], {
+    path: "/memory/substrate/lifecycle/watermark?owner=custom_owner",
+    method: "GET",
+    timeoutMs: undefined,
+  });
+});
+
+test("fetchLifecycleWatermark returns null on failure", async () => {
+  const { memory } = loadMemory(() => {
+    throw new Error("service unavailable");
+  });
+
+  const res = await memory.fetchLifecycleWatermark();
+  assert.equal(res, null);
+});
+
+test("promoteSensoryFrame posts to the sensory promote route", async () => {
+  const { memory, sends } = loadMemory(undefined, () => ({
+    record_id: "rec_ep_1",
+    frame_id: "frame_99",
+    modality: "text",
+    category: "episodic",
+    source_kind: "sensory",
+  }));
+
+  const result = await memory.promoteSensoryFrame({
+    frame_id: "frame_99",
+    content: "Detected motion near gateway",
+    importance: 0.85,
+    salience: 0.9,
+  });
+
+  assert.equal(result.record_id, "rec_ep_1");
+  assert.equal(result.frame_id, "frame_99");
+  assert.deepEqual(sends, [{
+    path: "/memory/substrate/sensory/promote",
+    method: "POST",
+    payload: {
+      frame_id: "frame_99",
+      modality: "text",
+      summary: "Detected motion near gateway",
+      content: "Detected motion near gateway",
+      importance: 0.85,
+      salience: 0.9,
+      about: undefined,
+      workspace: undefined,
+    },
+    timeoutMs: undefined,
+  }]);
+});
+
+test("streamBlackboardSection connects EventSource to the stream route and cleans up", () => {
+  const originalEventSource = globalThis.EventSource;
+  const events = [];
+  let closed = false;
+
+  class MockEventSource {
+    constructor(url) {
+      this.url = url;
+      this.listeners = {};
+    }
+    addEventListener(name, fn) {
+      this.listeners[name] = fn;
+    }
+    close() {
+      closed = true;
+    }
+  }
+
+  globalThis.EventSource = MockEventSource;
+  try {
+    const { memory } = loadMemory();
+    const cleanup = memory.streamBlackboardSection("alerts", (entry) => {
+      events.push(entry);
+    });
+
+    assert.equal(typeof cleanup, "function");
+    cleanup();
+    assert.equal(closed, true);
+  } finally {
+    globalThis.EventSource = originalEventSource;
+  }
+});
+

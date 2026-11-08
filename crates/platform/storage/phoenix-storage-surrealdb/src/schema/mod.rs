@@ -3848,6 +3848,8 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS spatial ON TABLE memory_item TYPE option<object> FLEXIBLE;
     DEFINE INDEX IF NOT EXISTS memory_item_fact
         ON TABLE memory_item FIELDS owner_id, about, predicate, state;
+    DEFINE INDEX IF NOT EXISTS memory_item_intentions
+        ON TABLE memory_item FIELDS owner_id, category, state;
     "#,
     // The substrate's own HNSW index — same style and dimension as the existing
     // `memory_vector` index (384, cosine), because both serve the same embedder.
@@ -3891,6 +3893,8 @@ pub const SUBSTRATE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS payload ON TABLE memory_blackboard TYPE option<object> FLEXIBLE;
     DEFINE INDEX IF NOT EXISTS memory_blackboard_section
         ON TABLE memory_blackboard FIELDS owner_id, swarm_id, topic, key, state;
+    DEFINE INDEX IF NOT EXISTS memory_blackboard_section_state
+        ON TABLE memory_blackboard FIELDS owner_id, swarm_id, topic, state, updated_at;
     "#,
 ];
 

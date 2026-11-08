@@ -37,8 +37,25 @@ import {
   SemanticConflictEvidence,
   fetchSubstrateRecords,
   fetchSubstrateDetail,
+  rememberSubstrateRecord,
+  recallSubstrateRecords,
+  forgetSubstrateRecord,
+  corroborateSubstrateRecord,
+  recordSubstrateOutcome,
+  fetchBlackboardSection,
+  postBlackboardEntry,
+  clearBlackboardSection,
+  fetchDueIntentions,
+  fetchParametricRegistry,
+  upsertParametricEntry,
+  fetchLifecycleWatermark,
+  promoteSensoryFrame,
+  LifecycleWatermark,
   SubstrateRecord,
   SubstrateDetail,
+  SubstrateRecallHit,
+  SubstrateBlackboardEntry,
+  ParametricRegistryItem,
 } from "@/lib/memory";
 import {
   Section,
@@ -310,6 +327,41 @@ export function MemorySection() {
   const [substrateCategory, setSubstrateCategory] = useState("");
   const [inspectingSubstrate, setInspectingSubstrate] = useState<string | null>(null);
 
+  const [subRememberContent, setSubRememberContent] = useState("");
+  const [subRememberPillar, setSubRememberPillar] = useState("experiential");
+  const [subRememberCategory, setSubRememberCategory] = useState("knowledge");
+  const [subRememberAbout, setSubRememberAbout] = useState("");
+  const [subRememberConfidence, setSubRememberConfidence] = useState("0.75");
+
+  const [subRecallQuery, setSubRecallQuery] = useState("");
+  const [subRecallStrategy, setSubRecallStrategy] = useState("semantic");
+  const [subRecallUncertain, setSubRecallUncertain] = useState(false);
+  const [subRecallHits, setSubRecallHits] = useState<SubstrateRecallHit[]>([]);
+
+  const [corroborateBy, setCorroborateBy] = useState("agent-b");
+
+  const [bbSection, setBbSection] = useState("findings");
+  const [bbKey, setBbKey] = useState("");
+  const [bbValue, setBbValue] = useState("");
+  const [bbEntries, setBbEntries] = useState<SubstrateBlackboardEntry[]>([]);
+
+  const [dueIntentions, setDueIntentions] = useState<SubstrateRecord[]>([]);
+  const [parametricEntries, setParametricEntries] = useState<ParametricRegistryItem[]>([]);
+  const [paramModelId, setParamModelId] = useState("");
+  const [paramModelName, setParamModelName] = useState("");
+  const [paramProvider, setParamProvider] = useState("");
+  const [paramVersion, setParamVersion] = useState("");
+
+  const [lifecycleWatermark, setLifecycleWatermark] = useState<LifecycleWatermark | null>(null);
+  const [watermarkLoading, setWatermarkLoading] = useState(false);
+  const [watermarkOwner, setWatermarkOwner] = useState("");
+
+  const [sensoryFrameId, setSensoryFrameId] = useState("");
+  const [sensoryContent, setSensoryContent] = useState("");
+  const [sensoryModality, setSensoryModality] = useState("text");
+  const [sensoryImportance, setSensoryImportance] = useState("0.8");
+  const [sensorySalience, setSensorySalience] = useState("0.8");
+
   const flash = (message: string) => {
     setNotice(message);
     window.setTimeout(() => setNotice(null), 4500);
@@ -366,6 +418,67 @@ export function MemorySection() {
     }
   };
 
+  const loadSubstrateAuxiliary = async () => {
+    try {
+      const [bb, due, param, wmRes] = await Promise.all([
+        fetchBlackboardSection(bbSection).catch(() => []),
+        fetchDueIntentions().catch(() => []),
+        fetchParametricRegistry().catch(() => []),
+        fetchLifecycleWatermark(watermarkOwner.trim() || undefined).catch(() => null),
+      ]);
+      setBbEntries(bb);
+      setDueIntentions(due);
+      setParametricEntries(param);
+      setLifecycleWatermark(wmRes?.watermark ?? null);
+    } catch {
+      // Handled per-card
+    }
+  };
+
+  const loadWatermark = async () => {
+    setWatermarkLoading(true);
+    try {
+      const res = await fetchLifecycleWatermark(watermarkOwner.trim() || undefined);
+      setLifecycleWatermark(res?.watermark ?? null);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setWatermarkLoading(false);
+    }
+  };
+
+  const loadDueIntentionsList = async () => {
+    try {
+      setDueIntentions(await fetchDueIntentions());
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    }
+  };
+
+  const onPromoteSensory = async () => {
+    if (!sensoryFrameId.trim() || !sensoryContent.trim()) return;
+    setActionBusy(true);
+    try {
+      const imp = Number.parseFloat(sensoryImportance);
+      const sal = Number.parseFloat(sensorySalience);
+      const res = await promoteSensoryFrame({
+        frame_id: sensoryFrameId.trim(),
+        content: sensoryContent.trim(),
+        importance: Number.isFinite(imp) ? imp : 0.8,
+        salience: Number.isFinite(sal) ? sal : 0.8,
+        modality: sensoryModality.trim() || "text",
+      });
+      flash(`Promoted sensory frame ${res.frame_id ?? sensoryFrameId.trim()} into record ${res.record_id ?? "ok"}.`);
+      setSensoryFrameId("");
+      setSensoryContent("");
+      await loadSubstrate();
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   const inspectSubstrate = async (recordId: string) => {
     setInspectingSubstrate(recordId);
     try {
@@ -377,14 +490,158 @@ export function MemorySection() {
     }
   };
 
+  const onSubstrateRemember = async () => {
+    if (!subRememberContent.trim()) return;
+    setActionBusy(true);
+    try {
+      const conf = Number.parseFloat(subRememberConfidence);
+      const result = await rememberSubstrateRecord({
+        content: subRememberContent.trim(),
+        pillar: subRememberPillar,
+        category: subRememberCategory,
+        about: subRememberAbout.trim() || undefined,
+        confidence: Number.isFinite(conf) ? conf : 0.75,
+      });
+      setSubRememberContent("");
+      flash(`Substrate record ${result.mode}: ${result.record_id ?? "ok"}`);
+      await loadSubstrate();
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onSubstrateRecall = async () => {
+    if (!subRecallQuery.trim()) return;
+    setActionBusy(true);
+    try {
+      const hits = await recallSubstrateRecords({
+        query: subRecallQuery.trim(),
+        strategy: subRecallStrategy || undefined,
+        include_uncertain: subRecallUncertain,
+        limit: 10,
+      });
+      setSubRecallHits(hits);
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onSubstrateForget = async (recordId: string) => {
+    setActionBusy(true);
+    try {
+      await forgetSubstrateRecord(recordId);
+      flash(`Soft-forgot record ${recordId}.`);
+      await loadSubstrate();
+      if (inspectingSubstrate === recordId) {
+        await inspectSubstrate(recordId);
+      }
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onSubstrateCorroborate = async (recordId: string) => {
+    if (!corroborateBy.trim()) return;
+    setActionBusy(true);
+    try {
+      const res = await corroborateSubstrateRecord(recordId, corroborateBy.trim(), 3);
+      flash(
+        res.promoted
+          ? `Corroborated (${res.corroboration_count}) & promoted to authoritative!`
+          : `Corroborated (${res.corroboration_count} distinct agents).`,
+      );
+      await inspectSubstrate(recordId);
+      await loadSubstrate();
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onSubstrateOutcome = async (recordId: string, succeeded: boolean) => {
+    setActionBusy(true);
+    try {
+      const res = await recordSubstrateOutcome(recordId, succeeded);
+      flash(
+        res.failure_lesson_id
+          ? `Outcome recorded (conf ${res.confidence.toFixed(2)}); synthesized failure lesson ${res.failure_lesson_id}.`
+          : `Procedural outcome recorded (new confidence ${res.confidence.toFixed(2)}).`,
+      );
+      await inspectSubstrate(recordId);
+      await loadSubstrate();
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onPostBlackboard = async () => {
+    if (!bbSection.trim() || !bbKey.trim() || !bbValue.trim()) return;
+    setActionBusy(true);
+    try {
+      await postBlackboardEntry(bbSection.trim(), bbKey.trim(), { note: bbValue.trim() }, "ui");
+      setBbValue("");
+      flash(`Posted key "${bbKey.trim()}" to blackboard section "${bbSection.trim()}".`);
+      setBbEntries(await fetchBlackboardSection(bbSection.trim()));
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onClearBlackboard = async () => {
+    if (!bbSection.trim()) return;
+    setActionBusy(true);
+    try {
+      const cleared = await clearBlackboardSection(bbSection.trim());
+      flash(`Tombstone-cleared ${cleared} key(s) in section "${bbSection.trim()}".`);
+      setBbEntries(await fetchBlackboardSection(bbSection.trim()));
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
+  const onUpsertParametric = async () => {
+    if (!paramModelId.trim()) return;
+    setActionBusy(true);
+    try {
+      await upsertParametricEntry({
+        model_id: paramModelId.trim(),
+        model_name: paramModelName.trim() || undefined,
+        provider: paramProvider.trim() || undefined,
+        version: paramVersion.trim() || undefined,
+      });
+      setParamModelId("");
+      setParamModelName("");
+      flash("Registered parametric model entry.");
+      setParametricEntries(await fetchParametricRegistry());
+    } catch (e) {
+      setSubstrateError(errMsg(e));
+    } finally {
+      setActionBusy(false);
+    }
+  };
+
   // The panel watches the canonical rows and their traces land: a bounded
   // 5-second refresh while the tab is open, stopped as soon as it closes.
   useEffect(() => {
     if (tab !== "substrate") return;
     void loadSubstrate();
+    void loadSubstrateAuxiliary();
     const timer = window.setInterval(() => void loadSubstrate(), 5000);
     return () => window.clearInterval(timer);
-  }, [tab, substratePillar, substrateCategory]);
+  }, [tab, substratePillar, substrateCategory, bbSection, watermarkOwner]);
 
   const loadProspective = async () => {
     try {
@@ -1263,11 +1520,41 @@ export function MemorySection() {
               )}
 
               {substrateDetail && (
-                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2">
-                  <h3 className="text-sm font-medium">Provenance &amp; trace layer</h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    {substrateDetail.recent_traces.length} recent recall traces · {substrateDetail.associations.length} linked_to edges
-                  </p>
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <h3 className="text-sm font-medium">Provenance, trace &amp; governance layer</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        {substrateDetail.recent_traces.length} recent recall traces · {substrateDetail.associations.length} linked_to edges · {substrateDetail.corroboration_count ?? 0} corroboration(s)
+                      </p>
+                    </div>
+                    {substrateDetail.record && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <input
+                          value={corroborateBy}
+                          onChange={(e) => setCorroborateBy(e.target.value)}
+                          placeholder="Agent id"
+                          className="bg-card border border-border/70 rounded-xl px-2 py-1 text-xs w-28"
+                        />
+                        <Btn onClick={() => void onSubstrateCorroborate(substrateDetail.record!.id)} disabled={actionBusy}>
+                          Corroborate
+                        </Btn>
+                        {substrateDetail.record.category === "procedural" && (
+                          <>
+                            <Btn onClick={() => void onSubstrateOutcome(substrateDetail.record!.id, true)} disabled={actionBusy}>
+                              Outcome +1
+                            </Btn>
+                            <Btn variant="danger" onClick={() => void onSubstrateOutcome(substrateDetail.record!.id, false)} disabled={actionBusy}>
+                              Outcome -1
+                            </Btn>
+                          </>
+                        )}
+                        <Btn variant="danger" onClick={() => void onSubstrateForget(substrateDetail.record!.id)} disabled={actionBusy}>
+                          <Trash2 className="size-3.5" /> Soft-forget
+                        </Btn>
+                      </div>
+                    )}
+                  </div>
                   {substrateDetail.recent_traces.length > 0 ? (
                     <ul className="space-y-1">
                       {substrateDetail.recent_traces.slice(0, 8).map((trace, index) => (
@@ -1290,6 +1577,414 @@ export function MemorySection() {
                   )}
                 </div>
               )}
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
+                  <h3 className="text-sm font-medium">Remember &amp; reconcile</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    Writes through the calibration gate and reconciles same-about facts automatically.
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <select
+                      value={subRememberPillar}
+                      onChange={(e) => setSubRememberPillar(e.target.value)}
+                      className={inputCls}
+                      aria-label="Remember pillar"
+                    >
+                      {["experiential", "authoritative", "elaboration", "reflection", "consolidation"].map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                    <select
+                      value={subRememberCategory}
+                      onChange={(e) => setSubRememberCategory(e.target.value)}
+                      className={inputCls}
+                      aria-label="Remember category"
+                    >
+                      {["knowledge", "episodic", "identity", "context", "instructions", "procedural", "case", "summary"].map((c) => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="grid grid-cols-[2fr_1fr] gap-2">
+                    <input
+                      value={subRememberAbout}
+                      onChange={(e) => setSubRememberAbout(e.target.value)}
+                      placeholder="Subject / about key (optional)"
+                      className={inputCls}
+                    />
+                    <input
+                      value={subRememberConfidence}
+                      onChange={(e) => setSubRememberConfidence(e.target.value)}
+                      placeholder="Confidence (0-1)"
+                      className={inputCls}
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={subRememberContent}
+                      onChange={(e) => setSubRememberContent(e.target.value)}
+                      placeholder="Fact, episode, or procedure content…"
+                      className={inputCls}
+                    />
+                    <Btn onClick={() => void onSubstrateRemember()} disabled={actionBusy || !subRememberContent.trim()}>
+                      <Plus className="size-3.5" /> Write
+                    </Btn>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
+                  <h3 className="text-sm font-medium">Strategy preset recall</h3>
+                  <p className="text-[11px] text-muted-foreground">
+                    One-query BM25 + HNSW + graph + reinforcement recall with per-type presets.
+                  </p>
+                  <div className="flex flex-wrap gap-2 items-center">
+                    <select
+                      value={subRecallStrategy}
+                      onChange={(e) => setSubRecallStrategy(e.target.value)}
+                      className={inputCls}
+                      aria-label="Recall strategy preset"
+                    >
+                      {["semantic", "episodic", "procedural", "prospective", "reflective", "graph", "uncertainty"].map((s) => (
+                        <option key={s} value={s}>{s}</option>
+                      ))}
+                    </select>
+                    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <input
+                        type="checkbox"
+                        checked={subRecallUncertain}
+                        onChange={(e) => setSubRecallUncertain(e.target.checked)}
+                      />
+                      Include uncertain
+                    </label>
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={subRecallQuery}
+                      onChange={(e) => setSubRecallQuery(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && void onSubstrateRecall()}
+                      placeholder="Search canonical substrate…"
+                      className={inputCls}
+                    />
+                    <Btn onClick={() => void onSubstrateRecall()} disabled={actionBusy || !subRecallQuery.trim()}>
+                      <Search className="size-3.5" /> Recall
+                    </Btn>
+                  </div>
+                  {subRecallHits.length > 0 && (
+                    <ul className="space-y-1 pt-1">
+                      {subRecallHits.slice(0, 5).map((hit) => (
+                        <li key={hit.record_id} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-medium truncate">{hit.text}</span>
+                            <Badge tone="blue">{hit.score.toFixed(2)}</Badge>
+                          </div>
+                          <p className="text-[10px] text-muted-foreground">
+                            {hit.pillar} · {hit.category} · conf {hit.confidence.toFixed(2)}
+                          </p>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium">Swarm blackboard ({bbSection})</h3>
+                    <Btn variant="danger" onClick={() => void onClearBlackboard()} disabled={actionBusy || bbEntries.length === 0}>
+                      Clear section
+                    </Btn>
+                  </div>
+                  <div className="grid grid-cols-[1fr_1fr_2fr_auto] gap-2">
+                    <input
+                      value={bbSection}
+                      onChange={(e) => setBbSection(e.target.value)}
+                      placeholder="Section"
+                      className={inputCls}
+                    />
+                    <input
+                      value={bbKey}
+                      onChange={(e) => setBbKey(e.target.value)}
+                      placeholder="Key"
+                      className={inputCls}
+                    />
+                    <input
+                      value={bbValue}
+                      onChange={(e) => setBbValue(e.target.value)}
+                      placeholder="Note value"
+                      className={inputCls}
+                    />
+                    <Btn onClick={() => void onPostBlackboard()} disabled={actionBusy || !bbKey.trim() || !bbValue.trim()}>
+                      Post
+                    </Btn>
+                  </div>
+                  {bbEntries.length === 0 ? (
+                    <p className="text-[11px] text-muted-foreground">No live entries in section “{bbSection}”.</p>
+                  ) : (
+                    <ul className="space-y-1">
+                      {bbEntries.slice(0, 6).map((entry) => (
+                        <li key={entry.id || entry.key} className="rounded-lg border border-border/50 px-2.5 py-1.5 text-xs">
+                          <span className="font-mono text-[11px] text-cyan-400">{entry.key}</span>
+                          <span className="ml-2 text-muted-foreground">by {entry.written_by}</span>
+                          <pre className="mt-1 text-[10px] text-muted-foreground overflow-x-auto">
+                            {JSON.stringify(entry.payload)}
+                          </pre>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-sm font-medium">Parametric model registry</h3>
+                    <Badge tone="blue">{parametricEntries.length} models</Badge>
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <input
+                      value={paramModelId}
+                      onChange={(e) => setParamModelId(e.target.value)}
+                      placeholder="Model id (required)"
+                      className={inputCls}
+                    />
+                    <input
+                      value={paramModelName}
+                      onChange={(e) => setParamModelName(e.target.value)}
+                      placeholder="Model name"
+                      className={inputCls}
+                    />
+                    <input
+                      value={paramProvider}
+                      onChange={(e) => setParamProvider(e.target.value)}
+                      placeholder="Provider"
+                      className={inputCls}
+                    />
+                    <div className="flex gap-2">
+                      <input
+                        value={paramVersion}
+                        onChange={(e) => setParamVersion(e.target.value)}
+                        placeholder="Version"
+                        className={inputCls}
+                      />
+                      <Btn onClick={() => void onUpsertParametric()} disabled={actionBusy || !paramModelId.trim()}>
+                        Register
+                      </Btn>
+                    </div>
+                  </div>
+                  {parametricEntries.length > 0 && (
+                    <ul className="space-y-1">
+                      {parametricEntries.slice(0, 4).map((item) => (
+                        <li key={item.record_id} className="text-[11px] text-muted-foreground">
+                          <span className="text-foreground font-medium">{item.model_name ?? item.model_id}</span>
+                          {item.provider ? ` · ${item.provider}` : ""}
+                          {item.version ? ` (${item.version})` : ""}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+
+              <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-sm font-medium">Lifecycle watermark &amp; supervision</h3>
+                      <Badge tone={lifecycleWatermark ? "green" : "gray"}>
+                        {lifecycleWatermark ? `${lifecycleWatermark.passes_completed} passes` : "idle / unstamped"}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Durable watermark in _lifecycle_watermark blackboard section · survives restart
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={watermarkOwner}
+                      onChange={(e) => setWatermarkOwner(e.target.value)}
+                      placeholder="Owner override"
+                      className="bg-card border border-border/70 rounded-xl px-2.5 py-1 text-xs w-32"
+                      aria-label="Watermark owner"
+                    />
+                    <Btn onClick={() => void loadWatermark()} disabled={watermarkLoading}>
+                      <RefreshCw className={`size-3.5 ${watermarkLoading ? "animate-spin" : ""}`} /> Refresh
+                    </Btn>
+                  </div>
+                </div>
+
+                {lifecycleWatermark ? (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Owner / Workspace</p>
+                        <p className="text-xs font-semibold text-foreground truncate">
+                          {lifecycleWatermark.owner || "default"} / {lifecycleWatermark.workspace || "default"}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Passes Completed</p>
+                        <p className="text-xs font-semibold text-foreground">
+                          {lifecycleWatermark.passes_completed}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Last Pass At</p>
+                        <p className="text-xs font-semibold text-foreground truncate" title={lifecycleWatermark.last_pass_at}>
+                          {timeText(lifecycleWatermark.last_pass_at)}
+                        </p>
+                      </div>
+                      <div className="rounded-xl border border-border/50 bg-background/50 p-2.5">
+                        <p className="text-[10px] text-muted-foreground uppercase tracking-wide">Dispatched Intentions</p>
+                        <p className="text-xs font-semibold text-foreground">
+                          {lifecycleWatermark.last_dispatched_intentions?.length ?? 0}
+                        </p>
+                      </div>
+                    </div>
+
+                    {lifecycleWatermark.last_dispatched_intentions && lifecycleWatermark.last_dispatched_intentions.length > 0 && (
+                      <div className="text-[11px] text-muted-foreground">
+                        <span className="font-medium text-foreground">Recently dispatched intentions: </span>
+                        {lifecycleWatermark.last_dispatched_intentions.join(", ")}
+                      </div>
+                    )}
+
+                    {lifecycleWatermark.last_report && (
+                      <div className="rounded-xl border border-border/40 bg-muted/20 p-2.5 text-[11px] text-muted-foreground space-y-1">
+                        <div className="flex flex-wrap gap-x-4 gap-y-1">
+                          <span>Due intentions: <strong className="text-foreground">{lifecycleWatermark.last_report.due_intentions ?? 0}</strong></span>
+                          <span>Reflections committed: <strong className="text-foreground">{lifecycleWatermark.last_report.reflections_committed ?? 0}</strong></span>
+                          <span>Open uncertainties: <strong className="text-foreground">{lifecycleWatermark.last_report.open_uncertainties ?? 0}</strong></span>
+                          <span>Elaborated: <strong className="text-foreground">{lifecycleWatermark.last_report.elaborated_records ?? 0}</strong></span>
+                          <span>Watermark saved: <strong className="text-foreground">{lifecycleWatermark.last_report.watermark_saved ? "yes" : "no"}</strong></span>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    No durable lifecycle watermark recorded yet. Watermarks are persisted automatically after each supervised pass.
+                  </p>
+                )}
+              </div>
+
+              <div className="grid gap-4 md:grid-cols-2">
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-medium">Sensory frame promotion</h3>
+                      <p className="text-[11px] text-muted-foreground">
+                        Promote sensory frames into episodic memory records (`POST /api/memory/substrate/sensory/promote`)
+                      </p>
+                    </div>
+                    <Badge tone="purple">sensory &rarr; episodic</Badge>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-[1fr_8rem_5rem_5rem] gap-2">
+                    <input
+                      value={sensoryFrameId}
+                      onChange={(e) => setSensoryFrameId(e.target.value)}
+                      placeholder="Frame ID (e.g. frame_vision_01)"
+                      className={inputCls}
+                      aria-label="Sensory frame id"
+                    />
+                    <select
+                      value={sensoryModality}
+                      onChange={(e) => setSensoryModality(e.target.value)}
+                      className="bg-card border border-border/70 rounded-xl px-2.5 py-2 text-xs"
+                      aria-label="Sensory modality"
+                    >
+                      <option value="text">text</option>
+                      <option value="vision">vision</option>
+                      <option value="audio">audio</option>
+                      <option value="action">action</option>
+                      <option value="perception">perception</option>
+                    </select>
+                    <input
+                      value={sensoryImportance}
+                      onChange={(e) => setSensoryImportance(e.target.value)}
+                      placeholder="Importance"
+                      className={inputCls}
+                      aria-label="Sensory importance"
+                    />
+                    <input
+                      value={sensorySalience}
+                      onChange={(e) => setSensorySalience(e.target.value)}
+                      placeholder="Salience"
+                      className={inputCls}
+                      aria-label="Sensory salience"
+                    />
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      value={sensoryContent}
+                      onChange={(e) => setSensoryContent(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && void onPromoteSensory()}
+                      placeholder="Frame observation content or summary to promote…"
+                      className={inputCls}
+                      aria-label="Sensory frame content"
+                    />
+                    <Btn
+                      onClick={() => void onPromoteSensory()}
+                      disabled={actionBusy || !sensoryFrameId.trim() || !sensoryContent.trim()}
+                    >
+                      <Plus className="size-3.5" /> Promote
+                    </Btn>
+                  </div>
+                </div>
+
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h3 className="text-sm font-medium">Dedicated due intentions</h3>
+                        <Badge tone={dueIntentions.length > 0 ? "amber" : "gray"}>
+                          {dueIntentions.length} due
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-muted-foreground">
+                        Prospective intentions due for execution (`GET /api/memory/substrate/prospective/due`)
+                      </p>
+                    </div>
+                    <Btn onClick={() => void loadDueIntentionsList()} disabled={actionBusy}>
+                      <RefreshCw className="size-3.5" /> Refresh
+                    </Btn>
+                  </div>
+
+                  {dueIntentions.length === 0 ? (
+                    <p className="text-xs text-muted-foreground">
+                      No due prospective intentions pending at this time.
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-60 overflow-y-auto">
+                      {dueIntentions.map((item) => (
+                        <div
+                          key={item.id}
+                          className="rounded-xl border border-border/60 bg-background/50 p-2.5 space-y-1"
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <Badge tone="blue">{item.pillar}</Badge>
+                              <Badge tone="gray">{item.category}</Badge>
+                              <Badge tone={item.state === "active" ? "amber" : "green"}>{item.state}</Badge>
+                              {item.about && <span className="text-[11px] text-muted-foreground">about: {item.about}</span>}
+                            </div>
+                            {item.valid_until && (
+                              <span className="text-[10px] text-amber-500 font-mono">
+                                deadline: {timeText(item.valid_until)}
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-medium text-foreground">{item.content || "Intention not reported"}</p>
+                          <div className="flex items-center justify-between text-[10px] text-muted-foreground">
+                            <span>id: {item.id}</span>
+                            <span>Created: {timeText(item.created_at)}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 

@@ -448,6 +448,193 @@ impl MemoryService {
             .await
     }
 
+    /// Promote a bounded sensory frame into the canonical substrate as an
+    /// immutable episodic observation (`pillar = 'experiential'`,
+    /// `category = 'episodic'`, `source_kind = 'sensory'`).
+    ///
+    /// Raw blobs are never stored in `memory_item`; only a redacted, bounded
+    /// text summary (capped at 4 KiB) is persisted.
+    pub async fn promote_sensory_frame(
+        &self,
+        frame_id: &str,
+        modality: &str,
+        summary: &str,
+        about: Option<&str>,
+        workspace: &str,
+    ) -> Result<String> {
+        let frame_id = frame_id.trim();
+        if frame_id.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "sensory frame promotion requires a non-empty frame_id".into(),
+            ));
+        }
+        let modality = modality.trim();
+        let modality_tag = if modality.is_empty() {
+            "modality:text".to_string()
+        } else {
+            format!("modality:{modality}")
+        };
+        let redacted = self.redactor.redact(summary.trim());
+        let bounded = truncate_utf8(&redacted, 4096).to_string();
+        if bounded.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "sensory frame summary must not be empty".into(),
+            ));
+        }
+        let ws = if workspace.trim().is_empty() {
+            "workspace".to_string()
+        } else {
+            workspace.trim().to_string()
+        };
+        let req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+            workspace: Some(ws),
+            content: bounded.clone(),
+            summary: Some(truncate_utf8(&bounded, 240).to_string()),
+            pillar: "experiential".to_string(),
+            category: "episodic".to_string(),
+            about: about.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            source_kind: Some("sensory".to_string()),
+            source_ref: Some(frame_id.to_string()),
+            source_span: Some(bounded),
+            tags: vec!["sensory".to_string(), modality_tag],
+            confidence: 0.7,
+            trust: 0.5,
+            salience: 0.6,
+            ..Default::default()
+        };
+        self.remember_substrate_record(req).await
+    }
+
+    /// Capture a bounded milestone episode from a subagent batch, workflow step,
+    /// or bot journal entry without writing high-frequency token stream noise.
+    pub async fn record_milestone_episode(
+        &self,
+        source_kind: &str,
+        source_ref: &str,
+        summary: &str,
+        about: Option<&str>,
+        workspace: &str,
+    ) -> Result<String> {
+        let redacted = self.redactor.redact(summary.trim());
+        let bounded = truncate_utf8(&redacted, 4096).to_string();
+        if bounded.is_empty() {
+            return Err(PhoenixError::Invalid(
+                "milestone episode summary must not be empty".into(),
+            ));
+        }
+        let ws = if workspace.trim().is_empty() {
+            "workspace".to_string()
+        } else {
+            workspace.trim().to_string()
+        };
+        let kind = if source_kind.trim().is_empty() {
+            "milestone"
+        } else {
+            source_kind.trim()
+        };
+        let req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+            workspace: Some(ws),
+            content: bounded.clone(),
+            summary: Some(truncate_utf8(&bounded, 240).to_string()),
+            pillar: "experiential".to_string(),
+            category: "episodic".to_string(),
+            about: about.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            source_kind: Some(kind.to_string()),
+            source_ref: if source_ref.trim().is_empty() {
+                None
+            } else {
+                Some(source_ref.trim().to_string())
+            },
+            source_span: Some(bounded),
+            tags: vec!["milestone".to_string(), kind.to_string()],
+            confidence: 0.75,
+            trust: 0.6,
+            salience: 0.65,
+            ..Default::default()
+        };
+        self.remember_substrate_record(req).await
+    }
+
+    /// Record a procedural execution outcome on the canonical substrate and, if
+    /// repeated failures push the procedure's confidence below the calibration
+    /// floor (`fail_count >= 3` and `confidence < 0.35`), synthesize a linked
+    /// failure-recovery lesson (`pillar = 'experiential'`, `category = 'knowledge'`,
+    /// `source_kind = 'failure_recovery'`) connected via a `supports` edge.
+    ///
+    /// Returns `(updated_confidence, optional_lesson_record_id)`.
+    pub async fn record_procedural_outcome_with_lesson(
+        &self,
+        record_id: &str,
+        succeeded: bool,
+        failure_note: Option<&str>,
+    ) -> Result<(f64, Option<String>)> {
+        let Some(substrate) = self.substrate() else {
+            return Err(PhoenixError::Unavailable(
+                "the canonical memory substrate is unavailable on this backend".into(),
+            ));
+        };
+        let owner = self.owner_id();
+        let updated = substrate
+            .record_procedure_outcome(&owner, record_id, succeeded)
+            .await
+            .map_err(PhoenixError::from)?;
+        if !updated {
+            return Err(PhoenixError::NotFound {
+                entity: "procedural_memory".into(),
+                id: record_id.to_string(),
+            });
+        }
+        let record = substrate
+            .get_record(&owner, record_id)
+            .await
+            .map_err(PhoenixError::from)?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "procedural_memory".into(),
+                id: record_id.to_string(),
+            })?;
+        let confidence = record.confidence;
+        if !succeeded
+            && record.fail_count >= 3
+            && confidence < phoenix_storage_surrealdb::memory_substrate::CALIBRATION_FLOOR
+        {
+            let note = failure_note
+                .map(|text| self.redactor.redact(text.trim()))
+                .filter(|text| !text.is_empty())
+                .unwrap_or_else(|| {
+                    format!(
+                        "Procedure `{}` failed {} times (confidence {:.2}); avoid repeating without preconditions.",
+                        record.about.as_deref().unwrap_or(&record.id),
+                        record.fail_count,
+                        confidence
+                    )
+                });
+            let lesson_req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
+                owner: owner.clone(),
+                workspace: record.workspace.clone().or_else(|| Some("workspace".into())),
+                project: record.project.clone(),
+                content: truncate_utf8(&note, 2048).to_string(),
+                summary: Some(truncate_utf8(&note, 200).to_string()),
+                pillar: "experiential".to_string(),
+                category: "knowledge".to_string(),
+                about: record.about.clone().or_else(|| Some(record.id.clone())),
+                source_kind: Some("failure_recovery".to_string()),
+                source_ref: Some(record.id.clone()),
+                tags: vec!["failure_recovery".to_string(), "negative_knowledge".to_string()],
+                confidence: 0.7,
+                trust: 0.6,
+                salience: 0.75,
+                ..Default::default()
+            };
+            if let Ok(lesson_id) = self.remember_substrate_record(lesson_req).await {
+                let _ = substrate
+                    .link_records(&owner, &lesson_id, &record.id, "elaborates", 0.8)
+                    .await;
+                return Ok((confidence, Some(lesson_id)));
+            }
+        }
+        Ok((confidence, None))
+    }
+
     /// Build the memory tree, optionally rooted at one scope.
     ///
     /// The tree is bounded twice: by the number of items considered and by the depth

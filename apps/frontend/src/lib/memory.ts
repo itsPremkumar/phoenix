@@ -572,6 +572,7 @@ export interface SubstrateDetail {
   record: SubstrateRecord | null;
   recent_traces: SubstrateTrace[];
   associations: SubstrateAssociation[];
+  corroboration_count?: number;
 }
 
 export interface SubstrateFilters {
@@ -580,6 +581,61 @@ export interface SubstrateFilters {
   state?: string;
   about?: string;
   limit?: number;
+}
+
+export interface SubstrateRememberInput {
+  content: string;
+  category?: string;
+  pillar?: string;
+  about?: string;
+  workspace?: string;
+  source_kind?: string;
+  confidence?: number;
+  trust?: number;
+  salience?: number;
+  trigger_when?: Record<string, unknown>;
+}
+
+export interface SubstrateRememberResult {
+  record_id: string | null;
+  mode: string;
+  superseded_record_id: string | null;
+  uncertainty_record_id: string | null;
+}
+
+export interface SubstrateRecallHit {
+  record_id: string;
+  text: string;
+  score: number;
+  pillar: string;
+  category: string;
+  confidence: number;
+  trust: number;
+  source: string;
+  at: string;
+  about: string | null;
+}
+
+export interface SubstrateBlackboardEntry {
+  id: string;
+  topic: string;
+  key: string;
+  payload: unknown;
+  written_by: string;
+  created_at: string | null;
+  updated_at: string | null;
+}
+
+export interface ParametricRegistryItem {
+  record_id: string;
+  model_id: string;
+  model_name: string | null;
+  provider: string | null;
+  version: string | null;
+  base_model: string | null;
+  training_method: string | null;
+  notes: string | null;
+  created_at: string | null;
 }
 
 function asNullableText(value: unknown): string | null {
@@ -660,5 +716,316 @@ export async function fetchSubstrateDetail(recordId: string): Promise<SubstrateD
       confidence: asFiniteNumber(row.confidence) ?? 0,
       at: asNullableText(row.at),
     })),
+    corroboration_count: asFiniteNumber(body.corroboration_count) ?? 0,
   };
 }
+
+/** Write and reconcile a canonical substrate record (`POST /api/memory/substrate/remember`). */
+export async function rememberSubstrateRecord(
+  input: SubstrateRememberInput,
+): Promise<SubstrateRememberResult> {
+  const body = await send<Record<string, unknown>>("/memory/substrate/remember", "POST", input);
+  const outcome = asRecord(body.outcome) ?? {};
+  return {
+    record_id: asNullableText(body.record_id) ?? asNullableText(outcome.new_record_id),
+    mode: text(outcome.mode, "committed"),
+    superseded_record_id: asNullableText(outcome.superseded_record_id),
+    uncertainty_record_id: asNullableText(outcome.uncertainty_record_id),
+  };
+}
+
+/** Run strategy-preset hybrid recall against the canonical substrate (`POST /api/memory/substrate/recall`). */
+export async function recallSubstrateRecords(opts: {
+  query: string;
+  strategy?: string;
+  category?: string;
+  about?: string;
+  include_uncertain?: boolean;
+  limit?: number;
+}): Promise<SubstrateRecallHit[]> {
+  const body = await send<Record<string, unknown>>("/memory/substrate/recall", "POST", opts);
+  return asList(body, ["hits"]).map((row) => ({
+    record_id: text(row.record_id),
+    text: text(row.text),
+    score: asFiniteNumber(row.score) ?? 0,
+    pillar: text(row.pillar, "experiential"),
+    category: text(row.category, "knowledge"),
+    confidence: asFiniteNumber(row.confidence) ?? 0.6,
+    trust: asFiniteNumber(row.trust) ?? 0.5,
+    source: text(row.source, "unknown"),
+    at: text(row.at),
+    about: asNullableText(row.about),
+  }));
+}
+
+/** Soft-forget a substrate record (`POST /api/memory/substrate/{recordId}/forget`). */
+export async function forgetSubstrateRecord(recordId: string): Promise<boolean> {
+  const body = await send<Record<string, unknown>>(
+    `/memory/substrate/${encodeURIComponent(recordId)}/forget`,
+    "POST",
+    {},
+  );
+  return Boolean(body.forgotten);
+}
+
+/** Corroborate a substrate record and optionally auto-promote to authoritative (`POST /api/memory/substrate/{recordId}/corroborate`). */
+export async function corroborateSubstrateRecord(
+  recordId: string,
+  byAgent: string,
+  promotionThreshold = 3,
+): Promise<{ corroboration_count: number; promoted: boolean }> {
+  const body = await send<Record<string, unknown>>(
+    `/memory/substrate/${encodeURIComponent(recordId)}/corroborate`,
+    "POST",
+    { by_agent: byAgent, promotion_threshold: promotionThreshold },
+  );
+  return {
+    corroboration_count: asFiniteNumber(body.corroboration_count) ?? 1,
+    promoted: Boolean(body.promoted),
+  };
+}
+
+/** Record a procedural execution outcome (`POST /api/memory/substrate/{recordId}/outcome`). */
+export async function recordSubstrateOutcome(
+  recordId: string,
+  succeeded: boolean,
+  failureNote?: string,
+): Promise<{ confidence: number; failure_lesson_id: string | null }> {
+  const body = await send<Record<string, unknown>>(
+    `/memory/substrate/${encodeURIComponent(recordId)}/outcome`,
+    "POST",
+    { succeeded, ...(failureNote ? { failure_note: failureNote } : {}) },
+  );
+  return {
+    confidence: asFiniteNumber(body.confidence) ?? 0.5,
+    failure_lesson_id: asNullableText(body.failure_lesson_id),
+  };
+}
+
+/** Read live entries of a substrate blackboard section (`GET /api/memory/substrate/blackboard/{section}`). */
+export async function fetchBlackboardSection(section: string): Promise<SubstrateBlackboardEntry[]> {
+  const body = await get<Record<string, unknown>>(
+    `/memory/substrate/blackboard/${encodeURIComponent(section)}`,
+  );
+  return asList(body, ["entries"]).map((row) => ({
+    id: text(row.id),
+    topic: text(row.topic, section),
+    key: text(row.key),
+    payload: row.payload ?? null,
+    written_by: text(row.written_by),
+    created_at: asNullableText(row.created_at),
+    updated_at: asNullableText(row.updated_at),
+  }));
+}
+
+/** Post a keyed JSON object into a substrate blackboard section (`POST /api/memory/substrate/blackboard/{section}`). */
+export async function postBlackboardEntry(
+  section: string,
+  key: string,
+  payload: Record<string, unknown>,
+  byAgent = "ui",
+): Promise<string> {
+  const body = await send<Record<string, unknown>>(
+    `/memory/substrate/blackboard/${encodeURIComponent(section)}`,
+    "POST",
+    { key, payload, by_agent: byAgent },
+  );
+  return text(body.entry_id);
+}
+
+/** Audit-safely tombstone-clear a substrate blackboard section (`DELETE /api/memory/substrate/blackboard/{section}`). */
+export async function clearBlackboardSection(section: string): Promise<number> {
+  const body = await send<Record<string, unknown>>(
+    `/memory/substrate/blackboard/${encodeURIComponent(section)}`,
+    "DELETE",
+  );
+  return asFiniteNumber(body.cleared_keys) ?? 0;
+}
+
+/** List due prospective intentions from the substrate (`GET /api/memory/substrate/prospective/due`). */
+export async function fetchDueIntentions(): Promise<SubstrateRecord[]> {
+  const body = await get<Record<string, unknown>>("/memory/substrate/prospective/due");
+  return asList(body, ["intentions"]).map((row) => ({
+    id: asTrimmedText(row.id) ?? "",
+    content: text(row.content),
+    pillar: text(row.pillar),
+    category: text(row.category),
+    state: text(row.state),
+    confidence: asNullableNumber(row.confidence),
+    trust: asNullableNumber(row.trust),
+    salience: asNullableNumber(row.salience),
+    about: asNullableText(row.about),
+    source_kind: asNullableText(row.source_kind),
+    source_ref: asNullableText(row.source_ref),
+    asserted_at: asNullableText(row.asserted_at),
+    valid_from: asNullableText(row.valid_from),
+    valid_until: asNullableText(row.valid_until),
+    supersedes: asNullableText(row.supersedes),
+    created_at: asNullableText(row.created_at),
+  }));
+}
+
+/** List parametric model/weight provenance rows (`GET /api/memory/substrate/parametric`). */
+export async function fetchParametricRegistry(): Promise<ParametricRegistryItem[]> {
+  const body = await get<Record<string, unknown>>("/memory/substrate/parametric");
+  return asList(body, ["entries"]).map((row) => ({
+    record_id: text(row.record_id),
+    model_id: text(row.model_id),
+    model_name: asNullableText(row.model_name),
+    provider: asNullableText(row.provider),
+    version: asNullableText(row.version),
+    base_model: asNullableText(row.base_model),
+    training_method: asNullableText(row.training_method),
+    notes: asNullableText(row.notes),
+    created_at: asNullableText(row.created_at),
+  }));
+}
+
+/** Upsert a parametric model/weight provenance row (`POST /api/memory/substrate/parametric`). */
+export async function upsertParametricEntry(input: {
+  model_id: string;
+  model_name?: string;
+  provider?: string;
+  version?: string;
+  training_method?: string;
+  notes?: string;
+}): Promise<string> {
+  const body = await send<Record<string, unknown>>("/memory/substrate/parametric", "POST", input);
+  return text(body.record_id);
+}
+
+export interface LifecyclePassReport {
+  dream?: Record<string, unknown>;
+  consolidation?: Record<string, unknown>;
+  forgetting?: Record<string, unknown>;
+  elaborated_records?: number;
+  reflection_candidates?: number;
+  reflections_committed?: number;
+  due_intentions?: number;
+  dispatched_intention_ids?: string[];
+  open_uncertainties?: number;
+  watermark_saved?: boolean;
+  [key: string]: unknown;
+}
+
+export interface LifecycleWatermark {
+  owner: string;
+  workspace: string;
+  last_pass_at: string;
+  passes_completed: number;
+  last_dispatched_intentions: string[];
+  last_report?: LifecyclePassReport;
+  [key: string]: unknown;
+}
+
+export interface LifecycleWatermarkResponse {
+  owner: string;
+  workspace: string;
+  watermark: LifecycleWatermark | null;
+}
+
+export interface SensoryPromoteInput {
+  frame_id: string;
+  content?: string;
+  importance?: number;
+  salience?: number;
+  modality?: string;
+  summary?: string;
+  about?: string;
+  workspace?: string;
+  [key: string]: unknown;
+}
+
+export interface SensoryPromoteResponse {
+  record_id?: string;
+  frame_id: string;
+  modality: string;
+  category: string;
+  source_kind: string;
+  [key: string]: unknown;
+}
+
+/** Fetch the latest durable lifecycle watermark (`GET /api/memory/substrate/lifecycle/watermark?owner=...`). */
+export async function fetchLifecycleWatermark(
+  owner?: string,
+): Promise<LifecycleWatermarkResponse | null> {
+  const params = new URLSearchParams();
+  if (owner) params.set("owner", owner);
+  const suffix = params.toString() ? `?${params.toString()}` : "";
+  try {
+    const body = await get<LifecycleWatermarkResponse | null>(
+      `/memory/substrate/lifecycle/watermark${suffix}`,
+    );
+    if (!body || typeof body !== "object") return null;
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+/** Promote a sensory frame into an episodic memory record (`POST /api/memory/substrate/sensory/promote`). */
+export async function promoteSensoryFrame(
+  input: SensoryPromoteInput,
+): Promise<SensoryPromoteResponse> {
+  const payload = {
+    frame_id: input.frame_id,
+    modality: input.modality ?? "text",
+    summary: input.summary ?? input.content ?? "",
+    content: input.content,
+    importance: input.importance,
+    salience: input.salience,
+    about: input.about,
+    workspace: input.workspace,
+  };
+  return send<SensoryPromoteResponse>(
+    "/memory/substrate/sensory/promote",
+    "POST",
+    payload,
+  );
+}
+
+/**
+ * Stream real-time snapshots and updates of a substrate blackboard section via Server-Sent Events (SSE).
+ * Connects to `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream`.
+ * Returns a teardown function that closes the connection.
+ */
+export function streamBlackboardSection(
+  section: string,
+  onEntry: (entry: any) => void,
+  onError?: (err: Event) => void,
+): () => void {
+  if (typeof EventSource === "undefined") {
+    return () => {};
+  }
+  const url = `/api/memory/substrate/blackboard/${encodeURIComponent(section)}/stream`;
+  const es = new EventSource(url);
+
+  const handleMessage = (event: MessageEvent) => {
+    try {
+      const data = typeof event.data === "string" ? JSON.parse(event.data) : event.data;
+      if (Array.isArray(data?.entries)) {
+        for (const entry of data.entries) {
+          onEntry(entry);
+        }
+      } else {
+        onEntry(data);
+      }
+    } catch {
+      onEntry(event.data);
+    }
+  };
+
+  es.addEventListener("blackboard_snapshot", handleMessage as EventListener);
+  es.onmessage = handleMessage;
+
+  if (onError) {
+    es.onerror = (err) => {
+      onError(err);
+    };
+  }
+
+  return () => {
+    es.close();
+  };
+}
+
