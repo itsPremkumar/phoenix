@@ -2790,7 +2790,8 @@ impl MemorySubstrate {
     ///
     /// Delegates to [`MemorySubstrate::mark_intention_done_as`].
     pub async fn mark_intention_done(&self, owner: &str, record_id: &str) -> SurrealResult<bool> {
-        self.mark_intention_done_as(owner, record_id, "archived").await
+        self.mark_intention_done_as(owner, record_id, "archived")
+            .await
     }
 
     /// Mark an intention done transitioning to a specific target state
@@ -3727,10 +3728,7 @@ fn blend(query: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<Rec
                 at: record.created_at.clone().unwrap_or_default(),
                 associations,
                 reinforcement: reinforcements.get(&id).copied().unwrap_or(0),
-                salience: record
-                    .salience
-                    .unwrap_or(DEFAULT_SALIENCE)
-                    .clamp(0.0, 1.0),
+                salience: record.salience.unwrap_or(DEFAULT_SALIENCE).clamp(0.0, 1.0),
                 success_count: record.success_count.unwrap_or(0).max(0),
                 failure_count: record.failure_count.unwrap_or(0).max(0),
                 covers: record.covers.clone(),

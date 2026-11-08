@@ -92,8 +92,9 @@ pub async fn import(
     owner: &OwnerScope,
     bundle_json: &str,
 ) -> CognitionResult<ImportReport> {
-    let bundle: MemoryBundle = serde_json::from_str(bundle_json)
-        .map_err(|error| crate::cognition_engine::types::CognitionError::Record(error.to_string()))?;
+    let bundle: MemoryBundle = serde_json::from_str(bundle_json).map_err(|error| {
+        crate::cognition_engine::types::CognitionError::Record(error.to_string())
+    })?;
     let mut report = ImportReport::default();
 
     // Skills merge by normalized name.
@@ -129,8 +130,13 @@ pub async fn import(
             report.skipped += 1;
             continue;
         }
-        repo.upsert_unknown(owner, &unknown.question, unknown.why.clone(), unknown.salience)
-            .await?;
+        repo.upsert_unknown(
+            owner,
+            &unknown.question,
+            unknown.why.clone(),
+            unknown.salience,
+        )
+        .await?;
         report.imported += 1;
     }
 

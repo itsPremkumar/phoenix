@@ -20,12 +20,12 @@ use std::sync::Arc;
 
 pub use bots::{BotProfile, KillSwitchState};
 pub use councils::{CouncilCase, CouncilRegistry};
+use phoenix_security::identity::RbacPolicy;
 pub use roster::{WorkerSpec, WorkforceRoster};
 pub use router::{
     create_router, create_router_with_routing, routing_decisions_json, WorkforceApiState,
 };
 pub use war_room::WarRoomSession;
-use phoenix_security::identity::RbacPolicy;
 
 pub struct WorkforcePlugin {
     roster: Arc<WorkforceRoster>,
@@ -163,10 +163,7 @@ impl PhoenixPlugin for WorkforcePlugin {
             None => crate::create_router(self.roster.clone()),
         };
         context
-            .register_required_route(
-                format!("/api/plugins/{}/v1", Self::ID),
-                router,
-            )
+            .register_required_route(format!("/api/plugins/{}/v1", Self::ID), router)
             .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "workforce plugin activated");
         Ok(())

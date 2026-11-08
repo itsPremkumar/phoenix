@@ -172,10 +172,16 @@ pub async fn link_new_note(
                 "RELATE $from->$edge->$to SET kind = 'linked', owner_id = $owner, \
                  scope = $scope, weight = $weight, metadata = $metadata, created_at = $now;",
                 vec![
-                    ("from", value(RecordId::new(MEMORY_TABLE, note_record_id.to_string()))),
+                    (
+                        "from",
+                        value(RecordId::new(MEMORY_TABLE, note_record_id.to_string())),
+                    ),
                     (
                         "edge",
-                        value(RecordId::new(MEMORY_RELATION_TABLE, uuid::Uuid::new_v4().to_string())),
+                        value(RecordId::new(
+                            MEMORY_RELATION_TABLE,
+                            uuid::Uuid::new_v4().to_string(),
+                        )),
                     ),
                     ("to", value(RecordId::new(MEMORY_TABLE, neighbor.clone()))),
                     ("owner", value(owner.owner_id.clone())),
@@ -267,8 +273,10 @@ mod tests {
 
     #[test]
     fn keywords_rank_by_frequency_then_appearance() {
-        let words =
-            keywords("Memory consolidation strengthens memory; memory decays overnight.", 3);
+        let words = keywords(
+            "Memory consolidation strengthens memory; memory decays overnight.",
+            3,
+        );
         assert_eq!(words, vec!["memory", "consolidation", "strengthens"]);
     }
 

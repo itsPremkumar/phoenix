@@ -928,12 +928,16 @@ async fn workforce_drift(state: &AppState, doc: &CompanyDoc) -> Result<Value, Ro
         .iter()
         .map(|employment| employment.agent_handle.trim().to_lowercase())
         .collect();
-    let bots = state.store.list_bots(None, None, 500).await.map_err(|error| {
-        fail(
-            StatusCode::SERVICE_UNAVAILABLE,
-            format!("The bot registry could not be read: {error}"),
-        )
-    })?;
+    let bots = state
+        .store
+        .list_bots(None, None, 500)
+        .await
+        .map_err(|error| {
+            fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("The bot registry could not be read: {error}"),
+            )
+        })?;
     let mut unassigned: Vec<String> = bots
         .iter()
         .map(|bot| bot.name.clone())

@@ -159,14 +159,23 @@ pub fn blueprints() -> Vec<CompanyBlueprint> {
             ],
             board_name: "Delivery board".into(),
             rooms: vec![
-                room("general", "Company-wide announcements and standups.", "mention"),
-                room("delivery", "Ship-room for active delivery work.", "round_robin"),
-                room("leadership", "Leads only: scope, risk and staffing.", "moderated"),
+                room(
+                    "general",
+                    "Company-wide announcements and standups.",
+                    "mention",
+                ),
+                room(
+                    "delivery",
+                    "Ship-room for active delivery work.",
+                    "round_robin",
+                ),
+                room(
+                    "leadership",
+                    "Leads only: scope, risk and staffing.",
+                    "moderated",
+                ),
             ],
-            seed_projects: vec![
-                "Workspace shell".into(),
-                "Plugin host hardening".into(),
-            ],
+            seed_projects: vec!["Workspace shell".into(), "Plugin host hardening".into()],
         },
         CompanyBlueprint {
             key: "research_lab".into(),
@@ -303,12 +312,13 @@ pub fn blueprints() -> Vec<CompanyBlueprint> {
             rooms: vec![
                 room("general", "Studio-wide coordination.", "mention"),
                 room("critique", "Weekly design critique.", "round_robin"),
-                room("client-helios", "Shared room for the Helios engagement.", "moderated"),
+                room(
+                    "client-helios",
+                    "Shared room for the Helios engagement.",
+                    "moderated",
+                ),
             ],
-            seed_projects: vec![
-                "Design system v2".into(),
-                "Helios brand refresh".into(),
-            ],
+            seed_projects: vec!["Design system v2".into(), "Helios brand refresh".into()],
         },
         CompanyBlueprint {
             key: "growth_team".into(),
@@ -376,10 +386,7 @@ pub fn blueprints() -> Vec<CompanyBlueprint> {
                 room("experiments", "Live experiment log.", "parallel"),
                 room("revenue", "Pricing and expansion decisions.", "moderated"),
             ],
-            seed_projects: vec![
-                "Activation lift".into(),
-                "Pricing study".into(),
-            ],
+            seed_projects: vec!["Activation lift".into(), "Pricing study".into()],
         },
     ]
 }

@@ -3,7 +3,6 @@
 //! Provides namespaced HTTP endpoints for Phoenix Memory services:
 //! `/api/plugins/phoenix.memory.core/v1/*`
 
-use std::sync::Arc;
 use axum::extract::State;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
@@ -11,6 +10,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use crate::service::{MemoryKind, MemoryService};
 use crate::types::MemoryType;
@@ -123,7 +123,11 @@ async fn recall_handler(
     let recaller = MemoryServiceRecaller::new(state.service.clone());
     let substrate_hits = recaller.recall(&strat_query).await.unwrap_or_default();
 
-    match state.service.search(&payload.query, Some(scope), limit).await {
+    match state
+        .service
+        .search(&payload.query, Some(scope), limit)
+        .await
+    {
         Ok(items) => Ok(Json(json!({
             "query": payload.query,
             "count": items.len().max(substrate_hits.len()),
@@ -144,7 +148,10 @@ async fn remember_handler(
         .or(payload.kind.as_deref())
         .unwrap_or("semantic");
     let scope = payload.scope.as_deref().unwrap_or("default");
-    let mem_type = payload.memory_type.as_deref().and_then(MemoryType::parse)
+    let mem_type = payload
+        .memory_type
+        .as_deref()
+        .and_then(MemoryType::parse)
         .or_else(|| crate::strategies::parse_category(kind_str))
         .unwrap_or_else(|| MemoryKind::parse(kind_str).memory_type());
 
@@ -191,7 +198,11 @@ async fn remember_handler(
         })));
     }
 
-    match state.service.remember(mem_type, scope, payload.content).await {
+    match state
+        .service
+        .remember(mem_type, scope, payload.content)
+        .await
+    {
         Ok(stored) => Ok(Json(json!({ "status": "stored", "item": stored }))),
         Err(err) => Err((StatusCode::INTERNAL_SERVER_ERROR, err.to_string())),
     }
@@ -205,7 +216,11 @@ async fn forget_handler(
     if record_id.is_empty() {
         return Err((StatusCode::BAD_REQUEST, "record_id is required".into()));
     }
-    match state.service.forget_substrate_or_invalidate(record_id).await {
+    match state
+        .service
+        .forget_substrate_or_invalidate(record_id)
+        .await
+    {
         Ok(forgotten) => Ok(Json(json!({
             "record_id": record_id,
             "forgotten": forgotten,
@@ -224,7 +239,11 @@ async fn inspect_handler(
     if output.is_error {
         return Err((StatusCode::NOT_FOUND, output.content));
     }
-    Ok(Json(output.structured.unwrap_or_else(|| json!({ "summary": output.content }))))
+    Ok(Json(
+        output
+            .structured
+            .unwrap_or_else(|| json!({ "summary": output.content })),
+    ))
 }
 
 async fn consolidate_handler(

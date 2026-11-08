@@ -38,14 +38,12 @@ struct MemoryTypeAccessPolicy {
     retrieval_enabled: BTreeMap<String, bool>,
 }
 
-fn validate_memory_type_switches(
-    policies: &BTreeMap<String, bool>,
-) -> CognitionResult<()> {
+fn validate_memory_type_switches(policies: &BTreeMap<String, bool>) -> CognitionResult<()> {
     for memory_type in policies.keys() {
         if MemoryType::parse(memory_type).is_none() {
-            return Err(crate::cognition_engine::types::CognitionError::Record(format!(
-                "unknown memory type access policy: {memory_type}"
-            )));
+            return Err(crate::cognition_engine::types::CognitionError::Record(
+                format!("unknown memory type access policy: {memory_type}"),
+            ));
         }
     }
     Ok(())
@@ -90,9 +88,7 @@ impl CognitionService {
             embedder: None,
             llm: None,
             state: Arc::new(Mutex::new(AgentState::default())),
-            memory_type_access: Arc::new(std::sync::RwLock::new(
-                MemoryTypeAccessPolicy::default(),
-            )),
+            memory_type_access: Arc::new(std::sync::RwLock::new(MemoryTypeAccessPolicy::default())),
         }
     }
 
@@ -213,11 +209,9 @@ impl CognitionService {
         if query.trim().is_empty() {
             return Ok(None);
         }
-        embedder
-            .embed(query)
-            .await
-            .map(Some)
-            .map_err(|error| crate::cognition_engine::types::CognitionError::Embedding(error.to_string()))
+        embedder.embed(query).await.map(Some).map_err(|error| {
+            crate::cognition_engine::types::CognitionError::Embedding(error.to_string())
+        })
     }
 
     /// The owner scope every statement is bound to.
@@ -240,7 +234,11 @@ impl CognitionService {
     /// on failure; failures in the primary stream query, graph neighborhood query,
     /// or affect read are returned to the caller. Anything beyond the byte budget
     /// is absent by design.
-    pub async fn cognition_context(&self, query: &str, budget_bytes: usize) -> CognitionResult<String> {
+    pub async fn cognition_context(
+        &self,
+        query: &str,
+        budget_bytes: usize,
+    ) -> CognitionResult<String> {
         if !self.config.enabled {
             return Ok(String::new());
         }
@@ -253,7 +251,13 @@ impl CognitionService {
         // pays without the service duplicating the record store's retrieval.
         let mut lane = Strategy::Hybrid;
         if self.config.bandit {
-            match crate::cognition_engine::bandit::select_strategy(&self.repo, &self.owner, self.config.bandit_c).await {
+            match crate::cognition_engine::bandit::select_strategy(
+                &self.repo,
+                &self.owner,
+                self.config.bandit_c,
+            )
+            .await
+            {
                 Ok((strategy, _)) => lane = strategy,
                 Err(error) => tracing::debug!(%error, "the bandit fell back to hybrid"),
             }
@@ -273,19 +277,23 @@ impl CognitionService {
                         &crate::cognition_engine::hippo::PprConfig::default(),
                     )
                     .await
-                {
-                    Ok(result) => crate::cognition_engine::hippo::render(&result, 8, 12),
-                    Err(error) => {
-                        tracing::warn!(%error, "cognition HippoRAG context lane skipped");
-                        String::new()
+                    {
+                        Ok(result) => crate::cognition_engine::hippo::render(&result, 8, 12),
+                        Err(error) => {
+                            tracing::warn!(%error, "cognition HippoRAG context lane skipped");
+                            String::new()
+                        }
                     }
-                }
                 } else {
                     let mut facts = Vec::new();
                     for seed in &seeds {
-                        if let Some(entity) =
-                            crate::cognition_engine::graph::fuzzy_find_entity(&self.repo, &self.owner, seed, 0.45)
-                                .await?
+                        if let Some(entity) = crate::cognition_engine::graph::fuzzy_find_entity(
+                            &self.repo,
+                            &self.owner,
+                            seed,
+                            0.45,
+                        )
+                        .await?
                         {
                             facts.extend(
                                 crate::cognition_engine::graph::entity_neighborhood(
@@ -329,7 +337,12 @@ impl CognitionService {
             if self.config.affect {
                 if let Some(mood) = self.affect().await? {
                     let valences = HashMap::new();
-                    crate::cognition_engine::affect::bias_scores(&mut scored, &valences, mood.valence, self.config.affect_bias);
+                    crate::cognition_engine::affect::bias_scores(
+                        &mut scored,
+                        &valences,
+                        mood.valence,
+                        self.config.affect_bias,
+                    );
                 }
             }
             let text = render_scored(&scored);
@@ -353,7 +366,10 @@ impl CognitionService {
             .await;
             match profile {
                 Ok(profile) => {
-                    let text = crate::cognition_engine::profiles::render(&[profile], (budget_bytes - used).min(512));
+                    let text = crate::cognition_engine::profiles::render(
+                        &[profile],
+                        (budget_bytes - used).min(512),
+                    );
                     if !text.trim().is_empty() {
                         used += text.len();
                         blocks.push(text);
@@ -368,7 +384,11 @@ impl CognitionService {
         {
             let unknowns = self
                 .repo
-                .list_unknowns(&self.owner, Some(crate::cognition_engine::types::UnknownState::Open), 3)
+                .list_unknowns(
+                    &self.owner,
+                    Some(crate::cognition_engine::types::UnknownState::Open),
+                    3,
+                )
                 .await;
             match unknowns {
                 Ok(unknowns) if !unknowns.is_empty() => {
@@ -381,7 +401,9 @@ impl CognitionService {
                     blocks.push(text);
                 }
                 Ok(_) => {}
-                Err(error) => tracing::warn!(%error, "cognition known-unknown context lane skipped"),
+                Err(error) => {
+                    tracing::warn!(%error, "cognition known-unknown context lane skipped")
+                }
             }
         }
         if self.config.affect && used + 64 < budget_bytes {
@@ -443,7 +465,9 @@ impl CognitionService {
                 ],
             )
             .await
-            .map_err(|error| crate::cognition_engine::types::CognitionError::Storage(error.to_string()))?;
+            .map_err(|error| {
+                crate::cognition_engine::types::CognitionError::Storage(error.to_string())
+            })?;
         Ok(rows
             .into_iter()
             .filter(|row| {
@@ -469,7 +493,8 @@ impl CognitionService {
 
     /// The agent's current affect state, if any.
     pub async fn affect(&self) -> CognitionResult<Option<AffectState>> {
-        crate::cognition_engine::affect::load(&self.repo, &self.owner.owner_id, &self.agent_id).await
+        crate::cognition_engine::affect::load(&self.repo, &self.owner.owner_id, &self.agent_id)
+            .await
     }
 
     // ------------------------------------------------------------- the writer
@@ -507,23 +532,36 @@ impl CognitionService {
         }
         if self.config.affect {
             let previous = self.affect().await?;
-            let next = crate::cognition_engine::affect::from_turn_outcome(previous.as_ref(), turn_ok, tool_errors, 0.0);
-            if let Err(error) =
-                crate::cognition_engine::affect::apply(&self.repo, &self.owner.owner_id, &self.agent_id, &next).await
+            let next = crate::cognition_engine::affect::from_turn_outcome(
+                previous.as_ref(),
+                turn_ok,
+                tool_errors,
+                0.0,
+            );
+            if let Err(error) = crate::cognition_engine::affect::apply(
+                &self.repo,
+                &self.owner.owner_id,
+                &self.agent_id,
+                &next,
+            )
+            .await
             {
                 tracing::debug!(%error, "the affect update was skipped");
             }
         }
         if self.config.prospective && self.retrieval_enabled(MemoryType::Prospective) {
             let now = chrono::Utc::now();
-            match crate::cognition_engine::prospective::fire_due(&self.repo, &self.owner, now, episode_text, 900)
-                .await
+            match crate::cognition_engine::prospective::fire_due(
+                &self.repo,
+                &self.owner,
+                now,
+                episode_text,
+                900,
+            )
+            .await
             {
                 Ok(report) if !report.fired.is_empty() => {
-                    tracing::info!(
-                        cues = report.fired.len(),
-                        "prospective cues fired"
-                    );
+                    tracing::info!(cues = report.fired.len(), "prospective cues fired");
                 }
                 Ok(_) => {}
                 Err(error) => tracing::debug!(%error, "the cue engine was skipped"),
@@ -575,8 +613,14 @@ impl CognitionService {
         config.profiles &= self.capture_enabled(MemoryType::Parametric);
         config.skills &= self.capture_enabled(MemoryType::Procedural);
         config.hierarchy &= self.capture_enabled(MemoryType::Summary);
-        crate::cognition_engine::dream::run(&self.repo, &self.owner, &config, episode_texts, self.llm.as_deref())
-            .await
+        crate::cognition_engine::dream::run(
+            &self.repo,
+            &self.owner,
+            &config,
+            episode_texts,
+            self.llm.as_deref(),
+        )
+        .await
     }
 
     // ------------------------------------------------------------- the buffers
@@ -600,7 +644,10 @@ impl CognitionService {
     }
 
     /// Promote attended perceptions into the working set.
-    pub async fn promote_sensory(&self, query_terms: &[String]) -> Vec<crate::cognition_engine::types::SensoryEntry> {
+    pub async fn promote_sensory(
+        &self,
+        query_terms: &[String],
+    ) -> Vec<crate::cognition_engine::types::SensoryEntry> {
         if !self.retrieval_enabled(MemoryType::Sensory)
             || !self.capture_enabled(MemoryType::Working)
         {
@@ -682,7 +729,10 @@ impl CognitionService {
         }
         let state = self.state.lock().await;
         match state.working.get(&self.agent_id) {
-            Some(working) => crate::cognition_engine::working::save(&self.repo, &self.owner.owner_id, working).await,
+            Some(working) => {
+                crate::cognition_engine::working::save(&self.repo, &self.owner.owner_id, working)
+                    .await
+            }
             None => Ok(()),
         }
     }
@@ -727,7 +777,9 @@ pub async fn service_from_config(
         .map_err(crate::cognition_engine::types::CognitionError::Storage)?;
     let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open(&surreal)
         .await
-        .map_err(|error| crate::cognition_engine::types::CognitionError::Storage(error.to_string()))?;
+        .map_err(|error| {
+            crate::cognition_engine::types::CognitionError::Storage(error.to_string())
+        })?;
     let embedder = crate::embedder_for(config);
     let service = CognitionService::new(
         engine,
@@ -755,7 +807,10 @@ fn render_scored(scored: &[crate::cognition_engine::types::ScoredMemory]) -> Str
                 .as_deref()
                 .filter(|summary| !summary.is_empty())
                 .unwrap_or(&memory.content);
-            format!("* [{}, score {:.2}] {}", memory.memory_type, memory.score, text)
+            format!(
+                "* [{}, score {:.2}] {}",
+                memory.memory_type, memory.score, text
+            )
         })
         .collect::<Vec<_>>()
         .join("\n")

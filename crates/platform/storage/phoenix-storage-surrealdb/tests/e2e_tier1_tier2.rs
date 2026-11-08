@@ -91,7 +91,11 @@ fn test_f1_canonical_substrate_tri_temporal_fields() {
         let id = sub.remember(&req).await.expect("remember write");
         assert!(!id.is_empty());
 
-        let record = sub.get_record(OWNER_A, &id).await.expect("get_record").expect("some");
+        let record = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get_record")
+            .expect("some");
         assert_eq!(record.owner, OWNER_A);
         assert_eq!(record.pillar, "authoritative");
         assert_eq!(record.category, "knowledge");
@@ -135,15 +139,23 @@ fn test_f1_canonical_substrate_graph_association_relations() {
     run_test(|| async {
         let sub = fresh_substrate().await;
         let id1 = sub
-            .remember(&RememberRequest::new(OWNER_A, "Primary service runs on port 8080"))
+            .remember(&RememberRequest::new(
+                OWNER_A,
+                "Primary service runs on port 8080",
+            ))
             .await
             .expect("r1");
         let id2 = sub
-            .remember(&RememberRequest::new(OWNER_A, "Reverse proxy forwards 443 to 8080"))
+            .remember(&RememberRequest::new(
+                OWNER_A,
+                "Reverse proxy forwards 443 to 8080",
+            ))
             .await
             .expect("r2");
 
-        let link_res = sub.link_records(OWNER_A, &id1, &id2, "elaborates", 0.85).await;
+        let link_res = sub
+            .link_records(OWNER_A, &id1, &id2, "elaborates", 0.85)
+            .await;
         assert!(link_res.is_ok(), "Graph link 'elaborates' must succeed");
     });
 }
@@ -153,7 +165,10 @@ fn test_f1_canonical_substrate_tenancy_isolation() {
     run_test(|| async {
         let sub = fresh_substrate().await;
         let id_a = sub
-            .remember(&RememberRequest::new(OWNER_A, "Secret token for Alice is xyz123"))
+            .remember(&RememberRequest::new(
+                OWNER_A,
+                "Secret token for Alice is xyz123",
+            ))
             .await
             .expect("remember a");
 
@@ -163,7 +178,11 @@ fn test_f1_canonical_substrate_tenancy_isolation() {
 
         // Owner B forgetting Owner A's record must not affect Owner A's active record
         let _ = sub.forget(OWNER_B, &id_a).await;
-        let still_a = sub.get_record(OWNER_A, &id_a).await.expect("query").expect("some");
+        let still_a = sub
+            .get_record(OWNER_A, &id_a)
+            .await
+            .expect("query")
+            .expect("some");
         assert_eq!(still_a.state, "active");
     });
 }
@@ -182,8 +201,15 @@ fn test_f2_calibration_below_floor_routes_to_uncertainty() {
         req.confidence = 0.20; // strictly below CALIBRATION_FLOOR (0.35)
 
         let id = sub.remember(&req).await.expect("remember low confidence");
-        let record = sub.get_record(OWNER_A, &id).await.expect("get").expect("some");
-        assert_eq!(record.category, "uncertainty", "Must be routed to uncertainty category");
+        let record = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("some");
+        assert_eq!(
+            record.category, "uncertainty",
+            "Must be routed to uncertainty category"
+        );
         assert_eq!(record.state, "uncertain", "Must be stamped uncertain state");
     });
 }
@@ -198,7 +224,11 @@ fn test_f2_calibration_at_or_above_floor_commits_belief() {
         req.confidence = CALIBRATION_FLOOR;
 
         let id = sub.remember(&req).await.expect("remember calibrated");
-        let record = sub.get_record(OWNER_A, &id).await.expect("get").expect("some");
+        let record = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("some");
         assert_eq!(record.category, "knowledge");
         assert_eq!(record.state, "active");
     });
@@ -221,7 +251,11 @@ fn test_f2_reconcile_same_stream_supersedes_old() {
         let outcome = sub.reconcile(&req2, &existing_id).await.expect("reconcile");
         assert_eq!(outcome.mode, ReconcileMode::Superseded);
 
-        let old_rec = sub.get_record(OWNER_A, &existing_id).await.expect("get").expect("old");
+        let old_rec = sub
+            .get_record(OWNER_A, &existing_id)
+            .await
+            .expect("get")
+            .expect("old");
         assert_eq!(old_rec.state, "superseded");
         assert!(old_rec.valid_until.is_some());
     });
@@ -237,15 +271,23 @@ fn test_f2_reconcile_cross_stream_creates_dilemma() {
         req_auth.confidence = 0.9;
         let existing_id = sub.remember(&req_auth).await.expect("auth write");
 
-        let mut req_exp = RememberRequest::new(OWNER_A, "Redis observed evicting with volatile-lru policy");
+        let mut req_exp =
+            RememberRequest::new(OWNER_A, "Redis observed evicting with volatile-lru policy");
         req_exp.about = Some("redis_policy".to_string());
         req_exp.pillar = "experiential".to_string();
         req_exp.confidence = 0.7;
-        let outcome = sub.reconcile(&req_exp, &existing_id).await.expect("reconcile");
+        let outcome = sub
+            .reconcile(&req_exp, &existing_id)
+            .await
+            .expect("reconcile");
         assert_eq!(outcome.mode, ReconcileMode::Uncertainty);
 
         // Both original records should remain active
-        let auth_rec = sub.get_record(OWNER_A, &existing_id).await.expect("get").expect("auth");
+        let auth_rec = sub
+            .get_record(OWNER_A, &existing_id)
+            .await
+            .expect("get")
+            .expect("auth");
         assert_eq!(auth_rec.state, "active");
     });
 }
@@ -308,7 +350,11 @@ fn test_f3_mark_intention_done_transitions_state() {
             .await
             .expect("mark done");
 
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("some");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("some");
         assert_eq!(rec.state, "derived");
     });
 }
@@ -323,9 +369,7 @@ fn test_f3_mark_intention_done_idempotent() {
         req.trigger_when = Some(json!({ "at": past_time }));
 
         let id = sub.remember(&req).await.expect("remember");
-        sub.mark_intention_done(OWNER_A, &id)
-            .await
-            .expect("mark 1");
+        sub.mark_intention_done(OWNER_A, &id).await.expect("mark 1");
         let second = sub.mark_intention_done(OWNER_A, &id).await;
         assert!(second.is_ok(), "Second mark_done must be idempotent");
     });
@@ -344,7 +388,10 @@ fn test_f3_due_intentions_fences_owner() {
         let now_str = rfc3339_offset(0);
 
         let due_b = sub.due_intentions(OWNER_B, &now_str).await.expect("due b");
-        assert!(due_b.is_empty(), "Owner B must see zero intentions belonging to Owner A");
+        assert!(
+            due_b.is_empty(),
+            "Owner B must see zero intentions belonging to Owner A"
+        );
     });
 }
 
@@ -383,7 +430,8 @@ fn test_f4_serde_default_full_roundtrip() {
         "success_count": 5,
         "fail_count": 0,
         "level": null
-    })).expect("deserialize");
+    }))
+    .expect("deserialize");
 
     let serialized = serde_json::to_string(&rec).expect("serialize");
     let deserialized: MemoryRecord = serde_json::from_str(&serialized).expect("deserialize");
@@ -430,7 +478,10 @@ fn test_f4_serde_default_forward_compat_extra_fields() {
         "nested_unknown": { "deep": true }
     });
     let rec: Result<MemoryRecord, _> = serde_json::from_value(forward_json);
-    assert!(rec.is_ok(), "Extra forward-compat fields must be ignored without error");
+    assert!(
+        rec.is_ok(),
+        "Extra forward-compat fields must be ignored without error"
+    );
 }
 
 #[test]
@@ -464,11 +515,15 @@ fn test_f5_hybrid_recall_vector_similarity_ordering() {
         let v1 = embed("PostgreSQL database connection pooling and timeout tuning");
         let v2 = embed("Baking sourdough bread using whole grain flour");
 
-        let mut req1 = RememberRequest::new(OWNER_A, "PostgreSQL database connection pooling and timeout tuning");
+        let mut req1 = RememberRequest::new(
+            OWNER_A,
+            "PostgreSQL database connection pooling and timeout tuning",
+        );
         req1.embedding = Some(v1.clone());
         let id1 = sub.remember(&req1).await.expect("write 1");
 
-        let mut req2 = RememberRequest::new(OWNER_A, "Baking sourdough bread using whole grain flour");
+        let mut req2 =
+            RememberRequest::new(OWNER_A, "Baking sourdough bread using whole grain flour");
         req2.embedding = Some(v2.clone());
         let _id2 = sub.remember(&req2).await.expect("write 2");
 
@@ -494,11 +549,17 @@ fn test_f5_hybrid_recall_lexical_bm25_ordering() {
         let sub = fresh_substrate().await;
         let zero_emb = vec![0.0f32; DIMENSION];
 
-        let mut req1 = RememberRequest::new(OWNER_A, "Kafka consumer lag metrics and partition rebalancing");
+        let mut req1 = RememberRequest::new(
+            OWNER_A,
+            "Kafka consumer lag metrics and partition rebalancing",
+        );
         req1.embedding = Some(zero_emb.clone());
         let id1 = sub.remember(&req1).await.expect("write 1");
 
-        let mut req2 = RememberRequest::new(OWNER_A, "Frontend React components and virtual DOM reconciliation");
+        let mut req2 = RememberRequest::new(
+            OWNER_A,
+            "Frontend React components and virtual DOM reconciliation",
+        );
         req2.embedding = Some(zero_emb.clone());
         let _id2 = sub.remember(&req2).await.expect("write 2");
 
@@ -523,7 +584,8 @@ fn test_f5_hybrid_recall_filters_superseded_and_forgotten() {
         let sub = fresh_substrate().await;
         let emb = embed("Archival storage policies");
 
-        let mut req = RememberRequest::new(OWNER_A, "Archival storage policy v1: 90 days retention");
+        let mut req =
+            RememberRequest::new(OWNER_A, "Archival storage policy v1: 90 days retention");
         req.embedding = Some(emb.clone());
         let id = sub.remember(&req).await.expect("r1");
 
@@ -551,7 +613,10 @@ fn test_f5_hybrid_recall_preserves_owner_fencing() {
 
         let query_b = RecallQuery::new(OWNER_B, "Falcon roadmap", emb);
         let hits_b = sub.recall_hybrid(&query_b).await.expect("recall b");
-        assert!(hits_b.is_empty(), "Owner B must receive 0 hits for Owner A's memories");
+        assert!(
+            hits_b.is_empty(),
+            "Owner B must receive 0 hits for Owner A's memories"
+        );
     });
 }
 
@@ -570,9 +635,15 @@ fn test_f7_blackboard_lifecycle_watermark_roundtrip() {
             "last_dispatched_intentions": ["intent-1", "intent-2"]
         });
 
-        sub.blackboard_post(OWNER_A, "_lifecycle_watermark", "default", watermark.clone(), "supervisor")
-            .await
-            .expect("post watermark");
+        sub.blackboard_post(
+            OWNER_A,
+            "_lifecycle_watermark",
+            "default",
+            watermark.clone(),
+            "supervisor",
+        )
+        .await
+        .expect("post watermark");
 
         let entry = sub
             .blackboard_read_key(OWNER_A, "_lifecycle_watermark", "default")
@@ -591,20 +662,36 @@ fn test_f7_blackboard_lifecycle_watermark_roundtrip() {
 fn test_f7_blackboard_atomic_overwrite() {
     run_test(|| async {
         let sub = fresh_substrate().await;
-        sub.blackboard_post(OWNER_A, "_lifecycle_watermark", "default", json!({ "pass": 1 }), "supervisor")
-            .await
-            .expect("post 1");
+        sub.blackboard_post(
+            OWNER_A,
+            "_lifecycle_watermark",
+            "default",
+            json!({ "pass": 1 }),
+            "supervisor",
+        )
+        .await
+        .expect("post 1");
 
-        sub.blackboard_post(OWNER_A, "_lifecycle_watermark", "default", json!({ "pass": 2 }), "supervisor")
-            .await
-            .expect("post 2");
+        sub.blackboard_post(
+            OWNER_A,
+            "_lifecycle_watermark",
+            "default",
+            json!({ "pass": 2 }),
+            "supervisor",
+        )
+        .await
+        .expect("post 2");
 
         let entry = sub
             .blackboard_read_key(OWNER_A, "_lifecycle_watermark", "default")
             .await
             .expect("read")
             .unwrap();
-        assert_eq!(entry.payload.unwrap()["pass"], 2, "Latest write must overwrite cleanly");
+        assert_eq!(
+            entry.payload.unwrap()["pass"],
+            2,
+            "Latest write must overwrite cleanly"
+        );
     });
 }
 
@@ -612,15 +699,35 @@ fn test_f7_blackboard_atomic_overwrite() {
 fn test_f7_blackboard_section_partitioning() {
     run_test(|| async {
         let sub = fresh_substrate().await;
-        sub.blackboard_post(OWNER_A, "_lifecycle_watermark", "key_x", json!({"val": "watermark"}), "agent")
-            .await
-            .expect("post 1");
-        sub.blackboard_post(OWNER_A, "general_state", "key_x", json!({"val": "general"}), "agent")
-            .await
-            .expect("post 2");
+        sub.blackboard_post(
+            OWNER_A,
+            "_lifecycle_watermark",
+            "key_x",
+            json!({"val": "watermark"}),
+            "agent",
+        )
+        .await
+        .expect("post 1");
+        sub.blackboard_post(
+            OWNER_A,
+            "general_state",
+            "key_x",
+            json!({"val": "general"}),
+            "agent",
+        )
+        .await
+        .expect("post 2");
 
-        let wm = sub.blackboard_read_key(OWNER_A, "_lifecycle_watermark", "key_x").await.expect("r1").unwrap();
-        let gn = sub.blackboard_read_key(OWNER_A, "general_state", "key_x").await.expect("r2").unwrap();
+        let wm = sub
+            .blackboard_read_key(OWNER_A, "_lifecycle_watermark", "key_x")
+            .await
+            .expect("r1")
+            .unwrap();
+        let gn = sub
+            .blackboard_read_key(OWNER_A, "general_state", "key_x")
+            .await
+            .expect("r2")
+            .unwrap();
 
         assert_eq!(wm.payload.unwrap()["val"], "watermark");
         assert_eq!(gn.payload.unwrap()["val"], "general");
@@ -631,12 +738,24 @@ fn test_f7_blackboard_section_partitioning() {
 fn test_f7_blackboard_tenancy_isolation() {
     run_test(|| async {
         let sub = fresh_substrate().await;
-        sub.blackboard_post(OWNER_A, "_lifecycle_watermark", "status", json!({ "secret": "alpha" }), "agent")
-            .await
-            .expect("post");
+        sub.blackboard_post(
+            OWNER_A,
+            "_lifecycle_watermark",
+            "status",
+            json!({ "secret": "alpha" }),
+            "agent",
+        )
+        .await
+        .expect("post");
 
-        let read_b = sub.blackboard_read_key(OWNER_B, "_lifecycle_watermark", "status").await.expect("read b");
-        assert!(read_b.is_none(), "Owner B must not see Owner A's blackboard entries");
+        let read_b = sub
+            .blackboard_read_key(OWNER_B, "_lifecycle_watermark", "status")
+            .await
+            .expect("read b");
+        assert!(
+            read_b.is_none(),
+            "Owner B must not see Owner A's blackboard entries"
+        );
     });
 }
 
@@ -644,12 +763,22 @@ fn test_f7_blackboard_tenancy_isolation() {
 fn test_f7_blackboard_list_scoped_to_section() {
     run_test(|| async {
         let sub = fresh_substrate().await;
-        sub.blackboard_post(OWNER_A, "metrics", "cpu", json!({"v": 42}), "agent").await.unwrap();
-        sub.blackboard_post(OWNER_A, "metrics", "ram", json!({"v": 84}), "agent").await.unwrap();
-        sub.blackboard_post(OWNER_A, "other_section", "disk", json!({"v": 10}), "agent").await.unwrap();
+        sub.blackboard_post(OWNER_A, "metrics", "cpu", json!({"v": 42}), "agent")
+            .await
+            .unwrap();
+        sub.blackboard_post(OWNER_A, "metrics", "ram", json!({"v": 84}), "agent")
+            .await
+            .unwrap();
+        sub.blackboard_post(OWNER_A, "other_section", "disk", json!({"v": 10}), "agent")
+            .await
+            .unwrap();
 
         let list = sub.blackboard_read(OWNER_A, "metrics").await.expect("list");
-        assert_eq!(list.len(), 2, "Only entries in 'metrics' section must be returned");
+        assert_eq!(
+            list.len(),
+            2,
+            "Only entries in 'metrics' section must be returned"
+        );
     });
 }
 
@@ -664,7 +793,11 @@ fn test_tier2_zero_confidence_boundary() {
         let mut req = RememberRequest::new(OWNER_A, "Zero confidence rumor");
         req.confidence = 0.0;
         let id = sub.remember(&req).await.expect("zero confidence write");
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("some");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("some");
         assert_eq!(rec.category, "uncertainty");
         assert_eq!(rec.state, "uncertain");
     });
@@ -710,7 +843,11 @@ fn test_tier2_large_content_payload() {
         let mut req = RememberRequest::new(OWNER_A, &large_string);
         req.confidence = 0.8;
         let id = sub.remember(&req).await.expect("large payload write");
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("large");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("large");
         assert_eq!(rec.content.len(), 256 * 1024);
     });
 }
@@ -724,7 +861,11 @@ fn test_tier2_special_meta_characters_and_escaping() {
         req.about = Some("special_escaping".to_string());
 
         let id = sub.remember(&req).await.expect("special chars write");
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("special");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("special");
         assert_eq!(rec.content, special_content);
     });
 }
@@ -741,7 +882,11 @@ fn test_tier2_far_future_and_past_timestamps() {
         req.valid_until = Some(future.to_string());
 
         let id = sub.remember(&req).await.expect("timestamp write");
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("rec");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("rec");
         assert!(rec.valid_from.is_some());
         assert!(rec.valid_until.is_some());
     });
@@ -763,7 +908,11 @@ fn test_tier2_procedural_outcome_extreme_counters() {
                 .expect("outcome success");
         }
 
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("rec");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("rec");
         assert_eq!(rec.success_count, 10);
         assert_eq!(rec.fail_count, 0);
     });
@@ -785,17 +934,32 @@ fn test_tier2_corroboration_distinct_agent_promotion() {
         sub.corroborate(OWNER_A, &id, "agent_3").await.expect("c3");
 
         // Duplicate agent corroboration does not count as distinct
-        sub.corroborate(OWNER_A, &id, "agent_1").await.expect("c1 dup");
+        sub.corroborate(OWNER_A, &id, "agent_1")
+            .await
+            .expect("c1 dup");
 
         let count = sub.corroboration_count(OWNER_A, &id).await.expect("count");
         assert_eq!(count, 3);
 
         // Threshold = 3 distinct agents promotes to authoritative
-        let promoted = sub.promote_if_corroborated(OWNER_A, &id, 3).await.expect("promote");
-        assert!(promoted, "Must be promoted with 3 distinct corroborating agents");
+        let promoted = sub
+            .promote_if_corroborated(OWNER_A, &id, 3)
+            .await
+            .expect("promote");
+        assert!(
+            promoted,
+            "Must be promoted with 3 distinct corroborating agents"
+        );
 
-        let rec = sub.get_record(OWNER_A, &id).await.expect("get").expect("rec");
-        assert_eq!(rec.pillar, "authoritative", "Pillar must flip to authoritative");
+        let rec = sub
+            .get_record(OWNER_A, &id)
+            .await
+            .expect("get")
+            .expect("rec");
+        assert_eq!(
+            rec.pillar, "authoritative",
+            "Pillar must flip to authoritative"
+        );
     });
 }
 

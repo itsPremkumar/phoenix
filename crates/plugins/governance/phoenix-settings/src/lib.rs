@@ -145,7 +145,10 @@ impl SettingsService {
             key: schema.namespace.clone(),
             reason,
         })?;
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if entries.contains_key(&schema.namespace) {
             return Err(SettingsError::DuplicateNamespace(schema.namespace));
         }
@@ -162,8 +165,15 @@ impl SettingsService {
     }
 
     /// Set the composition layer for one namespace.
-    pub fn set_base(&self, namespace: &str, values: &Map<String, Value>) -> Result<(), SettingsError> {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+    pub fn set_base(
+        &self,
+        namespace: &str,
+        values: &Map<String, Value>,
+    ) -> Result<(), SettingsError> {
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(namespace)
             .ok_or_else(|| SettingsError::UnknownNamespace(namespace.to_string()))?;
@@ -175,7 +185,10 @@ impl SettingsService {
 
     /// Resolve one namespace into a form.
     pub fn form(&self, namespace: &str) -> Result<SettingsForm, SettingsError> {
-        let entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get(namespace)
             .ok_or_else(|| SettingsError::UnknownNamespace(namespace.to_string()))?;
@@ -189,7 +202,10 @@ impl SettingsService {
         patch: &Map<String, Value>,
         expected_revision: u64,
     ) -> Result<SettingsForm, SettingsError> {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(namespace)
             .ok_or_else(|| SettingsError::UnknownNamespace(namespace.to_string()))?;
@@ -209,7 +225,10 @@ impl SettingsService {
         values: &Map<String, Value>,
         expected_revision: u64,
     ) -> Result<SettingsForm, SettingsError> {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(namespace)
             .ok_or_else(|| SettingsError::UnknownNamespace(namespace.to_string()))?;
@@ -235,7 +254,10 @@ impl SettingsService {
 
     /// The current revision.
     pub fn revision(&self, namespace: &str) -> Result<u64, SettingsError> {
-        let entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         entries
             .get(namespace)
             .map(|entry| entry.revision)
@@ -318,10 +340,7 @@ fn validate_value(key: &str, kind: &FieldKind, value: &Value) -> Result<(), Stri
                 return Err(format!("{key} must be a string"));
             };
             if !values.iter().any(|allowed| allowed == text) {
-                return Err(format!(
-                    "{key} must be one of {}",
-                    values.join(", ")
-                ));
+                return Err(format!("{key} must be one of {}", values.join(", ")));
             }
             Ok(())
         }
@@ -388,7 +407,9 @@ impl SettingsPlugin {
             "settings.forms".to_string(),
             "settings.revision_guard".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             service: std::sync::Arc::new(SettingsService::new()),
@@ -460,11 +481,17 @@ mod tests {
     #[test]
     fn layers_resolve_default_then_base_then_user() {
         let service = service();
-        assert_eq!(service.form("phoenix.demo").unwrap().values["model"], "default-model");
+        assert_eq!(
+            service.form("phoenix.demo").unwrap().values["model"],
+            "default-model"
+        );
         let mut base = Map::new();
         base.insert("model".into(), json!("base-model"));
         service.set_base("phoenix.demo", &base).unwrap();
-        assert_eq!(service.form("phoenix.demo").unwrap().values["model"], "base-model");
+        assert_eq!(
+            service.form("phoenix.demo").unwrap().values["model"],
+            "base-model"
+        );
         let mut patch = Map::new();
         patch.insert("model".into(), json!("user-model"));
         let form = service.update("phoenix.demo", &patch, 1).unwrap();

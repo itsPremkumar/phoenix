@@ -242,9 +242,7 @@ pub struct WorkspaceDependency {
 ///
 /// Members whose manifest cannot be parsed are reported as an error: a manifest the
 /// gates cannot read is a manifest nobody can build.
-pub fn workspace_members(
-    workspace_manifest: &Path,
-) -> Result<Vec<Member>, GateError> {
+pub fn workspace_members(workspace_manifest: &Path) -> Result<Vec<Member>, GateError> {
     #[derive(Deserialize, Default)]
     struct Raw {
         #[serde(default)]
@@ -259,8 +257,9 @@ pub fn workspace_members(
     let contents = std::fs::read_to_string(workspace_manifest).map_err(|error| {
         GateError::Io(workspace_manifest.display().to_string(), error.to_string())
     })?;
-    let raw: Raw = toml::from_str(&contents)
-        .map_err(|error| GateError::Parse(workspace_manifest.display().to_string(), error.to_string()))?;
+    let raw: Raw = toml::from_str(&contents).map_err(|error| {
+        GateError::Parse(workspace_manifest.display().to_string(), error.to_string())
+    })?;
     let root = workspace_manifest
         .parent()
         .unwrap_or_else(|| Path::new("."));
@@ -309,8 +308,9 @@ pub fn workspace_dependencies(
     let contents = std::fs::read_to_string(workspace_manifest).map_err(|error| {
         GateError::Io(workspace_manifest.display().to_string(), error.to_string())
     })?;
-    let raw: Raw = toml::from_str(&contents)
-        .map_err(|error| GateError::Parse(workspace_manifest.display().to_string(), error.to_string()))?;
+    let raw: Raw = toml::from_str(&contents).map_err(|error| {
+        GateError::Parse(workspace_manifest.display().to_string(), error.to_string())
+    })?;
     let mut dependencies = BTreeMap::new();
     for (key, dependency) in raw.workspace.dependencies {
         let entry = match dependency {
@@ -363,7 +363,10 @@ impl std::fmt::Display for EngineDepViolation {
 ///
 /// The engine features are for hosts and the storage provider itself. Every other
 /// crate must take the trait-only build (`default-features = false`).
-pub fn engine_dep_crates(members: &[Member], workspace: &BTreeMap<String, WorkspaceDependency>) -> BTreeSet<String> {
+pub fn engine_dep_crates(
+    members: &[Member],
+    workspace: &BTreeMap<String, WorkspaceDependency>,
+) -> BTreeSet<String> {
     let workspace_default = workspace
         .get(STORAGE_PROVIDER)
         .and_then(|entry| entry.default_features);
@@ -432,22 +435,17 @@ impl std::fmt::Display for SurrealFileViolation {
 /// query strings are reached through `.query(`, so bare SQL words are not patterns of
 /// their own: they would flag every comment that says "select" in capitals.
 pub fn surreal_patterns() -> Vec<Regex> {
-    [
-        r"\.query\(",
-        r"surrealdb::",
-        r"DEFINE TABLE",
-        r"RELATE ",
-    ]
-    .iter()
-    .map(|pattern| Regex::new(pattern).expect("the SurrealQL pattern is valid"))
-    .collect()
+    [r"\.query\(", r"surrealdb::", r"DEFINE TABLE", r"RELATE "]
+        .iter()
+        .map(|pattern| Regex::new(pattern).expect("the SurrealQL pattern is valid"))
+        .collect()
 }
 
 /// Whether a file's contents touch Surreal.
 pub fn file_touches_surreal(contents: &str, patterns: &[Regex]) -> bool {
-    contents.lines().any(|line| {
-        patterns.iter().any(|pattern| pattern.is_match(line))
-    })
+    contents
+        .lines()
+        .any(|line| patterns.iter().any(|pattern| pattern.is_match(line)))
 }
 
 /// The files per crate that touch Surreal, across the workspace members.
@@ -455,10 +453,7 @@ pub fn file_touches_surreal(contents: &str, patterns: &[Regex]) -> bool {
 /// The storage provider itself is exempt: it is where Surreal code is *supposed* to
 /// live. Files are recorded relative to the member's own directory. The repository
 /// root is passed explicitly, so the gate works from any working directory.
-pub fn surreal_files(
-    repo_root: &Path,
-    members: &[Member],
-) -> BTreeMap<String, BTreeSet<String>> {
+pub fn surreal_files(repo_root: &Path, members: &[Member]) -> BTreeMap<String, BTreeSet<String>> {
     let patterns = surreal_patterns();
     let mut files: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for member in members {
@@ -489,7 +484,10 @@ pub fn surreal_files(
                     .unwrap_or(path)
                     .to_string_lossy()
                     .replace('\\', "/");
-                files.entry(member.package.clone()).or_default().insert(relative);
+                files
+                    .entry(member.package.clone())
+                    .or_default()
+                    .insert(relative);
             }
         }
     }
@@ -572,10 +570,7 @@ pub fn source_uses_crate(contents: &str, lib: &str) -> bool {
 ///
 /// Normal dependencies are used by `src`; dev dependencies may also be used by
 /// `tests`, `benches` and `examples`; build dependencies by `build.rs`.
-fn file_in_dependency_scope(
-    relative_path: &str,
-    section: DependencySection,
-) -> bool {
+fn file_in_dependency_scope(relative_path: &str, section: DependencySection) -> bool {
     match section {
         DependencySection::Normal => relative_path.starts_with("src/"),
         DependencySection::Dev => {
@@ -736,7 +731,9 @@ pub fn surrealdb_requirements(
             let requirement = if spec.workspace {
                 workspace_requirement.clone()
             } else {
-                spec.version.clone().unwrap_or_else(|| "unpinned".to_string())
+                spec.version
+                    .clone()
+                    .unwrap_or_else(|| "unpinned".to_string())
             };
             requirements
                 .entry(requirement)
@@ -946,17 +943,37 @@ aliased = { package = \"phoenix-core\", workspace = true }
 
     #[test]
     fn dependency_scope_separates_src_from_tests() {
-        assert!(file_in_dependency_scope("src/lib.rs", DependencySection::Normal));
-        assert!(!file_in_dependency_scope("tests/gates.rs", DependencySection::Normal));
-        assert!(file_in_dependency_scope("tests/gates.rs", DependencySection::Dev));
-        assert!(file_in_dependency_scope("src/lib.rs", DependencySection::Dev));
-        assert!(file_in_dependency_scope("build.rs", DependencySection::Build));
-        assert!(!file_in_dependency_scope("src/lib.rs", DependencySection::Build));
+        assert!(file_in_dependency_scope(
+            "src/lib.rs",
+            DependencySection::Normal
+        ));
+        assert!(!file_in_dependency_scope(
+            "tests/gates.rs",
+            DependencySection::Normal
+        ));
+        assert!(file_in_dependency_scope(
+            "tests/gates.rs",
+            DependencySection::Dev
+        ));
+        assert!(file_in_dependency_scope(
+            "src/lib.rs",
+            DependencySection::Dev
+        ));
+        assert!(file_in_dependency_scope(
+            "build.rs",
+            DependencySection::Build
+        ));
+        assert!(!file_in_dependency_scope(
+            "src/lib.rs",
+            DependencySection::Build
+        ));
     }
 
     // -- G2 -----------------------------------------------------------------
 
-    fn workspace_with_storage(default_features: Option<bool>) -> BTreeMap<String, WorkspaceDependency> {
+    fn workspace_with_storage(
+        default_features: Option<bool>,
+    ) -> BTreeMap<String, WorkspaceDependency> {
         BTreeMap::from([(
             STORAGE_PROVIDER.to_string(),
             WorkspaceDependency {
@@ -1030,9 +1047,18 @@ phoenix-storage-surrealdb = { workspace = true, default-features = false, featur
     #[test]
     fn a_file_with_a_surreal_pattern_is_matched() {
         let patterns = surreal_patterns();
-        assert!(file_touches_surreal("let result = db.query(sql);", &patterns));
-        assert!(file_touches_surreal("surrealdb::engine::any::connect", &patterns));
-        assert!(file_touches_surreal("DEFINE TABLE user SCHEMALESS;", &patterns));
+        assert!(file_touches_surreal(
+            "let result = db.query(sql);",
+            &patterns
+        ));
+        assert!(file_touches_surreal(
+            "surrealdb::engine::any::connect",
+            &patterns
+        ));
+        assert!(file_touches_surreal(
+            "DEFINE TABLE user SCHEMALESS;",
+            &patterns
+        ));
         assert!(file_touches_surreal("RELATE user->owns->task;", &patterns));
     }
 
@@ -1147,7 +1173,10 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
             },
         )]);
         let requirements = surrealdb_requirements(&members, &workspace);
-        assert_eq!(requirements["=4.0.0"], BTreeSet::from(["workspace".to_string()]));
+        assert_eq!(
+            requirements["=4.0.0"],
+            BTreeSet::from(["workspace".to_string()])
+        );
         assert_eq!(
             requirements["3.3.4"],
             BTreeSet::from(["phoenix-member".to_string()])
@@ -1167,10 +1196,7 @@ surrealdb = { version = \"3.3.4\", optional = true, default-features = false }
                 "=4.0.0".to_string(),
                 BTreeSet::from(["workspace".to_string()]),
             ),
-            (
-                "2".to_string(),
-                BTreeSet::from(["phoenix-new".to_string()]),
-            ),
+            ("2".to_string(), BTreeSet::from(["phoenix-new".to_string()])),
         ]);
         let found = surreal_version_findings(&baseline, &current);
         assert_eq!(found.len(), 1);

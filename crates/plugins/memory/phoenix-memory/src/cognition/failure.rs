@@ -8,8 +8,8 @@
 use phoenix_core::{PhoenixError, Result};
 
 use crate::{
-    HybridHit, HybridRetriever, MemoryItem, MemoryService, MemoryType, MemoryWrite,
-    Provenance, ProvenanceSource, RetrievalOptions,
+    HybridHit, HybridRetriever, MemoryItem, MemoryService, MemoryType, MemoryWrite, Provenance,
+    ProvenanceSource, RetrievalOptions,
 };
 
 const MAX_OPERATION_BYTES: usize = 256;
@@ -72,7 +72,11 @@ impl FailureRecoveryService {
         );
         let mut write = MemoryWrite::new(MemoryType::Event, content)
             .in_scope(scope.trim())
-            .with_summary(format!("{}: {}", operation.trim(), if recovered { "recovered" } else { "unresolved" }));
+            .with_summary(format!(
+                "{}: {}",
+                operation.trim(),
+                if recovered { "recovered" } else { "unresolved" }
+            ));
         write.source_kind = Some("execution_failure".into());
         write.source_ref = Some(run_ref.trim().into());
         write.tags = vec![
@@ -82,19 +86,13 @@ impl FailureRecoveryService {
         ];
         write.confidence = Some(if recovered { 0.8 } else { 0.55 });
         write.importance = Some(0.85);
-        write.provenance = Provenance::single(
-            ProvenanceSource::new("run").with_reference(run_ref.trim()),
-        );
+        write.provenance =
+            Provenance::single(ProvenanceSource::new("run").with_reference(run_ref.trim()));
         self.memory.write(write).await
     }
 
     /// Recall only failure/recovery events from the caller's authorized scope.
-    pub async fn recall(
-        &self,
-        query: &str,
-        scope: &str,
-        limit: usize,
-    ) -> Result<Vec<HybridHit>> {
+    pub async fn recall(&self, query: &str, scope: &str, limit: usize) -> Result<Vec<HybridHit>> {
         validate_text("query", query, 512)?;
         validate_text("scope", scope, 256)?;
         let options = RetrievalOptions {
@@ -122,7 +120,9 @@ impl FailureRecoveryService {
 fn validate_text(field: &str, value: &str, max_bytes: usize) -> Result<()> {
     let value = value.trim();
     if value.is_empty() {
-        return Err(PhoenixError::Invalid(format!("failure memory {field} cannot be empty")));
+        return Err(PhoenixError::Invalid(format!(
+            "failure memory {field} cannot be empty"
+        )));
     }
     if value.len() > max_bytes {
         return Err(PhoenixError::Invalid(format!(
@@ -146,7 +146,8 @@ mod tests {
     async fn records_and_recalls_a_failure_outcome_in_the_shared_store() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("failure-memory.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("failure-memory.db"))
+                .unwrap(),
         );
         let service = FailureRecoveryService::new(MemoryService::new(store));
         let item = service
@@ -163,13 +164,21 @@ mod tests {
         assert_eq!(item.memory_type, MemoryType::Event);
         assert_eq!(item.source_ref.as_deref(), Some("run-42"));
         assert!(item.tags.iter().any(|tag| tag == "recovered"));
-        let hits = service.recall("branch behind rebase", "workspace", 5).await.unwrap();
+        let hits = service
+            .recall("branch behind rebase", "workspace", 5)
+            .await
+            .unwrap();
         assert!(hits.iter().any(|hit| hit.item.id == item.id));
     }
 
     #[test]
     fn rejects_empty_or_unbounded_inputs() {
         assert!(validate_text("operation", "  ", MAX_OPERATION_BYTES).is_err());
-        assert!(validate_text("summary", &"x".repeat(MAX_SUMMARY_BYTES + 1), MAX_SUMMARY_BYTES).is_err());
+        assert!(validate_text(
+            "summary",
+            &"x".repeat(MAX_SUMMARY_BYTES + 1),
+            MAX_SUMMARY_BYTES
+        )
+        .is_err());
     }
 }

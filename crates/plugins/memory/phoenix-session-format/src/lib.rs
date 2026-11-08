@@ -206,8 +206,8 @@ pub struct DecodedSession {
 
 /// Decode one JSON document, migrating it to the current generation.
 pub fn decode(document: &str) -> Result<DecodedSession, FormatError> {
-    let value: Value =
-        serde_json::from_str(document).map_err(|error| FormatError::Malformed(error.to_string()))?;
+    let value: Value = serde_json::from_str(document)
+        .map_err(|error| FormatError::Malformed(error.to_string()))?;
     let version = value
         .get("format_version")
         .and_then(Value::as_u64)
@@ -224,10 +224,7 @@ pub fn decode(document: &str) -> Result<DecodedSession, FormatError> {
     let mut from = version;
     while from < CURRENT_FORMAT_VERSION {
         current = migrate(from, current)?;
-        migrations.push(MigrationStep {
-            from,
-            to: from + 1,
-        });
+        migrations.push(MigrationStep { from, to: from + 1 });
         from += 1;
     }
     let mut document: SessionDocument = serde_json::from_value(current)
@@ -365,7 +362,9 @@ impl SessionFormatPlugin {
             "session.format.versioned".to_string(),
             "session.format.migrations".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self { manifest }
     }
 }
@@ -386,7 +385,11 @@ impl PhoenixPlugin for SessionFormatPlugin {
         context
             .register_service(SESSION_FORMAT_SERVICE, std::sync::Arc::new(SessionFormat))
             .map_err(|error| error.to_string())?;
-        tracing::info!(plugin = Self::ID, generation = CURRENT_FORMAT_VERSION, "session format mounted");
+        tracing::info!(
+            plugin = Self::ID,
+            generation = CURRENT_FORMAT_VERSION,
+            "session format mounted"
+        );
         Ok(())
     }
 }
@@ -450,7 +453,8 @@ mod tests {
 
     #[test]
     fn a_future_generation_is_refused() {
-        let future = serde_json::json!({"format_version": 9, "header": {"session_id": "x"}}).to_string();
+        let future =
+            serde_json::json!({"format_version": 9, "header": {"session_id": "x"}}).to_string();
         assert!(matches!(
             decode(&future),
             Err(FormatError::FutureVersion { found: 9, .. })
@@ -464,7 +468,10 @@ mod tests {
             header: SessionHeader::default(),
             records: Vec::new(),
         };
-        assert!(matches!(encode(&document), Err(FormatError::RefuseDowngrade(1))));
+        assert!(matches!(
+            encode(&document),
+            Err(FormatError::RefuseDowngrade(1))
+        ));
     }
 
     #[test]
@@ -490,7 +497,10 @@ mod tests {
 
     #[test]
     fn malformed_json_is_reported_not_panicked() {
-        assert!(matches!(decode("{not json"), Err(FormatError::Malformed(_))));
+        assert!(matches!(
+            decode("{not json"),
+            Err(FormatError::Malformed(_))
+        ));
     }
 
     #[tokio::test]

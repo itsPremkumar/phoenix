@@ -14,11 +14,19 @@ impl WorktreeManager {
     /// Plan an isolated location without filesystem or Git side effects. The
     /// production host verifies and prepares it after durable assignment admission.
     pub fn planned_worktree_path(&self, ticket_slug: &str) -> Result<PathBuf, String> {
-        if ticket_slug.is_empty() || ticket_slug.len() > 128
-            || !ticket_slug.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')) {
+        if ticket_slug.is_empty()
+            || ticket_slug.len() > 128
+            || !ticket_slug
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+        {
             return Err("worktree slug must be bounded ASCII without path separators".into());
         }
-        let base = if self.base_work_dir.is_absolute() { self.base_work_dir.clone() } else { self.repo_root.join(&self.base_work_dir) };
+        let base = if self.base_work_dir.is_absolute() {
+            self.base_work_dir.clone()
+        } else {
+            self.repo_root.join(&self.base_work_dir)
+        };
         Ok(base.join(ticket_slug))
     }
 

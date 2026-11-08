@@ -88,12 +88,11 @@ const PHRASE_STOPWORDS: &[&str] = &[
     "before", "being", "both", "but", "can", "could", "did", "does", "done", "down", "each",
     "every", "for", "from", "had", "has", "have", "here", "how", "into", "is", "it", "its",
     "itself", "just", "like", "made", "make", "many", "may", "might", "more", "most", "much",
-    "must", "not", "now", "of", "off", "on", "once", "only", "other", "our", "out", "over",
-    "own", "same", "shall", "should", "so", "some", "such", "than", "that", "the", "their",
-    "them", "then", "there", "these", "they", "this", "those", "through", "too", "under",
-    "until", "up", "use", "used", "using", "very", "was", "way", "we", "well", "were", "what",
-    "when", "where", "which", "while", "who", "whom", "why", "will", "with", "would", "you",
-    "your",
+    "must", "not", "now", "of", "off", "on", "once", "only", "other", "our", "out", "over", "own",
+    "same", "shall", "should", "so", "some", "such", "than", "that", "the", "their", "them",
+    "then", "there", "these", "they", "this", "those", "through", "too", "under", "until", "up",
+    "use", "used", "using", "very", "was", "way", "we", "well", "were", "what", "when", "where",
+    "which", "while", "who", "whom", "why", "will", "with", "would", "you", "your",
 ];
 
 /// Clause connectives that end an object phrase: everything after one belongs to
@@ -165,8 +164,7 @@ pub fn extract_heuristic(text: &str, source_ref: Option<String>) -> Vec<FactInpu
                 (left == &from_name && right == &to_name)
                     || (left == &to_name && right == &from_name)
             });
-            if !duplicated && !from_name.is_empty() && !to_name.is_empty() && from_name != to_name
-            {
+            if !duplicated && !from_name.is_empty() && !to_name.is_empty() && from_name != to_name {
                 facts.push(FactInput {
                     from_name,
                     to_name,
@@ -266,7 +264,9 @@ fn subject_range(raw: &[String], end: usize) -> usize {
 /// Where the object phrase ends: at the first comma or clause connective.
 fn object_range(raw: &[String], lower: &[String], start: usize) -> usize {
     (start..raw.len())
-        .find(|&index| raw[index].ends_with(',') || CLAUSE_CONNECTIVES.contains(&lower[index].as_str()))
+        .find(|&index| {
+            raw[index].ends_with(',') || CLAUSE_CONNECTIVES.contains(&lower[index].as_str())
+        })
         .unwrap_or(raw.len())
 }
 
@@ -669,11 +669,9 @@ mod tests {
         assert_eq!(facts[4].kind, FactKind::Owns);
         assert_eq!(facts[4].to_name, "build pipeline");
         assert!(facts.iter().all(|fact| fact.t_valid.is_none()));
-        assert!(
-            facts
-                .iter()
-                .all(|fact| fact.source_refs == vec!["turn-1".to_string()])
-        );
+        assert!(facts
+            .iter()
+            .all(|fact| fact.source_refs == vec!["turn-1".to_string()]));
     }
 
     #[test]

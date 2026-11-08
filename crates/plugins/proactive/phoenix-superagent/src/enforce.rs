@@ -597,26 +597,59 @@ impl phoenix_plugin_sdk::PhoenixTool for CapabilityCheckedTool {
     fn spec(&self) -> phoenix_core::ToolSpec {
         self.tool.spec()
     }
-    async fn execute_with_context(&self, arguments: &serde_json::Value, context: &phoenix_plugin_sdk::PhoenixToolContext) -> phoenix_core::ToolOutput {
+    async fn execute_with_context(
+        &self,
+        arguments: &serde_json::Value,
+        context: &phoenix_plugin_sdk::PhoenixToolContext,
+    ) -> phoenix_core::ToolOutput {
         if context.owner_id.as_deref() != Some(self.repo.scope().owner_id.as_str()) {
-            return phoenix_core::ToolOutput::error("Superagent caller does not own this repository scope");
+            return phoenix_core::ToolOutput::error(
+                "Superagent caller does not own this repository scope",
+            );
         }
-        if context.scope_id.as_deref().is_some_and(|scope| scope != self.repo.scope_id()) {
-            return phoenix_core::ToolOutput::error("Superagent caller has a different host-selected project scope");
+        if context
+            .scope_id
+            .as_deref()
+            .is_some_and(|scope| scope != self.repo.scope_id())
+        {
+            return phoenix_core::ToolOutput::error(
+                "Superagent caller has a different host-selected project scope",
+            );
         }
         if self.spec().name.starts_with("superagent_worker_") {
             let binding = match self.repo.runtime_binding_for_context(context).await {
                 Ok(Some(binding)) => binding,
-                Ok(None) => return phoenix_core::ToolOutput::error("worker tool requires a trusted assignment/session/run binding"),
+                Ok(None) => {
+                    return phoenix_core::ToolOutput::error(
+                        "worker tool requires a trusted assignment/session/run binding",
+                    )
+                }
                 Err(error) => return phoenix_core::ToolOutput::error(error),
             };
-            if arguments.get("ticket_id").and_then(serde_json::Value::as_str) != Some(binding.ticket_id.as_str())
-                || arguments.get("assignment_id").and_then(serde_json::Value::as_str).is_some_and(|id| id != binding.assignment_id) {
-                return phoenix_core::ToolOutput::error("worker tool cannot act for another ticket or assignment");
+            if arguments
+                .get("ticket_id")
+                .and_then(serde_json::Value::as_str)
+                != Some(binding.ticket_id.as_str())
+                || arguments
+                    .get("assignment_id")
+                    .and_then(serde_json::Value::as_str)
+                    .is_some_and(|id| id != binding.assignment_id)
+            {
+                return phoenix_core::ToolOutput::error(
+                    "worker tool cannot act for another ticket or assignment",
+                );
             }
-            match self.repo.get_active_assignment_for_ticket(&binding.ticket_id).await {
-                Ok(Some(assignment)) if assignment.id == binding.assignment_id => {},
-                Ok(_) => return phoenix_core::ToolOutput::error("worker assignment has ended or been superseded"),
+            match self
+                .repo
+                .get_active_assignment_for_ticket(&binding.ticket_id)
+                .await
+            {
+                Ok(Some(assignment)) if assignment.id == binding.assignment_id => {}
+                Ok(_) => {
+                    return phoenix_core::ToolOutput::error(
+                        "worker assignment has ended or been superseded",
+                    )
+                }
                 Err(error) => return phoenix_core::ToolOutput::error(error),
             }
         }

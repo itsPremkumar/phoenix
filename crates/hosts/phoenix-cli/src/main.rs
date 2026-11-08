@@ -4,8 +4,8 @@
 //! runs a single non-interactive turn against the same persisted run lifecycle.
 
 pub(crate) mod cli;
-pub mod commands;
 pub mod cognitive;
+pub mod commands;
 pub mod config;
 pub mod governance;
 pub mod ops;

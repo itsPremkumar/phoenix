@@ -3492,20 +3492,17 @@ async fn remote_pair(State(state): State<AppState>, Json(body): Json<Value>) -> 
         // connection strings. Invalid codes continue through the normal invite
         // validator below and retain the existing bounded throttle response.
         if valid_code {
-            let already_consumed = match super::peer_invite::epoch_was_consumed(
-                throttle_ledger.as_ref(),
-                epoch,
-            )
-            .await
-            {
-                Ok(consumed) => consumed,
-                Err(error) => {
-                    tracing::error!(%error, "could not read durable peer invite replay state");
-                    return unavailable(
+            let already_consumed =
+                match super::peer_invite::epoch_was_consumed(throttle_ledger.as_ref(), epoch).await
+                {
+                    Ok(consumed) => consumed,
+                    Err(error) => {
+                        tracing::error!(%error, "could not read durable peer invite replay state");
+                        return unavailable(
                         "the durable peer invite replay guard is unavailable; pairing was refused",
                     );
-                }
-            };
+                    }
+                };
             let invite_is_current = active_invite.as_ref().is_some_and(|invite| {
                 invite.state == "open"
                     && chrono::DateTime::parse_from_rfc3339(&invite.expires_at)

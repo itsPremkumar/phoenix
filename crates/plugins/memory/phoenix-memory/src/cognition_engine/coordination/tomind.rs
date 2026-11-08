@@ -41,8 +41,11 @@ pub async fn record(
     observer_agent: &str,
     interaction: &Interaction<'_>,
 ) -> CognitionResult<AgentModel> {
-    let mut model = repo.upsert_agent_model(owner, subject_agent, observer_agent).await?;
-    model.trust = (model.trust * TRUST_PREVIOUS_WEIGHT + trust_signal(interaction.ok) * (1.0 - TRUST_PREVIOUS_WEIGHT))
+    let mut model = repo
+        .upsert_agent_model(owner, subject_agent, observer_agent)
+        .await?;
+    model.trust = (model.trust * TRUST_PREVIOUS_WEIGHT
+        + trust_signal(interaction.ok) * (1.0 - TRUST_PREVIOUS_WEIGHT))
         .clamp(0.0, 1.0);
     if let Some(tag) = interaction.skill_tag {
         let tag = tag.trim().to_lowercase();
@@ -80,7 +83,8 @@ pub async fn model_of(
     subject_agent: &str,
     observer_agent: &str,
 ) -> CognitionResult<AgentModel> {
-    repo.upsert_agent_model(owner, subject_agent, observer_agent).await
+    repo.upsert_agent_model(owner, subject_agent, observer_agent)
+        .await
 }
 
 /// The observer's models, most-trusted first — the routing table.
@@ -123,15 +127,18 @@ mod tests {
     fn trust_moves_toward_the_outcome_not_to_it() {
         // From the 0.5 start, one success lands at 0.6, not 1.0 — the EMA is the
         // point: a single lucky interaction does not make a reputation.
-        let after_one = 0.5 * TRUST_PREVIOUS_WEIGHT + trust_signal(true) * (1.0 - TRUST_PREVIOUS_WEIGHT);
+        let after_one =
+            0.5 * TRUST_PREVIOUS_WEIGHT + trust_signal(true) * (1.0 - TRUST_PREVIOUS_WEIGHT);
         assert!((after_one - 0.6).abs() < 1e-9);
-        let after_two = after_one * TRUST_PREVIOUS_WEIGHT + trust_signal(true) * (1.0 - TRUST_PREVIOUS_WEIGHT);
+        let after_two =
+            after_one * TRUST_PREVIOUS_WEIGHT + trust_signal(true) * (1.0 - TRUST_PREVIOUS_WEIGHT);
         assert!((after_two - 0.68).abs() < 1e-9);
     }
 
     #[test]
     fn failures_pull_trust_down_symmetrically() {
-        let after_one = 0.5 * TRUST_PREVIOUS_WEIGHT + trust_signal(false) * (1.0 - TRUST_PREVIOUS_WEIGHT);
+        let after_one =
+            0.5 * TRUST_PREVIOUS_WEIGHT + trust_signal(false) * (1.0 - TRUST_PREVIOUS_WEIGHT);
         assert!((after_one - 0.4).abs() < 1e-9);
     }
 
@@ -148,7 +155,9 @@ mod tests {
             notes: None,
         };
         let text = render(&[model], 4096);
-        assert!(text.contains("- bot-db (trust 0.72, 9 collaborations; skills: surrealdb, migrations)"));
+        assert!(
+            text.contains("- bot-db (trust 0.72, 9 collaborations; skills: surrealdb, migrations)")
+        );
     }
 
     #[test]

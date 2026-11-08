@@ -169,7 +169,10 @@ impl AgentCatalog {
 
     /// Change a child's state.
     pub fn set_status(&self, id: &str, status: AgentStatus) -> Result<AgentRecord, ControlError> {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(id)
             .ok_or_else(|| ControlError::Unknown(id.to_string()))?;
@@ -183,7 +186,10 @@ impl AgentCatalog {
 
     /// One child.
     pub fn record(&self, id: &str) -> Result<AgentRecord, ControlError> {
-        let entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         entries
             .get(id)
             .map(|entry| entry.record.clone())
@@ -192,7 +198,10 @@ impl AgentCatalog {
 
     /// Children of one parent, or the roots when parent is None.
     pub fn children(&self, parent: Option<&str>) -> Vec<AgentRecord> {
-        let entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut records: Vec<AgentRecord> = entries
             .values()
             .filter(|entry| entry.record.parent.as_deref() == parent)
@@ -204,7 +213,10 @@ impl AgentCatalog {
 
     /// Every descendant of one child, breadth first.
     pub fn descendants(&self, id: &str) -> Vec<AgentRecord> {
-        let entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut out = Vec::new();
         let mut frontier = vec![id.to_string()];
         while let Some(current) = frontier.pop() {
@@ -223,7 +235,10 @@ impl AgentCatalog {
         if text.trim().is_empty() {
             return Err(ControlError::Empty);
         }
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(id)
             .ok_or_else(|| ControlError::Unknown(id.to_string()))?;
@@ -243,7 +258,10 @@ impl AgentCatalog {
 
     /// Drain a child's queued messages.
     pub fn drain(&self, id: &str) -> Result<Vec<AgentMessage>, ControlError> {
-        let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
+        let mut entries = self
+            .entries
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let entry = entries
             .get_mut(id)
             .ok_or_else(|| ControlError::Unknown(id.to_string()))?;
@@ -313,10 +331,14 @@ impl PhoenixTool for ListAgentsTool {
         for agent in &agents {
             content.push_str(&format!(
                 "\n- {} [{}] {} ({} queued)",
-                agent.id, agent.label, agent.status_word(), agent.queued_messages
+                agent.id,
+                agent.label,
+                agent.status_word(),
+                agent.queued_messages
             ));
         }
-        ToolOutput::ok(content).with_structured(serde_json::to_value(&agents).unwrap_or(Value::Null))
+        ToolOutput::ok(content)
+            .with_structured(serde_json::to_value(&agents).unwrap_or(Value::Null))
     }
 }
 
@@ -502,13 +524,19 @@ impl PhoenixPlugin for SubagentControlPlugin {
             .register_service(CATALOG_SERVICE, self.catalog.clone())
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(ListAgentsTool::new(self.catalog.clone())))
+            .register_tool(std::sync::Arc::new(ListAgentsTool::new(
+                self.catalog.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(SendMessageTool::new(self.catalog.clone())))
+            .register_tool(std::sync::Arc::new(SendMessageTool::new(
+                self.catalog.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(InterruptAgentTool::new(self.catalog.clone())))
+            .register_tool(std::sync::Arc::new(InterruptAgentTool::new(
+                self.catalog.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -526,7 +554,10 @@ mod tests {
         assert_eq!(catalog.children(None).len(), 1);
         assert_eq!(catalog.children(Some(root.as_str())).len(), 1);
         assert_eq!(catalog.descendants(root.as_str()).len(), 1);
-        assert_eq!(catalog.children(Some(root.as_str()))[0].id, child.to_string());
+        assert_eq!(
+            catalog.children(Some(root.as_str()))[0].id,
+            child.to_string()
+        );
     }
 
     #[test]
@@ -545,7 +576,9 @@ mod tests {
     fn a_stopped_agent_refuses_messages_and_status_changes() {
         let catalog = AgentCatalog::new();
         let agent = catalog.register("worker", None);
-        catalog.set_status(agent.as_str(), AgentStatus::Stopped).unwrap();
+        catalog
+            .set_status(agent.as_str(), AgentStatus::Stopped)
+            .unwrap();
         assert!(matches!(
             catalog.send(agent.as_str(), None, "x"),
             Err(ControlError::Stopped(_))

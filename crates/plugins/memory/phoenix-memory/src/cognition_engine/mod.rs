@@ -81,22 +81,23 @@ pub mod metamemory;
 pub mod os;
 #[path = "plugins/plugin.rs"]
 pub mod plugin;
-#[path = "maintenance/profiles.rs"]
-pub mod profiles;
 #[path = "operations/portable.rs"]
 pub mod portable;
+#[path = "maintenance/profiles.rs"]
+pub mod profiles;
 #[path = "maintenance/prospective.rs"]
 pub mod prospective;
 #[path = "maintenance/reflection.rs"]
 pub mod reflection;
 #[path = "storage/repo.rs"]
 pub mod repo;
-#[path = "maintenance/skills.rs"]
-pub mod skills;
+pub mod router;
 #[path = "agent_state/sensory.rs"]
 pub mod sensory;
 #[path = "core/service.rs"]
 pub mod service;
+#[path = "maintenance/skills.rs"]
+pub mod skills;
 #[path = "retrieval/stream.rs"]
 pub mod stream;
 #[path = "coordination/tomind.rs"]
@@ -109,10 +110,7 @@ pub mod types;
 pub mod working;
 #[path = "retrieval/zettel.rs"]
 pub mod zettel;
-pub mod router;
 
-pub use router::create_router;
-pub use repo::CognitionRepo;
 pub use crate::MemoryType;
 pub use plugin::{
     CognitionAffectCapability, CognitionBanditCapability, CognitionBlackboardCapability,
@@ -125,5 +123,7 @@ pub use plugin::{
     CognitionSearchCapability, CognitionSkillsCapability, CognitionToMindCapability,
     CognitionToolsCapability, CognitionWorkingCapability, CognitionZettelCapability,
 };
+pub use repo::CognitionRepo;
+pub use router::create_router;
 pub use service::{service_from_config, CognitionService};
 pub use types::*;

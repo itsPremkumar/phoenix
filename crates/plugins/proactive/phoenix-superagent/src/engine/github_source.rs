@@ -1689,7 +1689,10 @@ mod tests {
         let source = source(transport);
 
         let result = source.poll(&PollCtx { cursor: None }).await;
-        let error = result.poll_error.clone().expect("the failed step is recorded");
+        let error = result
+            .poll_error
+            .clone()
+            .expect("the failed step is recorded");
         assert!(
             error.contains("pull_reviews 9"),
             "the first failing step is recorded: {error}"

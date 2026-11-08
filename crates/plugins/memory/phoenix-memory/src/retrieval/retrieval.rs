@@ -149,7 +149,8 @@ pub struct HashingEmbedder {
 
 impl HashingEmbedder {
     /// The default number of dimensions.
-    pub const DEFAULT_DIMENSIONS: usize = phoenix_storage_surrealdb::support::HashingEmbedding::DEFAULT_DIMENSIONS;
+    pub const DEFAULT_DIMENSIONS: usize =
+        phoenix_storage_surrealdb::support::HashingEmbedding::DEFAULT_DIMENSIONS;
 
     pub fn new(dimensions: usize) -> Self {
         HashingEmbedder {
@@ -176,7 +177,9 @@ impl Default for HashingEmbedder {
 
 #[async_trait]
 impl Embedder for HashingEmbedder {
-    fn is_local_computation(&self) -> bool { true }
+    fn is_local_computation(&self) -> bool {
+        true
+    }
     async fn embed(&self, text: &str) -> Result<Vec<f32>> {
         Ok(self.embed_sync(text))
     }
@@ -220,7 +223,9 @@ pub struct NullEmbedder;
 
 #[async_trait]
 impl Embedder for NullEmbedder {
-    fn is_local_computation(&self) -> bool { true }
+    fn is_local_computation(&self) -> bool {
+        true
+    }
     async fn embed(&self, _text: &str) -> Result<Vec<f32>> {
         Ok(Vec::new())
     }

@@ -58,8 +58,7 @@ fn make_config(dir: &Path) -> SurrealConfig {
 
 /// Helper to generate an RFC3339 timestamp offset by `hours` from the current time.
 fn rfc3339_offset(hours: i64) -> String {
-    (Utc::now() + Duration::hours(hours))
-        .to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
+    (Utc::now() + Duration::hours(hours)).to_rfc3339_opts(chrono::SecondsFormat::Secs, true)
 }
 
 /// Breadth-first traversal of the `linked_to` graph leaving `start_id` under `owner`.
@@ -127,7 +126,10 @@ fn test_surrealkv_restart_durability_across_engine_drops() {
             ep_req.pillar = "experiential".to_string();
             ep_req.confidence = 0.90;
             ep_req.trust = 0.85;
-            let ep_id = substrate.remember(&ep_req).await.expect("remember episodic");
+            let ep_id = substrate
+                .remember(&ep_req)
+                .await
+                .expect("remember episodic");
 
             let mut sem_req = RememberRequest::new(
                 OWNER_A,
@@ -137,7 +139,10 @@ fn test_surrealkv_restart_durability_across_engine_drops() {
             sem_req.pillar = "authoritative".to_string();
             sem_req.confidence = 0.95;
             sem_req.trust = 0.92;
-            let sem_id = substrate.remember(&sem_req).await.expect("remember semantic");
+            let sem_id = substrate
+                .remember(&sem_req)
+                .await
+                .expect("remember semantic");
 
             let mut concept_req = RememberRequest::new(
                 OWNER_A,
@@ -258,13 +263,14 @@ fn test_surrealkv_restart_durability_across_engine_drops() {
             let substrate = MemorySubstrate::new(engine);
 
             // Re-apply SUBSTRATE_SCHEMA to verify DDL idempotency across restarts
-            assert!(!SUBSTRATE_SCHEMA.is_empty(), "SUBSTRATE_SCHEMA must not be empty");
+            assert!(
+                !SUBSTRATE_SCHEMA.is_empty(),
+                "SUBSTRATE_SCHEMA must not be empty"
+            );
             for statement in SUBSTRATE_SCHEMA {
-                substrate
-                    .shared_engine()
-                    .execute(statement)
-                    .await
-                    .expect("direct execution of SUBSTRATE_SCHEMA statement must succeed idempotently");
+                substrate.shared_engine().execute(statement).await.expect(
+                    "direct execution of SUBSTRATE_SCHEMA statement must succeed idempotently",
+                );
             }
             substrate
                 .apply_schema()

@@ -29,9 +29,8 @@ use rmcp::{
 };
 use serde::{Deserialize, Serialize};
 
-use phoenix_storage_surrealdb as storage_backend; use storage_backend::memory_substrate::{
-    MemorySubstrate, RecallQuery, RememberRequest,
-};
+use phoenix_storage_surrealdb as storage_backend;
+use storage_backend::memory_substrate::{MemorySubstrate, RecallQuery, RememberRequest};
 
 fn invalid(message: impl std::fmt::Display) -> ErrorData {
     ErrorData::new(ErrorCode::INVALID_PARAMS, message.to_string(), None)

@@ -86,10 +86,7 @@ impl SensoryBuffer {
             .iter()
             .map(|entry| {
                 let lower = entry.text.to_lowercase();
-                let hits = terms
-                    .iter()
-                    .filter(|term| lower.contains(*term))
-                    .count();
+                let hits = terms.iter().filter(|term| lower.contains(*term)).count();
                 let overlap = if terms.is_empty() {
                     0.0
                 } else {
@@ -114,12 +111,15 @@ impl SensoryBuffer {
     /// Promotion is a hand-off, not a copy. An entry that moved into the working
     /// set no longer competes for attention, which keeps the gate's answer stable
     /// across a turn instead of re-surfacing the same loud tool output every step.
-    pub fn promote(&mut self, query_terms: &[String], top_k: usize, now_ms: i64) -> Vec<SensoryEntry> {
+    pub fn promote(
+        &mut self,
+        query_terms: &[String],
+        top_k: usize,
+        now_ms: i64,
+    ) -> Vec<SensoryEntry> {
         let promoted = self.attend(query_terms, top_k, now_ms);
-        let promoted_ms: std::collections::HashSet<i64> = promoted
-            .iter()
-            .map(|entry| entry.received_at_ms)
-            .collect();
+        let promoted_ms: std::collections::HashSet<i64> =
+            promoted.iter().map(|entry| entry.received_at_ms).collect();
         self.entries
             .retain(|entry| !promoted_ms.contains(&entry.received_at_ms));
         promoted
@@ -179,12 +179,27 @@ mod tests {
     fn attend_prefers_term_overlap_and_recency() {
         let mut buffer = SensoryBuffer::new(8);
         let now = 100_000;
-        buffer.push("rocksdb compaction finished", "tool_output", "t", now - 60_000, 0.2);
+        buffer.push(
+            "rocksdb compaction finished",
+            "tool_output",
+            "t",
+            now - 60_000,
+            0.2,
+        );
         buffer.push("unrelated chatter", "system", "s", now - 1_000, 0.5);
-        buffer.push("rocksdb write amp noted", "tool_output", "t", now - 2_000, 0.5);
+        buffer.push(
+            "rocksdb write amp noted",
+            "tool_output",
+            "t",
+            now - 2_000,
+            0.5,
+        );
         let hits = buffer.attend(&["rocksdb".to_string()], 2, now);
         assert_eq!(hits.len(), 2);
-        assert!(hits[0].text.contains("write amp"), "recent matching entry first");
+        assert!(
+            hits[0].text.contains("write amp"),
+            "recent matching entry first"
+        );
         assert!(hits.iter().all(|e| e.text.contains("rocksdb")));
     }
 

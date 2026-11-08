@@ -46,7 +46,10 @@ fn main() -> ExitCode {
     check_baselines(&root, &members, &workspace)
 }
 
-fn load_baseline<T: serde::de::DeserializeOwned>(path: &std::path::Path, name: &str) -> Result<T, ExitCode> {
+fn load_baseline<T: serde::de::DeserializeOwned>(
+    path: &std::path::Path,
+    name: &str,
+) -> Result<T, ExitCode> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) => {
@@ -58,7 +61,10 @@ fn load_baseline<T: serde::de::DeserializeOwned>(path: &std::path::Path, name: &
         }
     };
     serde_json::from_str(&contents).map_err(|error| {
-        eprintln!("could not parse the {name} baseline at {}: {error}", path.display());
+        eprintln!(
+            "could not parse the {name} baseline at {}: {error}",
+            path.display()
+        );
         ExitCode::from(2)
     })
 }
@@ -97,7 +103,10 @@ fn update_baselines(
     if !write_baseline(&baselines.join("g2-engine-deps.json"), &baseline) {
         return ExitCode::from(2);
     }
-    println!("  G2: {} crates pull in the storage engine", engine_deps.len());
+    println!(
+        "  G2: {} crates pull in the storage engine",
+        engine_deps.len()
+    );
 
     let files = gates::surreal_files(root, members);
     let total: usize = files.values().map(BTreeSet::len).sum();
@@ -144,7 +153,8 @@ fn check_baselines(
     let mut violations: Vec<String> = Vec::new();
 
     let engine_deps = gates::engine_dep_crates(members, workspace);
-    let Ok(baseline) = load_baseline::<EngineDepBaseline>(&baselines.join("g2-engine-deps.json"), "G2")
+    let Ok(baseline) =
+        load_baseline::<EngineDepBaseline>(&baselines.join("g2-engine-deps.json"), "G2")
     else {
         return ExitCode::from(2);
     };
@@ -173,9 +183,10 @@ fn check_baselines(
     }
 
     let requirements = gates::surrealdb_requirements(members, workspace);
-    let Ok(baseline) =
-        load_baseline::<SurrealVersionsBaseline>(&baselines.join("g5-surrealdb-versions.json"), "G5")
-    else {
+    let Ok(baseline) = load_baseline::<SurrealVersionsBaseline>(
+        &baselines.join("g5-surrealdb-versions.json"),
+        "G5",
+    ) else {
         return ExitCode::from(2);
     };
     for finding in gates::surreal_version_findings(&baseline, &requirements) {
@@ -183,7 +194,8 @@ fn check_baselines(
     }
 
     let count = gates::count_compat_shims(&root.join("crates").join("compat"));
-    let Ok(baseline) = load_baseline::<CompatCountBaseline>(&baselines.join("g6-compat-shims.json"), "G6")
+    let Ok(baseline) =
+        load_baseline::<CompatCountBaseline>(&baselines.join("g6-compat-shims.json"), "G6")
     else {
         return ExitCode::from(2);
     };

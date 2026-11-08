@@ -55,9 +55,7 @@ fn default_addressing() -> Addressing {
 ///
 /// (No thread key existed anywhere in the crate when this module was written;
 /// the durable thread record remains [`crate::domain::model::Thread`].)
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize, Default)]
 #[serde(transparent)]
 pub struct ThreadKey(
     /// The stable, source-qualified thread string.
@@ -83,9 +81,7 @@ impl fmt::Display for ThreadKey {
 /// Untrusted blocks render as quoted material and cannot reference tools,
 /// policy, or capabilities — the injection defense is structural, not
 /// prompt-based.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Trust {
     /// Content authored by the team itself (repo surfaces the agent serves).
@@ -264,9 +260,7 @@ pub struct PollResult {
 /// this type crosses config and record boundaries
 /// ([`SourcePolicyPart::allowed`]). Same semantics: identities are never
 /// mapped across sources.
-#[derive(
-    Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(default)]
 pub struct ActorRef {
     /// Stable source-local identifier (GitHub login, chat user id).
@@ -357,9 +351,7 @@ pub trait WorkSource: Send + Sync {
 }
 
 /// Why an [`Outbound`] message exists (plan §5.B reply taxonomy).
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum Purpose {
     /// First-reply acknowledgment ("on it") so a person knows the agent took
@@ -417,9 +409,7 @@ pub struct Outbound {
 }
 
 /// The outcome of one [`WorkChannel::send`].
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum SendResult {
     /// Delivered (or deduplicated: the receipt id was already spent — that is
@@ -559,8 +549,7 @@ mod tests {
             "github:phoenix/phoenix#1234"
         );
         let back: ThreadKey =
-            serde_json::from_value(serde_json::json!("github:phoenix/phoenix#1234"))
-                .unwrap();
+            serde_json::from_value(serde_json::json!("github:phoenix/phoenix#1234")).unwrap();
         assert_eq!(back, key);
     }
 
@@ -632,7 +621,10 @@ mod tests {
 
         let scope = boxed.scope(&serde_json::json!({}));
         assert_eq!(scope.row, "unlisted_addressed");
-        assert_eq!(boxed.thread_of(&result.triggers[0]), ThreadKey("fixed:thread-1".into()));
+        assert_eq!(
+            boxed.thread_of(&result.triggers[0]),
+            ThreadKey("fixed:thread-1".into())
+        );
         assert!(boxed.policy_part().is_some());
         assert!(boxed.environment().is_empty());
     }
@@ -670,7 +662,9 @@ mod tests {
         assert_eq!(msg.ticket_id, None, "missing optional field defaults");
         assert_eq!(boxed.send(&msg).await, SendResult::Sent);
         assert_eq!(
-            boxed.deep_link(&Dest::Thread(ThreadKey("github:phoenix/phoenix#1234".into()))),
+            boxed.deep_link(&Dest::Thread(ThreadKey(
+                "github:phoenix/phoenix#1234".into()
+            ))),
             Some("https://example.test/github:phoenix/phoenix#1234".to_string())
         );
     }

@@ -44,9 +44,10 @@ async fn provisioning_staffs_and_equips_a_company() {
 
     let board = workspace.board(&company.company_id, None).unwrap();
     assert_eq!(board.cards.len(), 6);
-    assert!(board.cards.iter().all(|card| {
-        card.company_id.as_deref() == Some(company.company_id.as_str())
-    }));
+    assert!(board
+        .cards
+        .iter()
+        .all(|card| { card.company_id.as_deref() == Some(company.company_id.as_str()) }));
 
     let rooms = workspace.rooms(&company.company_id).unwrap();
     // three blueprint rooms plus one room per seeded project
@@ -94,7 +95,11 @@ async fn two_companies_cannot_see_each_other() {
 
     let alpha_board = workspace.board(&alpha.company_id, None).unwrap();
     let beta_board = workspace.board(&beta.company_id, None).unwrap();
-    let alpha_cards: Vec<&str> = alpha_board.cards.iter().map(|card| card.id.as_str()).collect();
+    let alpha_cards: Vec<&str> = alpha_board
+        .cards
+        .iter()
+        .map(|card| card.id.as_str())
+        .collect();
     assert!(beta_board
         .cards
         .iter()
@@ -173,7 +178,9 @@ async fn project_views_filter_the_company_board() {
         .provision(request("Alpha Works", "software_agency"))
         .await
         .unwrap();
-    let project = workspace.projects(&company.company_id).unwrap()[0].id.clone();
+    let project = workspace.projects(&company.company_id).unwrap()[0]
+        .id
+        .clone();
     let view = workspace
         .workspace(&company.company_id, Some(&project))
         .await
@@ -221,9 +228,18 @@ async fn messages_append_and_senders_are_checked() {
         .await
         .unwrap();
     let bot = workspace.bots(&company.company_id).unwrap()[0].id.clone();
-    let before = workspace.room(&company.company_id, "general").unwrap().messages.len();
+    let before = workspace
+        .room(&company.company_id, "general")
+        .unwrap()
+        .messages
+        .len();
     workspace
-        .post_message(&company.company_id, "general", &bot, "Standing up the delivery room.")
+        .post_message(
+            &company.company_id,
+            "general",
+            &bot,
+            "Standing up the delivery room.",
+        )
         .unwrap();
     workspace
         .post_message(&company.company_id, "general", HUMAN, "Acknowledged.")
@@ -262,8 +278,12 @@ async fn group_sessions_need_every_turn_before_a_decision() {
         workspace.conclude_session(&session.id, "ship it"),
         Err(WorkspaceError::Invalid(_))
     ));
-    workspace.record_turn(&session.id, "Gate on evidence.").unwrap();
-    workspace.record_turn(&session.id, "Gate on review.").unwrap();
+    workspace
+        .record_turn(&session.id, "Gate on evidence.")
+        .unwrap();
+    workspace
+        .record_turn(&session.id, "Gate on review.")
+        .unwrap();
     let concluded = workspace
         .conclude_session(&session.id, "Ship after review and evidence.")
         .unwrap();
@@ -295,7 +315,10 @@ async fn workspace_view_composes_every_surface() {
         .provision(request("Alpha Works", "software_agency"))
         .await
         .unwrap();
-    let view = workspace.workspace(&company.company_id, None).await.unwrap();
+    let view = workspace
+        .workspace(&company.company_id, None)
+        .await
+        .unwrap();
     assert_eq!(view.company.name, "Alpha Works");
     assert_eq!(view.bots.len(), 6);
     assert_eq!(view.projects.len(), 2);
@@ -322,7 +345,10 @@ async fn projects_can_be_added_after_provisioning() {
             },
         )
         .unwrap();
-    assert_eq!(project.status, phoenix_company_workspace::ProjectStatus::Planned);
+    assert_eq!(
+        project.status,
+        phoenix_company_workspace::ProjectStatus::Planned
+    );
     assert_eq!(workspace.projects(&company.company_id).unwrap().len(), 3);
     let rooms = workspace.rooms(&company.company_id).unwrap();
     assert!(rooms
@@ -335,10 +361,19 @@ async fn every_blueprint_provisions_a_working_company() {
     let workspace = workspace();
     for plan in blueprint::blueprints() {
         let name = format!("Demo {}", plan.key);
-        let company = workspace.provision(request(&name, &plan.key)).await.unwrap();
-        let view = workspace.workspace(&company.company_id, None).await.unwrap();
+        let company = workspace
+            .provision(request(&name, &plan.key))
+            .await
+            .unwrap();
+        let view = workspace
+            .workspace(&company.company_id, None)
+            .await
+            .unwrap();
         assert_eq!(view.bots.len(), blueprint::headcount(&plan));
         assert!(!view.board.cards.is_empty());
-        assert_eq!(view.rooms.len(), plan.rooms.len() + plan.seed_projects.len());
+        assert_eq!(
+            view.rooms.len(),
+            plan.rooms.len() + plan.seed_projects.len()
+        );
     }
 }

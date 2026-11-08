@@ -103,7 +103,10 @@ fn record_key(raw: &str) -> String {
 fn remember_stamps_the_plan_defaults() {
     substrate_test(|| async {
         let substrate = substrate().await;
-        let id = substrate.remember(&request("the deploy window is tuesdays")).await.unwrap();
+        let id = substrate
+            .remember(&request("the deploy window is tuesdays"))
+            .await
+            .unwrap();
 
         let record = substrate
             .get_record(OWNER, &id)
@@ -166,7 +169,10 @@ fn calibration_gate_writes_uncertainty_and_never_overwrites() {
         let mut doubtful = request("maybe the release channel is canary");
         doubtful.confidence = CALIBRATION_FLOOR - 0.05;
         let doubtful_id = substrate.remember(&doubtful).await.unwrap();
-        assert_ne!(belief_id, doubtful_id, "remember never overwrites: fresh ids");
+        assert_ne!(
+            belief_id, doubtful_id,
+            "remember never overwrites: fresh ids"
+        );
 
         let doubtful_record = substrate
             .get_record(OWNER, &doubtful_id)
@@ -193,7 +199,12 @@ fn calibration_gate_writes_uncertainty_and_never_overwrites() {
         at_floor.confidence = CALIBRATION_FLOOR;
         let at_floor_id = substrate.remember(&at_floor).await.unwrap();
         assert_eq!(
-            substrate.get_record(OWNER, &at_floor_id).await.unwrap().unwrap().state,
+            substrate
+                .get_record(OWNER, &at_floor_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
             "active"
         );
     });
@@ -221,7 +232,10 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
             .await
             .unwrap();
 
-        assert_eq!(outcome.mode, phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Uncertainty);
+        assert_eq!(
+            outcome.mode,
+            phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Uncertainty
+        );
         // BOTH assertions stand.
         let existing = substrate
             .get_record(OWNER, &existing_id)
@@ -241,7 +255,9 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
         // A separate uncertainty record links both through `uncertain_about`
         // edges — one edge to each side, `supersedes` unset (a conflict
         // replaces nothing).
-        let uncertainty_id = outcome.uncertainty_record_id.expect("the uncertainty record");
+        let uncertainty_id = outcome
+            .uncertainty_record_id
+            .expect("the uncertainty record");
         let uncertainty = substrate
             .get_record(OWNER, &uncertainty_id)
             .await
@@ -257,7 +273,10 @@ fn reconcile_authoritative_vs_experiential_writes_an_uncertainty_record() {
             .engine()
             .query_with(
                 "SELECT VALUE out FROM $u->uncertain_about;",
-                vec![("u", value(RecordId::new("memory_item", uncertainty_id.clone())))],
+                vec![(
+                    "u",
+                    value(RecordId::new("memory_item", uncertainty_id.clone())),
+                )],
             )
             .await
             .unwrap();
@@ -286,8 +305,14 @@ fn reconcile_same_stream_supersedes() {
         second.confidence = 0.75;
         let outcome = substrate.reconcile(&second, &existing_id).await.unwrap();
 
-        assert_eq!(outcome.mode, phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Superseded);
-        assert_eq!(outcome.superseded_record_id.as_deref(), Some(existing_id.as_str()));
+        assert_eq!(
+            outcome.mode,
+            phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Superseded
+        );
+        assert_eq!(
+            outcome.superseded_record_id.as_deref(),
+            Some(existing_id.as_str())
+        );
         assert!(outcome.uncertainty_record_id.is_none());
 
         // The forward chain on the new record.
@@ -326,7 +351,10 @@ fn reconcile_below_floor_leaves_the_existing_record_alone() {
         whisper.confidence = 0.1;
         let outcome = substrate.reconcile(&whisper, &existing_id).await.unwrap();
 
-        assert_eq!(outcome.mode, phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Gated);
+        assert_eq!(
+            outcome.mode,
+            phoenix_storage_surrealdb::memory_substrate::ReconcileMode::Gated
+        );
         assert!(outcome.uncertainty_record_id.is_none());
         assert!(outcome.superseded_record_id.is_none());
 
@@ -352,7 +380,10 @@ fn supersede_builds_the_chain_and_the_gate_blocks_it() {
         let substrate = substrate().await;
 
         // The chain: new record -> supersedes -> old record, old closed.
-        let old_id = substrate.remember(&request("the quota is 100 requests per minute")).await.unwrap();
+        let old_id = substrate
+            .remember(&request("the quota is 100 requests per minute"))
+            .await
+            .unwrap();
         let replacement = request("the quota is now 200 requests per minute");
         let outcome = substrate.supersede(&old_id, &replacement).await.unwrap();
         assert!(!outcome.gated);
@@ -371,18 +402,31 @@ fn supersede_builds_the_chain_and_the_gate_blocks_it() {
 
         // The gate: a below-floor replacement is written as uncertainty and
         // NOTHING is chained — the old record stays active.
-        let anchor_id = substrate.remember(&request("the retry budget is five per hour")).await.unwrap();
+        let anchor_id = substrate
+            .remember(&request("the retry budget is five per hour"))
+            .await
+            .unwrap();
         let mut weak = request("the retry budget might be four per hour");
         weak.confidence = 0.2;
         let gated = substrate.supersede(&anchor_id, &weak).await.unwrap();
         assert!(gated.gated);
         assert!(!gated.chained);
         assert_eq!(
-            substrate.get_record(OWNER, &anchor_id).await.unwrap().unwrap().state,
+            substrate
+                .get_record(OWNER, &anchor_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
             "active"
         );
         assert_eq!(
-            substrate.get_record(OWNER, &gated.new_record_id).await.unwrap().unwrap().state,
+            substrate
+                .get_record(OWNER, &gated.new_record_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
             "uncertain"
         );
     });
@@ -399,13 +443,25 @@ fn corroborate_writes_separate_provenance_and_promotes() {
 
         // Two agents corroborate; one of them twice. Corroboration writes a
         // SEPARATE provenance record per event — never a merge.
-        let first = substrate.corroborate(OWNER, &target_id, "agent-a").await.unwrap();
-        let second = substrate.corroborate(OWNER, &target_id, "agent-b").await.unwrap();
-        let _third = substrate.corroborate(OWNER, &target_id, "agent-a").await.unwrap();
+        let first = substrate
+            .corroborate(OWNER, &target_id, "agent-a")
+            .await
+            .unwrap();
+        let second = substrate
+            .corroborate(OWNER, &target_id, "agent-b")
+            .await
+            .unwrap();
+        let _third = substrate
+            .corroborate(OWNER, &target_id, "agent-a")
+            .await
+            .unwrap();
         assert_ne!(first, second);
 
         // DISTINCT agents count once each.
-        let count = substrate.corroboration_count(OWNER, &target_id).await.unwrap();
+        let count = substrate
+            .corroboration_count(OWNER, &target_id)
+            .await
+            .unwrap();
         assert_eq!(count, 2);
 
         // The provenance records carry the corroborated content verbatim and
@@ -417,9 +473,16 @@ fn corroborate_writes_separate_provenance_and_promotes() {
 
         // Promotion to `authoritative` happens only when DISTINCT-agent
         // corroboration crosses the threshold.
-        let promoted = substrate.promote_if_corroborated(OWNER, &target_id, 2).await.unwrap();
+        let promoted = substrate
+            .promote_if_corroborated(OWNER, &target_id, 2)
+            .await
+            .unwrap();
         assert!(promoted);
-        let record = substrate.get_record(OWNER, &target_id).await.unwrap().unwrap();
+        let record = substrate
+            .get_record(OWNER, &target_id)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(record.pillar, "authoritative");
 
         // A higher threshold than the distinct count changes nothing.
@@ -439,10 +502,22 @@ fn corroborate_writes_separate_provenance_and_promotes() {
 fn trace_recall_feeds_reinforcement() {
     substrate_test(|| async {
         let substrate = substrate().await;
-        let traced = substrate.remember(&request("the pager rotation is weekly")).await.unwrap();
-        let untraced = substrate.remember(&request("the pager escalation is hourly")).await.unwrap();
+        let traced = substrate
+            .remember(&request("the pager rotation is weekly"))
+            .await
+            .unwrap();
+        let untraced = substrate
+            .remember(&request("the pager escalation is hourly"))
+            .await
+            .unwrap();
 
-        assert_eq!(substrate.reinforcement(OWNER, &traced, "30d").await.unwrap(), 0);
+        assert_eq!(
+            substrate
+                .reinforcement(OWNER, &traced, "30d")
+                .await
+                .unwrap(),
+            0
+        );
 
         let session = substrate
             .trace_recall(OWNER, &traced, Some("session-1"), "who is on call", 0)
@@ -455,9 +530,24 @@ fn trace_recall_feeds_reinforcement() {
 
         // Two traces inside the window; a tight window still counts them (the
         // traces just happened), and the untraced record stays at zero.
-        assert_eq!(substrate.reinforcement(OWNER, &traced, "30d").await.unwrap(), 2);
-        assert_eq!(substrate.reinforcement(OWNER, &traced, "1s").await.unwrap(), 2);
-        assert_eq!(substrate.reinforcement(OWNER, &untraced, "30d").await.unwrap(), 0);
+        assert_eq!(
+            substrate
+                .reinforcement(OWNER, &traced, "30d")
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            substrate.reinforcement(OWNER, &traced, "1s").await.unwrap(),
+            2
+        );
+        assert_eq!(
+            substrate
+                .reinforcement(OWNER, &untraced, "30d")
+                .await
+                .unwrap(),
+            0
+        );
     });
 }
 
@@ -486,7 +576,10 @@ fn forget_soft_deletes_and_recall_excludes() {
             .unwrap();
         assert_eq!(forgotten.state, "forgotten");
         assert!(forgotten.valid_until.is_some());
-        assert_eq!(forgotten.content, "the lighthouse keeper logbook is missing");
+        assert_eq!(
+            forgotten.content,
+            "the lighthouse keeper logbook is missing"
+        );
 
         // The hybrid recall excludes forgotten records.
         let hits = substrate
@@ -519,11 +612,11 @@ fn stale_lists_only_unreinforced_records() {
         // Both are older than a timestamp one hour in the future and neither
         // has been recalled: both are stale.
         let older_than = rfc3339(1);
-        let stale = substrate
-            .stale(OWNER, &older_than, 0)
-            .await
-            .unwrap();
-        let ids: Vec<&str> = stale.iter().map(|record| record.record_id.as_str()).collect();
+        let stale = substrate.stale(OWNER, &older_than, 0).await.unwrap();
+        let ids: Vec<&str> = stale
+            .iter()
+            .map(|record| record.record_id.as_str())
+            .collect();
         assert!(ids.contains(&reinforced_id.as_str()));
         assert!(ids.contains(&stale_id.as_str()));
 
@@ -533,12 +626,15 @@ fn stale_lists_only_unreinforced_records() {
             .trace_recall(OWNER, &reinforced_id, None, "export schedule", 0)
             .await
             .unwrap();
-        let stale = substrate
-            .stale(OWNER, &older_than, 1)
-            .await
-            .unwrap();
-        let ids: Vec<&str> = stale.iter().map(|record| record.record_id.as_str()).collect();
-        assert!(!ids.contains(&reinforced_id.as_str()), "a reinforced record is not stale");
+        let stale = substrate.stale(OWNER, &older_than, 1).await.unwrap();
+        let ids: Vec<&str> = stale
+            .iter()
+            .map(|record| record.record_id.as_str())
+            .collect();
+        assert!(
+            !ids.contains(&reinforced_id.as_str()),
+            "a reinforced record is not stale"
+        );
         assert!(ids.contains(&stale_id.as_str()));
         let stale_record = stale.iter().find(|r| r.record_id == stale_id).unwrap();
         assert_eq!(stale_record.reinforcements, 0);
@@ -573,7 +669,10 @@ fn hybrid_recall_orders_by_similarity_then_text() {
             .unwrap();
         assert!(!hits.is_empty());
         assert_eq!(hits[0].record_id, vector_match);
-        assert!(hits[0].score > 0.7, "a perfect similarity outruns the prior");
+        assert!(
+            hits[0].score > 0.7,
+            "a perfect similarity outruns the prior"
+        );
         assert!(hits.windows(2).all(|pair| pair[0].score >= pair[1].score));
         let hit = &hits[0];
         assert_eq!(hit.pillar, "experiential");
@@ -617,17 +716,32 @@ fn hybrid_recall_excludes_uncertainty_forgotten_and_provenance() {
         substrate.forget(OWNER, &forgotten_id).await.unwrap();
 
         // A corroboration provenance record: evidence, never an assertion.
-        let provenance_id = substrate.corroborate(OWNER, &active_id, "agent-a").await.unwrap();
+        let provenance_id = substrate
+            .corroborate(OWNER, &active_id, "agent-a")
+            .await
+            .unwrap();
 
         let hits = substrate
             .recall_hybrid(&vector_only(content))
             .await
             .unwrap();
         let ids: Vec<&str> = hits.iter().map(|hit| hit.record_id.as_str()).collect();
-        assert!(ids.contains(&active_id.as_str()), "the active belief surfaces");
-        assert!(!ids.contains(&uncertain_id.as_str()), "uncertainty stays hidden by default");
-        assert!(!ids.contains(&forgotten_id.as_str()), "forgotten records stay hidden");
-        assert!(!ids.contains(&provenance_id.as_str()), "provenance is evidence, not a hit");
+        assert!(
+            ids.contains(&active_id.as_str()),
+            "the active belief surfaces"
+        );
+        assert!(
+            !ids.contains(&uncertain_id.as_str()),
+            "uncertainty stays hidden by default"
+        );
+        assert!(
+            !ids.contains(&forgotten_id.as_str()),
+            "forgotten records stay hidden"
+        );
+        assert!(
+            !ids.contains(&provenance_id.as_str()),
+            "provenance is evidence, not a hit"
+        );
 
         // Asked for, uncertainty surfaces (the forgotten record and the
         // provenance row stay hidden: their state/kind filters are absolute).
@@ -672,7 +786,12 @@ fn hybrid_recall_is_scoped_by_owner_workspace_and_project() {
         let hits = substrate.recall_hybrid(&query).await.unwrap();
         let ids: Vec<&str> = hits.iter().map(|hit| hit.record_id.as_str()).collect();
         assert!(ids.contains(&in_scope_id.as_str()));
-        assert_eq!(hits.iter().filter(|hit| hit.text.contains("coolant")).count(), 1);
+        assert_eq!(
+            hits.iter()
+                .filter(|hit| hit.text.contains("coolant"))
+                .count(),
+            1
+        );
 
         // Unscoped on the tenancy axes: every record of the owner, and never
         // the rival owner's.
@@ -718,15 +837,32 @@ fn due_intentions_fire_and_archive() {
 
         // Marking it done archives it (soft transition, never a delete), and
         // it leaves the due list.
-        assert!(substrate.mark_intention_done(OWNER, &overdue_id).await.unwrap());
+        assert!(substrate
+            .mark_intention_done(OWNER, &overdue_id)
+            .await
+            .unwrap());
         assert_eq!(
-            substrate.get_record(OWNER, &overdue_id).await.unwrap().unwrap().state,
+            substrate
+                .get_record(OWNER, &overdue_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
             "archived"
         );
-        assert!(substrate.due_intentions(OWNER, &now).await.unwrap().is_empty());
+        assert!(substrate
+            .due_intentions(OWNER, &now)
+            .await
+            .unwrap()
+            .is_empty());
         // The future intention is untouched.
         assert_eq!(
-            substrate.get_record(OWNER, &upcoming_id).await.unwrap().unwrap().state,
+            substrate
+                .get_record(OWNER, &upcoming_id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
             "active"
         );
     });
@@ -749,19 +885,33 @@ fn due_intentions_derived_then_archived_idempotent() {
         assert_eq!(due[0].id, id);
 
         // 2. Transition to 'derived'
-        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+        assert!(substrate
+            .mark_intention_done_as(OWNER, &id, "derived")
+            .await
+            .unwrap());
         let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
         assert_eq!(record.state, "derived");
         assert_eq!(
-            record.trigger_when.as_ref().and_then(|v| v.get("fired")).and_then(|v| v.as_bool()),
+            record
+                .trigger_when
+                .as_ref()
+                .and_then(|v| v.get("fired"))
+                .and_then(|v| v.as_bool()),
             Some(true)
         );
 
         // 3. Leaves due_intentions because state is 'derived'
-        assert!(substrate.due_intentions(OWNER, &now).await.unwrap().is_empty());
+        assert!(substrate
+            .due_intentions(OWNER, &now)
+            .await
+            .unwrap()
+            .is_empty());
 
         // 4. Repeated call to mark_intention_done_as with 'derived' is idempotent (returns true)
-        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+        assert!(substrate
+            .mark_intention_done_as(OWNER, &id, "derived")
+            .await
+            .unwrap());
 
         // 5. Transition from 'derived' to 'archived' via mark_intention_done
         assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
@@ -772,11 +922,20 @@ fn due_intentions_derived_then_archived_idempotent() {
         assert!(substrate.mark_intention_done(OWNER, &id).await.unwrap());
 
         // 7. Calling mark_intention_done_as 'derived' on an archived record returns true (idempotent fallback)
-        assert!(substrate.mark_intention_done_as(OWNER, &id, "derived").await.unwrap());
+        assert!(substrate
+            .mark_intention_done_as(OWNER, &id, "derived")
+            .await
+            .unwrap());
 
         // 8. Non-existent record returns false
-        assert!(!substrate.mark_intention_done_as(OWNER, "missing-id", "derived").await.unwrap());
-        assert!(!substrate.mark_intention_done(OWNER, "missing-id").await.unwrap());
+        assert!(!substrate
+            .mark_intention_done_as(OWNER, "missing-id", "derived")
+            .await
+            .unwrap());
+        assert!(!substrate
+            .mark_intention_done(OWNER, "missing-id")
+            .await
+            .unwrap());
     });
 }
 
@@ -792,7 +951,8 @@ fn matching_intentions() {
 
         let mut match_req = request("run integration suite on deploy finish");
         match_req.category = "instructions".to_string();
-        match_req.trigger_when = Some(serde_json::json!({ "event_match": { "kind": "deploy.finished" } }));
+        match_req.trigger_when =
+            Some(serde_json::json!({ "event_match": { "kind": "deploy.finished" } }));
         let match_id = substrate.remember(&match_req).await.unwrap();
 
         let mut milestone_req = request("promote staging after m1");
@@ -806,31 +966,49 @@ fn matching_intentions() {
         let tag_id = substrate.remember(&tag_req).await.unwrap();
 
         // Query matching event
-        let results = substrate.matching_intentions(OWNER, "release_event").await.unwrap();
+        let results = substrate
+            .matching_intentions(OWNER, "release_event")
+            .await
+            .unwrap();
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![event_id.as_str()]);
 
         // Query matching event_match.kind
-        let results = substrate.matching_intentions(OWNER, "deploy.finished").await.unwrap();
+        let results = substrate
+            .matching_intentions(OWNER, "deploy.finished")
+            .await
+            .unwrap();
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![match_id.as_str()]);
 
         // Query matching after_milestone
-        let results = substrate.matching_intentions(OWNER, "m1_complete").await.unwrap();
+        let results = substrate
+            .matching_intentions(OWNER, "m1_complete")
+            .await
+            .unwrap();
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![milestone_id.as_str()]);
 
         // Query matching tags
-        let results = substrate.matching_intentions(OWNER, "tag_hook").await.unwrap();
+        let results = substrate
+            .matching_intentions(OWNER, "tag_hook")
+            .await
+            .unwrap();
         let ids: Vec<&str> = results.iter().map(|r| r.id.as_str()).collect();
         assert_eq!(ids, vec![tag_id.as_str()]);
 
         // Query with non-matching cue
-        let results = substrate.matching_intentions(OWNER, "non_existent").await.unwrap();
+        let results = substrate
+            .matching_intentions(OWNER, "non_existent")
+            .await
+            .unwrap();
         assert!(results.is_empty());
 
         // Other owner does not see OWNER's intentions
-        let intruder = substrate.matching_intentions(OTHER_OWNER, "release_event").await.unwrap();
+        let intruder = substrate
+            .matching_intentions(OTHER_OWNER, "release_event")
+            .await
+            .unwrap();
         assert!(intruder.is_empty());
     });
 }
@@ -850,9 +1028,18 @@ fn procedural_outcomes_accumulate() {
         let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
         assert_eq!(record.steps.as_ref().unwrap().len(), 2);
 
-        assert!(substrate.record_procedure_outcome(OWNER, &id, true).await.unwrap());
-        assert!(substrate.record_procedure_outcome(OWNER, &id, true).await.unwrap());
-        assert!(substrate.record_procedure_outcome(OWNER, &id, false).await.unwrap());
+        assert!(substrate
+            .record_procedure_outcome(OWNER, &id, true)
+            .await
+            .unwrap());
+        assert!(substrate
+            .record_procedure_outcome(OWNER, &id, true)
+            .await
+            .unwrap());
+        assert!(substrate
+            .record_procedure_outcome(OWNER, &id, false)
+            .await
+            .unwrap());
 
         let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
         assert_eq!(record.success_count, 2);
@@ -884,7 +1071,9 @@ fn write_summary_writes_hierarchical_nodes() {
 
         // And the summary is recallable like any other substrate record.
         let hits = substrate
-            .recall_hybrid(&vector_only("October: the migration finished and the pager stayed quiet"))
+            .recall_hybrid(&vector_only(
+                "October: the migration finished and the pager stayed quiet",
+            ))
             .await
             .unwrap();
         assert!(hits.iter().any(|hit| hit.record_id == id));
@@ -934,15 +1123,25 @@ fn blackboard_roundtrip_and_sections() {
         assert!(tasks.iter().any(|entry| entry.id == second));
         let refuel = tasks.iter().find(|entry| entry.key == "refuel").unwrap();
         assert_eq!(refuel.written_by, "agent-a");
-        assert_eq!(refuel.payload.as_ref().unwrap()["task"], "refuel the generator");
+        assert_eq!(
+            refuel.payload.as_ref().unwrap()["task"],
+            "refuel the generator"
+        );
         assert_eq!(refuel.payload.as_ref().unwrap()["priority"], 3);
 
         let notes = substrate.blackboard_read(OWNER, "notes").await.unwrap();
         assert_eq!(notes.len(), 1);
-        assert_eq!(notes[0].payload.as_ref().unwrap()["note"], "the tank smells odd");
+        assert_eq!(
+            notes[0].payload.as_ref().unwrap()["note"],
+            "the tank smells odd"
+        );
 
         // An unposted section reads empty; the other owner sees nothing.
-        assert!(substrate.blackboard_read(OWNER, "signals").await.unwrap().is_empty());
+        assert!(substrate
+            .blackboard_read(OWNER, "signals")
+            .await
+            .unwrap()
+            .is_empty());
         assert!(substrate
             .blackboard_read(OTHER_OWNER, "tasks")
             .await
@@ -950,15 +1149,32 @@ fn blackboard_roundtrip_and_sections() {
             .is_empty());
 
         // Direct key read: hit, miss, and owner isolation.
-        let direct_refuel = substrate.blackboard_read_key(OWNER, "tasks", "refuel").await.unwrap();
+        let direct_refuel = substrate
+            .blackboard_read_key(OWNER, "tasks", "refuel")
+            .await
+            .unwrap();
         assert!(direct_refuel.is_some());
         assert_eq!(direct_refuel.unwrap().id, first);
-        assert!(substrate.blackboard_read_key(OWNER, "tasks", "nonexistent").await.unwrap().is_none());
-        assert!(substrate.blackboard_read_key(OTHER_OWNER, "tasks", "refuel").await.unwrap().is_none());
+        assert!(substrate
+            .blackboard_read_key(OWNER, "tasks", "nonexistent")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(substrate
+            .blackboard_read_key(OTHER_OWNER, "tasks", "refuel")
+            .await
+            .unwrap()
+            .is_none());
 
         // The payload must be a JSON object.
         assert!(substrate
-            .blackboard_post(OWNER, "tasks", "", serde_json::json!("a bare string"), "agent-a")
+            .blackboard_post(
+                OWNER,
+                "tasks",
+                "",
+                serde_json::json!("a bare string"),
+                "agent-a"
+            )
             .await
             .is_err());
     });
@@ -977,7 +1193,10 @@ fn subject_lookup_finds_active_records_for_reconciliation() {
         let target_id = substrate.remember(&provenance_target).await.unwrap();
         // A corroboration provenance row copies the subject but is evidence,
         // not an assertion about it: the lookup excludes it.
-        substrate.corroborate(OWNER, &target_id, "agent-a").await.unwrap();
+        substrate
+            .corroborate(OWNER, &target_id, "agent-a")
+            .await
+            .unwrap();
 
         let found = substrate
             .find_active_about(OWNER, "deploy-window", 10)
@@ -1010,7 +1229,9 @@ fn spatial_payload_roundtrips_and_validates() {
             .await
             .unwrap();
         let record = substrate.get_record(OWNER, &id).await.unwrap().unwrap();
-        let stored = record.spatial.expect("the record carries its spatial payload");
+        let stored = record
+            .spatial
+            .expect("the record carries its spatial payload");
         assert_eq!(stored.kind, "point");
         assert_eq!(stored.frame.as_deref(), Some("wgs84"));
         assert_eq!(stored.units.as_deref(), Some("degrees"));
@@ -1142,10 +1363,16 @@ fn parametric_registry_roundtrips_and_is_owner_scoped() {
             .await
             .unwrap()
             .is_empty());
-        assert!(!substrate.delete_parametric_registry(OTHER_OWNER, &id).await.unwrap());
+        assert!(!substrate
+            .delete_parametric_registry(OTHER_OWNER, &id)
+            .await
+            .unwrap());
 
         // The owner can delete it.
-        assert!(substrate.delete_parametric_registry(OWNER, &id).await.unwrap());
+        assert!(substrate
+            .delete_parametric_registry(OWNER, &id)
+            .await
+            .unwrap());
         assert!(substrate
             .get_parametric_registry(OWNER, &id)
             .await

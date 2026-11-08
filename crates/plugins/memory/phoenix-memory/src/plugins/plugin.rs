@@ -10,7 +10,9 @@ use std::sync::{Arc, RwLock};
 use async_trait::async_trait;
 use serde_json::Value;
 
-use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest, SharedServicePlugin};
+use phoenix_plugins::{
+    PhoenixPlugin, PluginCategory, PluginContext, PluginManifest, SharedServicePlugin,
+};
 
 use crate::{
     ConsolidationService, ContextAssembler, FailureRecoveryService, HybridRetriever, MemoryService,
@@ -36,12 +38,20 @@ impl MemoryRerankerRegistry {
         Self::default()
     }
 
-    pub fn register(&self, id: impl Into<String>, reranker: Arc<dyn Reranker>) -> Result<(), String> {
+    pub fn register(
+        &self,
+        id: impl Into<String>,
+        reranker: Arc<dyn Reranker>,
+    ) -> Result<(), String> {
         let id = id.into();
-        if !phoenix_plugins::is_valid_plugin_id(&id) || !id.starts_with("phoenix.memory.reranker.") {
+        if !phoenix_plugins::is_valid_plugin_id(&id) || !id.starts_with("phoenix.memory.reranker.")
+        {
             return Err(format!("`{id}` is not a valid memory reranker plugin ID"));
         }
-        let mut rerankers = self.rerankers.write().unwrap_or_else(|error| error.into_inner());
+        let mut rerankers = self
+            .rerankers
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
         if rerankers.contains_key(&id) {
             return Err(format!("memory reranker `{id}` is already registered"));
         }
@@ -51,8 +61,14 @@ impl MemoryRerankerRegistry {
 
     /// Remove only the exact strategy instance that registered this ID.
     pub fn unregister_if_current(&self, id: &str, expected: &Arc<dyn Reranker>) -> bool {
-        let mut rerankers = self.rerankers.write().unwrap_or_else(|error| error.into_inner());
-        if rerankers.get(id).is_some_and(|current| Arc::ptr_eq(current, expected)) {
+        let mut rerankers = self
+            .rerankers
+            .write()
+            .unwrap_or_else(|error| error.into_inner());
+        if rerankers
+            .get(id)
+            .is_some_and(|current| Arc::ptr_eq(current, expected))
+        {
             rerankers.remove(id);
             true
         } else {
@@ -66,9 +82,11 @@ impl MemoryRerankerRegistry {
             .unwrap_or_else(|error| error.into_inner())
             .get(id)
             .cloned()
-            .ok_or_else(|| phoenix_core::PhoenixError::Unavailable(format!(
-                "memory reranker plugin `{id}` is not active in this composition"
-            )))
+            .ok_or_else(|| {
+                phoenix_core::PhoenixError::Unavailable(format!(
+                    "memory reranker plugin `{id}` is not active in this composition"
+                ))
+            })
     }
 
     pub fn active_ids(&self) -> Vec<String> {
@@ -105,18 +123,25 @@ pub struct MemoryRerankerRegistryPlugin {
 
 impl MemoryRerankerRegistryPlugin {
     pub fn new(registry: Arc<MemoryRerankerRegistry>) -> Self {
-        let mut manifest = PluginManifest::new(MEMORY_RERANKER_REGISTRY_PLUGIN, env!("CARGO_PKG_VERSION"));
+        let mut manifest =
+            PluginManifest::new(MEMORY_RERANKER_REGISTRY_PLUGIN, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("memory", "reranker_registry"));
         manifest.dependencies.push(MemoryPlugin::ID.into());
-        manifest.capabilities.push("memory.reranker.registry".into());
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .capabilities
+            .push("memory.reranker.registry".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self { manifest, registry }
     }
 }
 
 #[async_trait]
 impl PhoenixPlugin for MemoryRerankerRegistryPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
@@ -141,17 +166,30 @@ impl MemoryRerankerPlugin {
         registry: Arc<MemoryRerankerRegistry>,
     ) -> Result<Self, phoenix_plugins::PluginError> {
         let id = id.into();
-        if !phoenix_plugins::is_valid_plugin_id(&id) || !id.starts_with("phoenix.memory.reranker.") {
+        if !phoenix_plugins::is_valid_plugin_id(&id) || !id.starts_with("phoenix.memory.reranker.")
+        {
             return Err(phoenix_plugins::PluginError::InvalidManifest(format!(
                 "`{id}` is not a valid memory reranker plugin ID"
             )));
         }
         let mut manifest = PluginManifest::new(&id, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("memory", "reranking"));
-        manifest.dependencies.push(MEMORY_RERANKER_REGISTRY_PLUGIN.into());
-        manifest.capabilities.push(format!("memory.reranker.{}", id.rsplit('.').next().unwrap_or("custom")));
-        manifest.requested_permissions.insert("services.register".into());
-        Ok(Self { manifest, id, reranker, registry })
+        manifest
+            .dependencies
+            .push(MEMORY_RERANKER_REGISTRY_PLUGIN.into());
+        manifest.capabilities.push(format!(
+            "memory.reranker.{}",
+            id.rsplit('.').next().unwrap_or("custom")
+        ));
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        Ok(Self {
+            manifest,
+            id,
+            reranker,
+            registry,
+        })
     }
 
     pub fn trust(registry: Arc<MemoryRerankerRegistry>) -> Self {
@@ -162,17 +200,26 @@ impl MemoryRerankerPlugin {
 
 #[async_trait]
 impl PhoenixPlugin for MemoryRerankerPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     async fn activate(&self, _context: PluginContext) -> Result<(), String> {
-        self.registry.register(self.id.clone(), self.reranker.clone())
+        self.registry
+            .register(self.id.clone(), self.reranker.clone())
     }
 
     async fn deactivate(&self) -> Result<(), String> {
-        if self.registry.unregister_if_current(&self.id, &self.reranker) {
+        if self
+            .registry
+            .unregister_if_current(&self.id, &self.reranker)
+        {
             Ok(())
         } else {
-            Err(format!("reranker plugin `{}` no longer owns its registry entry", self.id))
+            Err(format!(
+                "reranker plugin `{}` no longer owns its registry entry",
+                self.id
+            ))
         }
     }
 }
@@ -189,11 +236,17 @@ pub struct MemoryRetrievalPlugin {
 
 impl MemoryRetrievalPlugin {
     pub fn new(service: MemoryService, registry: Arc<MemoryRerankerRegistry>) -> Self {
-        let mut manifest = PluginManifest::new(MemoryPlugin::RETRIEVAL_PLUGIN, env!("CARGO_PKG_VERSION"));
+        let mut manifest =
+            PluginManifest::new(MemoryPlugin::RETRIEVAL_PLUGIN, env!("CARGO_PKG_VERSION"));
         manifest.category = Some(PluginCategory::new("memory", "retrieval"));
-        manifest.dependencies.extend([MemoryPlugin::ID.into(), MEMORY_RERANKER_REGISTRY_PLUGIN.into()]);
+        manifest.dependencies.extend([
+            MemoryPlugin::ID.into(),
+            MEMORY_RERANKER_REGISTRY_PLUGIN.into(),
+        ]);
         manifest.capabilities.push("memory.hybrid_retrieval".into());
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             service,
@@ -203,13 +256,18 @@ impl MemoryRetrievalPlugin {
     }
 
     fn selected_reranker(settings: &Value) -> Option<&str> {
-        settings.get("reranker").and_then(Value::as_str).filter(|id| *id != "none")
+        settings
+            .get("reranker")
+            .and_then(Value::as_str)
+            .filter(|id| *id != "none")
     }
 }
 
 #[async_trait]
 impl PhoenixPlugin for MemoryRetrievalPlugin {
-    fn manifest(&self) -> PluginManifest { self.manifest.clone() }
+    fn manifest(&self) -> PluginManifest {
+        self.manifest.clone()
+    }
 
     fn validate_settings(&self, settings: &Value) -> Result<(), String> {
         let Some(object) = settings.as_object() else {
@@ -219,9 +277,16 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
             return Err("memory retrieval settings accept only `reranker`".into());
         }
         if let Some(value) = object.get("reranker") {
-            let id = value.as_str().ok_or_else(|| "`reranker` must be a plugin ID string".to_string())?;
-            if id != "none" && (!phoenix_plugins::is_valid_plugin_id(id) || !id.starts_with("phoenix.memory.reranker.")) {
-                return Err("`reranker` must be `none` or a phoenix.memory.reranker.* plugin ID".into());
+            let id = value
+                .as_str()
+                .ok_or_else(|| "`reranker` must be a plugin ID string".to_string())?;
+            if id != "none"
+                && (!phoenix_plugins::is_valid_plugin_id(id)
+                    || !id.starts_with("phoenix.memory.reranker."))
+            {
+                return Err(
+                    "`reranker` must be `none` or a phoenix.memory.reranker.* plugin ID".into(),
+                );
             }
         }
         Ok(())
@@ -233,7 +298,10 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
         if let Some(id) = selected.as_deref() {
             retriever = retriever.with_named_reranker(
                 id,
-                Arc::new(RegisteredReranker { id: id.to_string(), registry: self.registry.clone() }),
+                Arc::new(RegisteredReranker {
+                    id: id.to_string(),
+                    registry: self.registry.clone(),
+                }),
             );
         }
         *self
@@ -252,7 +320,9 @@ impl PhoenixPlugin for MemoryRetrievalPlugin {
             .unwrap_or_else(|error| error.into_inner())
             .clone();
         if let Some(id) = selected {
-            self.registry.resolve(&id).map_err(|error| error.to_string())?;
+            self.registry
+                .resolve(&id)
+                .map_err(|error| error.to_string())?;
         }
         Ok(())
     }
@@ -308,8 +378,12 @@ impl MemoryPlugin {
             "memory.consolidation".into(),
             "memory.preferences".into(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest, service }
     }
 
@@ -331,7 +405,10 @@ impl MemoryPlugin {
             std::sync::Arc::new(Self::new(service.clone())),
             Arc::new(MemoryRerankerRegistryPlugin::new(reranker_registry.clone())),
             Arc::new(MemoryRerankerPlugin::trust(reranker_registry.clone())),
-            Arc::new(MemoryRetrievalPlugin::new(service.clone(), reranker_registry)),
+            Arc::new(MemoryRetrievalPlugin::new(
+                service.clone(),
+                reranker_registry,
+            )),
         ];
         macro_rules! memory_service_plugin {
             ($id:expr, $subcategory:literal, $service_name:expr, $capability:literal, $value:expr) => {{
@@ -462,10 +539,7 @@ impl MemoryHealthService {
         Self(service)
     }
 
-    pub async fn report(
-        &self,
-        scope: &str,
-    ) -> phoenix_core::Result<crate::MemoryHealth> {
+    pub async fn report(&self, scope: &str) -> phoenix_core::Result<crate::MemoryHealth> {
         crate::health::report(&self.0, scope).await
     }
 }
@@ -485,10 +559,7 @@ impl MemoryBackupService {
         Self(service)
     }
 
-    pub async fn export(
-        &self,
-        scope: &str,
-    ) -> phoenix_core::Result<crate::MemoryBackup> {
+    pub async fn export(&self, scope: &str) -> phoenix_core::Result<crate::MemoryBackup> {
         crate::backup::export(&self.0, scope).await
     }
 
@@ -579,7 +650,9 @@ impl PhoenixPlugin for MemoryPlugin {
         match settings {
             Value::Null => Ok(()),
             Value::Object(values) if values.is_empty() => Ok(()),
-            Value::Object(_) => Err("memory settings are supplied by the shared host configuration".into()),
+            Value::Object(_) => {
+                Err("memory settings are supplied by the shared host configuration".into())
+            }
             _ => Err("memory plugin settings must be a JSON object".into()),
         }
     }
@@ -634,7 +707,8 @@ mod tests {
     async fn mounts_all_memory_facets_from_one_shared_service() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-plugin.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-plugin.db"))
+                .unwrap(),
         );
         let service = MemoryService::new(store);
         let plugin = Arc::new(MemoryPlugin::new(service));
@@ -648,9 +722,7 @@ mod tests {
         let mut host = PluginHost::new();
         plugins.mount(&mut host).await.unwrap();
 
-        assert!(host
-            .service::<MemoryService>(MemoryPlugin::SERVICE)
-            .is_ok());
+        assert!(host.service::<MemoryService>(MemoryPlugin::SERVICE).is_ok());
         assert!(host
             .service::<HybridRetriever>(MemoryPlugin::RETRIEVER_SERVICE)
             .is_ok());
@@ -671,7 +743,8 @@ mod tests {
     async fn built_in_memory_plugins_mount_specialist_systems_over_the_same_host() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-family.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-family.db"))
+                .unwrap(),
         );
         let service = MemoryService::new(store);
         let plugins = MemoryPlugin::builtin_plugins(service).unwrap();
@@ -685,9 +758,7 @@ mod tests {
             }
             let plugin_id = manifest.id;
             plugin_set.register(plugin).unwrap();
-            plugin_set
-                .configure(&plugin_id, activation)
-                .unwrap();
+            plugin_set.configure(&plugin_id, activation).unwrap();
         }
 
         let mut host = PluginHost::new();
@@ -744,7 +815,9 @@ mod tests {
         let registry = host
             .service::<MemoryRerankerRegistry>(MEMORY_RERANKER_REGISTRY_SERVICE)
             .unwrap();
-        assert!(registry.active_ids().contains(&TRUST_RERANKER_PLUGIN.to_string()));
+        assert!(registry
+            .active_ids()
+            .contains(&TRUST_RERANKER_PLUGIN.to_string()));
         host.shutdown().await.unwrap();
     }
 
@@ -752,7 +825,8 @@ mod tests {
     async fn retrieval_plugin_selects_a_named_reranker_from_settings() {
         let directory = tempfile::tempdir().unwrap();
         let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-reranker.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-reranker.db"))
+                .unwrap(),
         );
         let plugins = MemoryPlugin::builtin_plugins(MemoryService::new(store)).unwrap();
         let mut plugin_set = PluginSet::new();
@@ -784,10 +858,12 @@ mod tests {
     fn hosted_memory_facets_rebind_to_a_scoped_repository() {
         let directory = tempfile::tempdir().unwrap();
         let original = MemoryService::new(Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-original.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-original.db"))
+                .unwrap(),
         ));
         let scoped = MemoryService::new(Arc::new(
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-scoped.db")).unwrap(),
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("memory-scoped.db"))
+                .unwrap(),
         ));
         let expected_repository = scoped.store().clone();
 

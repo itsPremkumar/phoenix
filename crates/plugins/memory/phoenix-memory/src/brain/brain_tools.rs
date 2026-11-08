@@ -96,7 +96,11 @@ mod tests {
     #[test]
     fn a_directive_file_is_returned_in_full() {
         let root = temp_root();
-        fs::write(root.join("CODE.md"), "> **Owns:** standards\n\nUse rustfmt.\n").unwrap();
+        fs::write(
+            root.join("CODE.md"),
+            "> **Owns:** standards\n\nUse rustfmt.\n",
+        )
+        .unwrap();
         let output = execute_load_brain_file(&root, "CODE.md");
         assert!(!output.is_error);
         assert!(output.content.contains("Use rustfmt."));

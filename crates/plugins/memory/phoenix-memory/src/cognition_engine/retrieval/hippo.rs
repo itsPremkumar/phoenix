@@ -99,10 +99,8 @@ pub fn personalized_pagerank(
     // directions of each pair. Zero-weight edges carry no mass and are dropped.
     let mut directed: HashMap<(usize, usize), (f64, usize)> = HashMap::new();
     for edge in &snapshot.edges {
-        let (Some(&from), Some(&to)) = (
-            index.get(edge.from.as_str()),
-            index.get(edge.to.as_str()),
-        ) else {
+        let (Some(&from), Some(&to)) = (index.get(edge.from.as_str()), index.get(edge.to.as_str()))
+        else {
             continue;
         };
         if from == to {
@@ -117,7 +115,11 @@ pub fn personalized_pagerank(
         if *observations == 0 {
             continue;
         }
-        let key = if from < to { (*from, *to) } else { (*to, *from) };
+        let key = if from < to {
+            (*from, *to)
+        } else {
+            (*to, *from)
+        };
         pair_weights
             .entry(key)
             .or_default()
@@ -211,7 +213,9 @@ pub async fn expand(
     for name in seed_entity_names {
         let resolved = match repo.get_entity_by_name(owner, name).await? {
             Some(entity) => Some(entity),
-            None => crate::cognition_engine::graph::fuzzy_find_entity(repo, owner, name, 0.45).await?,
+            None => {
+                crate::cognition_engine::graph::fuzzy_find_entity(repo, owner, name, 0.45).await?
+            }
         };
         if let Some(entity) = resolved {
             if seen.insert(entity.record_id.clone()) {
@@ -282,7 +286,10 @@ pub fn render(result: &PprResult, max_nodes: usize, max_facts: usize) -> String 
         .iter()
         .map(|(id, name, _)| (id.as_str(), name.as_str()))
         .collect();
-    fn name_of<'a>(names: &'a std::collections::HashMap<&'a str, &'a str>, record_id: &'a str) -> &'a str {
+    fn name_of<'a>(
+        names: &'a std::collections::HashMap<&'a str, &'a str>,
+        record_id: &'a str,
+    ) -> &'a str {
         names.get(record_id).copied().unwrap_or(record_id)
     }
     let mut lines: Vec<String> = Vec::new();
@@ -348,7 +355,12 @@ mod tests {
     fn ppr_normalizes_multiple_seeds_and_prefers_the_graph_core() {
         let snapshot = GraphSnapshot {
             nodes: vec![node("a"), node("b"), node("c"), node("d")],
-            edges: vec![edge("a", "b"), edge("b", "c"), edge("c", "a"), edge("c", "d")],
+            edges: vec![
+                edge("a", "b"),
+                edge("b", "c"),
+                edge("c", "a"),
+                edge("c", "d"),
+            ],
         };
         let config = PprConfig {
             max_iterations: 128,

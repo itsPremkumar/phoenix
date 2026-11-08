@@ -19,11 +19,12 @@ impl BrainPlugin {
     pub fn new() -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("system", "brain"));
-        manifest.capabilities.extend([
-            "brain.directives".into(),
-            "brain.load".into(),
-        ]);
-        manifest.requested_permissions.insert("system.directives".into());
+        manifest
+            .capabilities
+            .extend(["brain.directives".into(), "brain.load".into()]);
+        manifest
+            .requested_permissions
+            .insert("system.directives".into());
 
         Self { manifest }
     }

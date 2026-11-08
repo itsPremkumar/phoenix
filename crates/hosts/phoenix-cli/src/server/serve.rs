@@ -1730,7 +1730,9 @@ fn spawn_memory_maintenance(
 fn spawn_memory_lifecycle(
     config: &Config,
     repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
-    proactive_repo: Option<std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>>,
+    proactive_repo: Option<
+        std::sync::Arc<dyn phoenix_storage_surrealdb::ProactiveCandidateRepository>,
+    >,
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     if !config.memory.consolidation_enabled {
@@ -1773,14 +1775,15 @@ fn spawn_memory_lifecycle(
                     }
                     let scoped = repository.clone().scoped_to(owner);
                     if is_reactive {
-                        let triggered = phoenix_memory::lifecycle_jobs::runner::should_trigger_reactive_pass(
-                            scoped.clone(),
-                            owner,
-                            &workspace,
-                            5,
-                        )
-                        .await
-                        .unwrap_or(false);
+                        let triggered =
+                            phoenix_memory::lifecycle_jobs::runner::should_trigger_reactive_pass(
+                                scoped.clone(),
+                                owner,
+                                &workspace,
+                                5,
+                            )
+                            .await
+                            .unwrap_or(false);
                         if !triggered {
                             continue;
                         }
@@ -1788,35 +1791,48 @@ fn spawn_memory_lifecycle(
                     // One bounded pass per explicitly scheduled owner. The
                     // pass never enumerates owners from data; a workspace
                     // is not an authorization boundary.
-                    let synth = phoenix_memory::lifecycle_jobs::runner::GroundedExtractiveSynthesizer;
+                    let synth =
+                        phoenix_memory::lifecycle_jobs::runner::GroundedExtractiveSynthesizer;
                     match phoenix_memory::lifecycle_jobs::runner::run_owner_pass_with_synthesizer(
-                        scoped.clone(), owner, &workspace, Some(&synth),
-                    ).await {
+                        scoped.clone(),
+                        owner,
+                        &workspace,
+                        Some(&synth),
+                    )
+                    .await
+                    {
                         Ok(report) => {
                             if let (Some(proactive), Some(substrate)) =
                                 (proactive_repo.as_ref(), scoped.memory_substrate())
                             {
                                 for id in &report.dispatched_intention_ids {
                                     if let Ok(Some(rec)) = substrate.get_record(owner, id).await {
-                                        let input = phoenix_storage_surrealdb::ProactiveCandidateInput {
-                                            owner_id: owner.to_string(),
-                                            dedup_key: format!("prospective:{id}"),
-                                            source: "memory.prospective".into(),
-                                            source_event_id: Some(id.clone()),
-                                            title: phoenix_memory::truncate_utf8(&rec.content, 100).to_string(),
-                                            summary: rec.summary.unwrap_or_else(|| rec.content.clone()),
-                                            evidence: serde_json::json!({
-                                                "record_id": id,
-                                                "about": rec.about,
-                                                "trigger_when": rec.trigger_when,
-                                            }),
-                                            confidence: rec.confidence.clamp(0.0, 1.0),
-                                            urgency: rec.salience.clamp(0.0, 1.0),
-                                            impact: rec.trust.clamp(0.0, 1.0),
-                                            risk: 0.2,
-                                            goal_id: None,
-                                            expires_at: rec.valid_until,
-                                        };
+                                        let input =
+                                            phoenix_storage_surrealdb::ProactiveCandidateInput {
+                                                owner_id: owner.to_string(),
+                                                dedup_key: format!("prospective:{id}"),
+                                                source: "memory.prospective".into(),
+                                                source_event_id: Some(id.clone()),
+                                                title: phoenix_memory::truncate_utf8(
+                                                    &rec.content,
+                                                    100,
+                                                )
+                                                .to_string(),
+                                                summary: rec
+                                                    .summary
+                                                    .unwrap_or_else(|| rec.content.clone()),
+                                                evidence: serde_json::json!({
+                                                    "record_id": id,
+                                                    "about": rec.about,
+                                                    "trigger_when": rec.trigger_when,
+                                                }),
+                                                confidence: rec.confidence.clamp(0.0, 1.0),
+                                                urgency: rec.salience.clamp(0.0, 1.0),
+                                                impact: rec.trust.clamp(0.0, 1.0),
+                                                risk: 0.2,
+                                                goal_id: None,
+                                                expires_at: rec.valid_until,
+                                            };
                                         let _ = proactive.upsert(&input).await;
                                     }
                                 }
@@ -1839,7 +1855,9 @@ fn spawn_memory_lifecycle(
                                 "substrate memory lifecycle pass completed"
                             );
                         }
-                        Err(error) => tracing::warn!(%error, workspace = %workspace, owner = %owner, "substrate memory lifecycle pass failed"),
+                        Err(error) => {
+                            tracing::warn!(%error, workspace = %workspace, owner = %owner, "substrate memory lifecycle pass failed")
+                        }
                     }
                 }
             }

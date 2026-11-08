@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use phoenix_company_workspace::{
-    AutomationRule, Capability, CompanyPolicy, CompanyWorkspace, InMemoryCompanyRepository, Member,
-    MemorySnapshotStore, NewCard, NewProject, ProvisionRequest, Role, SnapshotStore, Trigger, Action,
-    WorkspaceError,
+    Action, AutomationRule, Capability, CompanyPolicy, CompanyWorkspace, InMemoryCompanyRepository,
+    Member, MemorySnapshotStore, NewCard, NewProject, ProvisionRequest, Role, SnapshotStore,
+    Trigger, WorkspaceError,
 };
 use phoenix_kanban::CardStatus;
 
@@ -45,12 +45,22 @@ async fn direct_chat_is_company_scoped_idempotent_and_messageable() {
     assert_eq!(first.room.members, vec!["human", bot.id.as_str()]);
     let other_bot = workspace.bots(&company.company_id).unwrap()[1].id.clone();
     assert!(matches!(
-        workspace.post_message(&company.company_id, &first.room.name, &other_bot, "not invited"),
+        workspace.post_message(
+            &company.company_id,
+            &first.room.name,
+            &other_bot,
+            "not invited"
+        ),
         Err(WorkspaceError::Denied { .. })
     ));
 
     workspace
-        .post_message(&company.company_id, &first.room.name, "human", "Can you review this card?")
+        .post_message(
+            &company.company_id,
+            &first.room.name,
+            "human",
+            "Can you review this card?",
+        )
         .unwrap();
     workspace
         .create_project(
@@ -78,7 +88,9 @@ async fn direct_chat_is_company_scoped_idempotent_and_messageable() {
         )
         .await
         .unwrap();
-    let transcript = workspace.room(&company.company_id, &first.room.name).unwrap();
+    let transcript = workspace
+        .room(&company.company_id, &first.room.name)
+        .unwrap();
     assert_eq!(transcript.messages.len(), 1);
     assert_eq!(transcript.messages[0].content, "Can you review this card?");
 
@@ -90,13 +102,34 @@ async fn direct_chat_is_company_scoped_idempotent_and_messageable() {
     let restored = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
     restored.attach_store(snapshots);
     assert_eq!(restored.restore().await.unwrap(), 1);
-    assert_eq!(restored.room(&company.company_id, &first.room.name).unwrap().messages.len(), 1);
-    assert!(restored.projects(&company.company_id).unwrap().iter().any(|p| p.name == "Direct chat persistence"));
+    assert_eq!(
+        restored
+            .room(&company.company_id, &first.room.name)
+            .unwrap()
+            .messages
+            .len(),
+        1
+    );
+    assert!(restored
+        .projects(&company.company_id)
+        .unwrap()
+        .iter()
+        .any(|p| p.name == "Direct chat persistence"));
     restored
-        .post_message(&company.company_id, "general", "human", "Legacy group still accepts its operator.")
+        .post_message(
+            &company.company_id,
+            "general",
+            "human",
+            "Legacy group still accepts its operator.",
+        )
         .unwrap();
     assert!(matches!(
-        restored.post_message(&company.company_id, &first.room.name, &other_bot, "still not invited"),
+        restored.post_message(
+            &company.company_id,
+            &first.room.name,
+            &other_bot,
+            "still not invited"
+        ),
         Err(WorkspaceError::Denied { .. })
     ));
 }
@@ -194,7 +227,10 @@ async fn best_match_prefers_capability_then_load() {
     let bot = workspace
         .best_match(&company.company_id, &required)
         .unwrap();
-    assert!(bot.capabilities.iter().any(|capability| capability == "rust"));
+    assert!(bot
+        .capabilities
+        .iter()
+        .any(|capability| capability == "rust"));
 }
 
 #[tokio::test]
@@ -249,7 +285,13 @@ async fn review_moves_post_through_automation() {
         .messages
         .len();
     assert_eq!(after, before + 1);
-    assert!(workspace.analytics(&company.company_id).unwrap().automation_runs >= 1);
+    assert!(
+        workspace
+            .analytics(&company.company_id)
+            .unwrap()
+            .automation_runs
+            >= 1
+    );
 }
 
 #[tokio::test]
@@ -257,7 +299,11 @@ async fn a_decided_session_creates_a_follow_up_card() {
     let workspace = workspace();
     let company = company(&workspace).await;
     let bots = workspace.bots(&company.company_id).unwrap();
-    let before = workspace.board(&company.company_id, None).unwrap().cards.len();
+    let before = workspace
+        .board(&company.company_id, None)
+        .unwrap()
+        .cards
+        .len();
     let session = workspace
         .start_group_session(
             &company.company_id,
@@ -266,11 +312,17 @@ async fn a_decided_session_creates_a_follow_up_card() {
             vec![bots[0].id.clone()],
         )
         .unwrap();
-    workspace.record_turn(&session.id, "Retire the review queue.").unwrap();
+    workspace
+        .record_turn(&session.id, "Retire the review queue.")
+        .unwrap();
     workspace
         .conclude_session(&session.id, "Retire the review queue")
         .unwrap();
-    let after = workspace.board(&company.company_id, None).unwrap().cards.len();
+    let after = workspace
+        .board(&company.company_id, None)
+        .unwrap()
+        .cards
+        .len();
     assert_eq!(after, before + 1);
 }
 
@@ -409,7 +461,13 @@ async fn cloning_copies_structure_and_policy() {
         .await
         .unwrap();
     assert_eq!(clone.archetype, company.archetype);
-    assert_eq!(workspace.policy(&clone.company_id).unwrap().daily_budget_usd, 400.0);
+    assert_eq!(
+        workspace
+            .policy(&clone.company_id)
+            .unwrap()
+            .daily_budget_usd,
+        400.0
+    );
     assert_eq!(workspace.bots(&clone.company_id).unwrap().len(), 6);
 }
 
@@ -447,7 +505,9 @@ async fn the_audit_log_records_changes() {
         .unwrap();
     let entries = workspace.audit_log(&company.company_id, 20).unwrap();
     assert!(entries.iter().any(|entry| entry.action == "card.moved"));
-    assert!(entries.iter().any(|entry| entry.action == "company.provisioned"));
+    assert!(entries
+        .iter()
+        .any(|entry| entry.action == "company.provisioned"));
 }
 
 #[tokio::test]
@@ -457,10 +517,7 @@ async fn snapshots_survive_a_restart() {
     first.attach_store(store.clone());
     let company = company(&first).await;
     first.save_now(&company.company_id).await.unwrap();
-    first
-        .register_in_index(&company.company_id)
-        .await
-        .unwrap();
+    first.register_in_index(&company.company_id).await.unwrap();
 
     let restarted = workspace();
     restarted.attach_store(store);
@@ -468,7 +525,11 @@ async fn snapshots_survive_a_restart() {
     assert_eq!(loaded, 1);
     assert_eq!(restarted.bots(&company.company_id).unwrap().len(), 6);
     assert_eq!(
-        restarted.board(&company.company_id, None).unwrap().cards.len(),
+        restarted
+            .board(&company.company_id, None)
+            .unwrap()
+            .cards
+            .len(),
         6
     );
     assert!(restarted.rooms(&company.company_id).unwrap().len() >= 5);

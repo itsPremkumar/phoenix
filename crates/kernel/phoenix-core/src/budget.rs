@@ -4,7 +4,10 @@
 //! checked after the fact is not a budget. Accounting is atomic so concurrent subagents of the
 //! same run cannot overspend a shared limit.
 
-use std::sync::{atomic::{AtomicBool, AtomicU64, Ordering}, Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, AtomicU64, Ordering},
+    Arc, Mutex,
+};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
@@ -202,9 +205,15 @@ impl BudgetTracker {
             }
         }
         if let Some(limit) = self.budget.max_cost_micros {
-            let reserved = *self.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let reserved = *self
+                .reserved_cost_micros
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             if self.uncertain_cost.load(Ordering::Acquire) {
-                return Err(PhoenixError::BudgetExhausted("a dispatched model cost is indeterminate; reconcile it before spending again".into()));
+                return Err(PhoenixError::BudgetExhausted(
+                    "a dispatched model cost is indeterminate; reconcile it before spending again"
+                        .into(),
+                ));
             }
             if snap.cost_micros.saturating_add(reserved) >= limit {
                 return Err(PhoenixError::BudgetExhausted(format!(
@@ -265,7 +274,10 @@ impl BudgetTracker {
 
     /// Record provider-reported or estimated usage.
     pub fn record_usage(&self, usage: &Usage) {
-        let _reserved = self.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _reserved = self
+            .reserved_cost_micros
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.record_usage_inner(usage);
     }
 
@@ -286,19 +298,37 @@ impl BudgetTracker {
     /// blocks subsequent capped spending instead of pretending it was free.
     pub fn reserve_cost(self: &Arc<Self>, upper_micros: u64) -> Result<CostReservation> {
         self.check()?;
-        let mut reserved = self.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reserved = self
+            .reserved_cost_micros
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(limit) = self.budget.max_cost_micros {
-            let required = self.cost_micros.load(Ordering::Acquire).saturating_add(*reserved).checked_add(upper_micros)
-                .ok_or_else(|| PhoenixError::BudgetExhausted("model cost reservation overflow".into()))?;
+            let required = self
+                .cost_micros
+                .load(Ordering::Acquire)
+                .saturating_add(*reserved)
+                .checked_add(upper_micros)
+                .ok_or_else(|| {
+                    PhoenixError::BudgetExhausted("model cost reservation overflow".into())
+                })?;
             if self.uncertain_cost.load(Ordering::Acquire) || required > limit {
-                return Err(PhoenixError::BudgetExhausted("model request and concurrent reservations exceed the monetary limit".into()));
+                return Err(PhoenixError::BudgetExhausted(
+                    "model request and concurrent reservations exceed the monetary limit".into(),
+                ));
             }
         }
-        *reserved = reserved.checked_add(upper_micros).ok_or_else(|| PhoenixError::BudgetExhausted("model cost reservation overflow".into()))?;
-        Ok(CostReservation { tracker: self.clone(), upper_micros: Some(upper_micros) })
+        *reserved = reserved.checked_add(upper_micros).ok_or_else(|| {
+            PhoenixError::BudgetExhausted("model cost reservation overflow".into())
+        })?;
+        Ok(CostReservation {
+            tracker: self.clone(),
+            upper_micros: Some(upper_micros),
+        })
     }
 
-    pub fn cost_is_indeterminate(&self) -> bool { self.uncertain_cost.load(Ordering::Acquire) }
+    pub fn cost_is_indeterminate(&self) -> bool {
+        self.uncertain_cost.load(Ordering::Acquire)
+    }
 }
 
 #[derive(Debug)]
@@ -309,10 +339,19 @@ pub struct CostReservation {
 
 impl CostReservation {
     pub fn settle(mut self, usage: &Usage) -> Result<()> {
-        if usage.cost_usd().is_none_or(|cost| !cost.is_finite() || cost < 0.0) {
-            return Err(PhoenixError::BudgetExhausted("provider usage has no valid cost measurement or configured estimate".into()));
+        if usage
+            .cost_usd()
+            .is_none_or(|cost| !cost.is_finite() || cost < 0.0)
+        {
+            return Err(PhoenixError::BudgetExhausted(
+                "provider usage has no valid cost measurement or configured estimate".into(),
+            ));
         }
-        let mut reserved = self.tracker.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reserved = self
+            .tracker
+            .reserved_cost_micros
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         self.tracker.record_usage_inner(usage);
         *reserved = reserved.saturating_sub(self.upper_micros.take().unwrap_or(0));
         Ok(())
@@ -320,7 +359,11 @@ impl CostReservation {
 
     /// Use only when the provider definitively did not accept the request.
     pub fn release_unspent(mut self) {
-        let mut reserved = self.tracker.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut reserved = self
+            .tracker
+            .reserved_cost_micros
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         *reserved = reserved.saturating_sub(self.upper_micros.take().unwrap_or(0));
     }
 }
@@ -328,10 +371,16 @@ impl CostReservation {
 impl Drop for CostReservation {
     fn drop(&mut self) {
         if let Some(upper) = self.upper_micros.take() {
-            let mut reserved = self.tracker.reserved_cost_micros.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut reserved = self
+                .tracker
+                .reserved_cost_micros
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             self.tracker.cost_micros.fetch_add(upper, Ordering::AcqRel);
             *reserved = reserved.saturating_sub(upper);
-            if upper > 0 { self.tracker.uncertain_cost.store(true, Ordering::Release); }
+            if upper > 0 {
+                self.tracker.uncertain_cost.store(true, Ordering::Release);
+            }
         }
     }
 }
@@ -440,10 +489,18 @@ mod tests {
 
     #[test]
     fn concurrent_cost_reservations_cannot_share_the_same_headroom() {
-        let tracker = Arc::new(BudgetTracker::new(Budget { max_cost_micros: Some(100), ..Default::default() }));
+        let tracker = Arc::new(BudgetTracker::new(Budget {
+            max_cost_micros: Some(100),
+            ..Default::default()
+        }));
         let first = tracker.reserve_cost(70).unwrap();
         assert!(tracker.reserve_cost(40).is_err());
-        first.settle(&Usage { reported_cost_usd: Some(0.000050), ..Default::default() }).unwrap();
+        first
+            .settle(&Usage {
+                reported_cost_usd: Some(0.000050),
+                ..Default::default()
+            })
+            .unwrap();
         assert_eq!(tracker.snapshot().cost_micros, 50);
         tracker.reserve_cost(50).unwrap().release_unspent();
         assert_eq!(tracker.snapshot().cost_micros, 50);
@@ -451,7 +508,10 @@ mod tests {
 
     #[test]
     fn dropped_dispatched_cost_is_indeterminate_not_free() {
-        let tracker = Arc::new(BudgetTracker::new(Budget { max_cost_micros: Some(1000), ..Default::default() }));
+        let tracker = Arc::new(BudgetTracker::new(Budget {
+            max_cost_micros: Some(1000),
+            ..Default::default()
+        }));
         drop(tracker.reserve_cost(200).unwrap());
         assert_eq!(tracker.snapshot().cost_micros, 200);
         assert!(tracker.cost_is_indeterminate());
@@ -460,8 +520,15 @@ mod tests {
 
     #[test]
     fn invalid_usage_does_not_release_a_reserved_cost() {
-        let tracker = Arc::new(BudgetTracker::new(Budget { max_cost_micros: Some(1000), ..Default::default() }));
-        assert!(tracker.reserve_cost(100).unwrap().settle(&Usage::default()).is_err());
+        let tracker = Arc::new(BudgetTracker::new(Budget {
+            max_cost_micros: Some(1000),
+            ..Default::default()
+        }));
+        assert!(tracker
+            .reserve_cost(100)
+            .unwrap()
+            .settle(&Usage::default())
+            .is_err());
         assert_eq!(tracker.snapshot().cost_micros, 100);
         assert!(tracker.cost_is_indeterminate());
     }

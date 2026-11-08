@@ -93,11 +93,7 @@ impl WorkingMemory {
         records.retain(|record| {
             let valid_from = (!record.valid_from.is_empty()).then_some(record.valid_from.as_str());
             record.state == states::ACTIVE
-                && is_valid_at(
-                    valid_from,
-                    record.valid_until.as_deref(),
-                    now,
-                )
+                && is_valid_at(valid_from, record.valid_until.as_deref(), now)
         });
         records.sort_by(|left, right| left.created_at.cmp(&right.created_at));
         Ok(records.pop())

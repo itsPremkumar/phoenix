@@ -49,7 +49,9 @@ pub async fn lookup(
     } else {
         Some(SkillStatus::Active)
     };
-    let mut skills = repo.search_skills(owner, query, status, limit as u32).await?;
+    let mut skills = repo
+        .search_skills(owner, query, status, limit as u32)
+        .await?;
     if skills.is_empty() && include_candidates {
         // A green library falls back to candidates: an unproven skill beats no
         // skill, as long as the caller can see its status.
@@ -132,7 +134,8 @@ pub async fn maintain(
             SkillStatus::Retired => None,
         };
         if let Some(status) = next {
-            repo.set_skill_status(owner, &skill.record_id, status).await?;
+            repo.set_skill_status(owner, &skill.record_id, status)
+                .await?;
             match status {
                 SkillStatus::Active => promoted += 1,
                 SkillStatus::Retired => retired += 1,
@@ -192,7 +195,10 @@ mod tests {
         let promoted = skill(SkillStatus::Candidate, 3, 0);
         assert!(promoted.success_count >= 3);
         let retired = skill(SkillStatus::Candidate, 2, 2);
-        assert!(retired.failure_count >= 2, "two consecutive failures retire a candidate");
+        assert!(
+            retired.failure_count >= 2,
+            "two consecutive failures retire a candidate"
+        );
     }
 
     #[test]

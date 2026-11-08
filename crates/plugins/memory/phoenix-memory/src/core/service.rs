@@ -380,10 +380,7 @@ impl MemoryService {
                     };
                     return Ok(ReconcileOutcome {
                         mode,
-                        existing_record_id: outcome
-                            .superseded_record_id
-                            .clone()
-                            .or(Some(head.id)),
+                        existing_record_id: outcome.superseded_record_id.clone().or(Some(head.id)),
                         new_record_id: Some(outcome.new_record_id),
                         uncertainty_record_id: outcome.uncertainty_record_id,
                         superseded_record_id: outcome.superseded_record_id,
@@ -497,7 +494,10 @@ impl MemoryService {
             summary: Some(truncate_utf8(&bounded, 240).to_string()),
             pillar: "experiential".to_string(),
             category: "episodic".to_string(),
-            about: about.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            about: about
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             source_kind: Some("sensory".to_string()),
             source_ref: Some(frame_id.to_string()),
             source_span: Some(bounded),
@@ -543,7 +543,10 @@ impl MemoryService {
             summary: Some(truncate_utf8(&bounded, 240).to_string()),
             pillar: "experiential".to_string(),
             category: "episodic".to_string(),
-            about: about.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string),
+            about: about
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
             source_kind: Some(kind.to_string()),
             source_ref: if source_ref.trim().is_empty() {
                 None
@@ -615,7 +618,10 @@ impl MemoryService {
                 });
             let lesson_req = phoenix_storage_surrealdb::memory_substrate::RememberRequest {
                 owner: owner.clone(),
-                workspace: record.workspace.clone().or_else(|| Some("workspace".into())),
+                workspace: record
+                    .workspace
+                    .clone()
+                    .or_else(|| Some("workspace".into())),
                 project: record.project.clone(),
                 content: truncate_utf8(&note, 2048).to_string(),
                 summary: Some(truncate_utf8(&note, 200).to_string()),
@@ -624,7 +630,10 @@ impl MemoryService {
                 about: record.about.clone().or_else(|| Some(record.id.clone())),
                 source_kind: Some("failure_recovery".to_string()),
                 source_ref: Some(record.id.clone()),
-                tags: vec!["failure_recovery".to_string(), "negative_knowledge".to_string()],
+                tags: vec![
+                    "failure_recovery".to_string(),
+                    "negative_knowledge".to_string(),
+                ],
                 confidence: 0.7,
                 trust: 0.6,
                 salience: 0.75,

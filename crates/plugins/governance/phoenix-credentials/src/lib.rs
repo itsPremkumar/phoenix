@@ -24,7 +24,9 @@ pub const SCHEME_KEYRING: &str = "keyring";
 const KNOWN_SCHEMES: &[&str] = &[SCHEME_ENV, SCHEME_KEYRING, "file"];
 
 /// A reference to a credential, never its value.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub struct CredentialRef(String);
 
 impl CredentialRef {
@@ -51,12 +53,18 @@ impl CredentialRef {
 
     /// The scheme.
     pub fn scheme(&self) -> &str {
-        self.0.split_once(':').map(|(scheme, _)| scheme).unwrap_or("")
+        self.0
+            .split_once(':')
+            .map(|(scheme, _)| scheme)
+            .unwrap_or("")
     }
 
     /// The scheme-specific target.
     pub fn target(&self) -> &str {
-        self.0.split_once(':').map(|(_, target)| target).unwrap_or("")
+        self.0
+            .split_once(':')
+            .map(|(_, target)| target)
+            .unwrap_or("")
     }
 
     /// The reference text.
@@ -186,7 +194,9 @@ impl CredentialResolver for EnvResolver {
     }
 
     fn available(&self, target: &str) -> bool {
-        std::env::var(target).map(|value| !value.is_empty()).unwrap_or(false)
+        std::env::var(target)
+            .map(|value| !value.is_empty())
+            .unwrap_or(false)
     }
 
     fn resolve(&self, target: &str) -> Result<SecretValue, CredentialError> {
@@ -278,7 +288,9 @@ impl CredentialsPlugin {
             "credentials.reference".to_string(),
             "credentials.redacted_info".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         let store = CredentialStore::new();
         let _ = store.register(std::sync::Arc::new(EnvResolver));
         Self {

@@ -215,16 +215,16 @@ impl CompanyPluginRepository for SurrealCompanyStore {
         let snapshot = {
             let mut list = self.companies.write().await;
             for co in list.iter_mut() {
-            if co
-                .departments
-                .iter()
-                .any(|d| d.id == employment.department_id)
-                || co.roles.iter().any(|r| r.role_id == employment.role_id)
-            {
-                co.employments.push(employment.clone());
-                co.updated_at = chrono::Utc::now();
-                break;
-            }
+                if co
+                    .departments
+                    .iter()
+                    .any(|d| d.id == employment.department_id)
+                    || co.roles.iter().any(|r| r.role_id == employment.role_id)
+                {
+                    co.employments.push(employment.clone());
+                    co.updated_at = chrono::Utc::now();
+                    break;
+                }
             }
             list.clone()
         };

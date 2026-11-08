@@ -223,7 +223,9 @@ impl JobRegistry {
             return Err(JobError::Settled(id.to_string(), job.view.status));
         }
         if !status.is_terminal() {
-            return Err(JobError::Invalid("settle requires a terminal status".into()));
+            return Err(JobError::Invalid(
+                "settle requires a terminal status".into(),
+            ));
         }
         job.view.status = status;
         job.view.finished_at_ms = Some(now_ms());
@@ -415,10 +417,7 @@ impl PhoenixTool for JobOutputTool {
         let Some(job_id) = arguments.get("job_id").and_then(Value::as_str) else {
             return ToolOutput::error("job_id is required");
         };
-        let offset = arguments
-            .get("offset")
-            .and_then(Value::as_u64)
-            .unwrap_or(0) as usize;
+        let offset = arguments.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
         let max_bytes = arguments
             .get("max_bytes")
             .and_then(Value::as_u64)
@@ -432,9 +431,8 @@ impl PhoenixTool for JobOutputTool {
                         read.next_offset
                     ));
                 }
-                ToolOutput::ok(content).with_structured(
-                    serde_json::to_value(&read).unwrap_or(Value::Null),
-                )
+                ToolOutput::ok(content)
+                    .with_structured(serde_json::to_value(&read).unwrap_or(Value::Null))
             }
             Err(error) => ToolOutput::error(error.to_string()),
         }
@@ -549,7 +547,9 @@ impl PhoenixPlugin for JobsPlugin {
             .register_tool(std::sync::Arc::new(JobListTool::new(self.registry.clone())))
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(JobOutputTool::new(self.registry.clone())))
+            .register_tool(std::sync::Arc::new(JobOutputTool::new(
+                self.registry.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         context
             .register_tool(std::sync::Arc::new(JobKillTool::new(self.registry.clone())))

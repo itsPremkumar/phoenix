@@ -135,7 +135,10 @@ impl QuestionBroker {
         let id = uuid::Uuid::new_v4().to_string();
         let (responder, receiver) = oneshot::channel();
         {
-            let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+            let mut pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
             pending.insert(
                 id.clone(),
                 Pending {
@@ -163,8 +166,13 @@ impl QuestionBroker {
     /// Answer a pending question.
     pub fn answer(&self, id: &str, answer: Answer) -> Result<(), QuestionError> {
         let pending = {
-            let mut pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
-            pending.remove(id).ok_or_else(|| QuestionError::Unknown(id.to_string()))?
+            let mut pending = self
+                .pending
+                .lock()
+                .unwrap_or_else(|error| error.into_inner());
+            pending
+                .remove(id)
+                .ok_or_else(|| QuestionError::Unknown(id.to_string()))?
         };
         pending
             .responder
@@ -179,7 +187,10 @@ impl QuestionBroker {
 
     /// Every question still waiting, oldest first.
     pub fn pending(&self) -> Vec<PendingQuestion> {
-        let pending = self.pending.lock().unwrap_or_else(|error| error.into_inner());
+        let pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut views: Vec<PendingQuestion> = pending
             .iter()
             .map(|(id, entry)| PendingQuestion {

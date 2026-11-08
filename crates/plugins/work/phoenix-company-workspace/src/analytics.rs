@@ -96,7 +96,10 @@ pub fn analyze(
     let balance = if workload.is_empty() {
         1.0
     } else {
-        let mean = workload.iter().map(|entry| entry.active_cards as f64).sum::<f64>()
+        let mean = workload
+            .iter()
+            .map(|entry| entry.active_cards as f64)
+            .sum::<f64>()
             / workload.len() as f64;
         if mean == 0.0 {
             1.0

@@ -112,18 +112,12 @@ pub fn router() -> Router<AppState> {
             "/api/memory/substrate/lifecycle/run",
             post(substrate_lifecycle_run),
         )
-        .route(
-            "/api/memory/substrate/export",
-            get(substrate_export_bundle),
-        )
+        .route("/api/memory/substrate/export", get(substrate_export_bundle))
         .route(
             "/api/memory/substrate/import",
             post(substrate_import_bundle),
         )
-        .route(
-            "/api/memory/substrate/benchmark",
-            post(substrate_benchmark),
-        )
+        .route("/api/memory/substrate/benchmark", post(substrate_benchmark))
         .route(
             "/api/memory/substrate/parametric",
             get(substrate_parametric_list).post(substrate_parametric_upsert),
@@ -335,7 +329,11 @@ async fn substrate_remember(
         spatial: body.spatial,
         ..Default::default()
     };
-    match state.memory.reconcile_or_remember_substrate_record(req).await {
+    match state
+        .memory
+        .reconcile_or_remember_substrate_record(req)
+        .await
+    {
         Ok(outcome) => {
             let record_id = outcome
                 .new_record_id
@@ -469,7 +467,11 @@ async fn substrate_forget(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
 ) -> Response {
-    match state.memory.forget_substrate_or_invalidate(&record_id).await {
+    match state
+        .memory
+        .forget_substrate_or_invalidate(&record_id)
+        .await
+    {
         Ok(true) => Json(json!({
             "record_id": record_id,
             "state": "forgotten",
@@ -636,13 +638,7 @@ async fn substrate_blackboard_post(
     };
     let redacted_payload = state.memory.redact_value(&body.payload);
     match substrate
-        .blackboard_post(
-            &owner,
-            &section,
-            &body.key,
-            redacted_payload,
-            by_agent,
-        )
+        .blackboard_post(&owner, &section, &body.key, redacted_payload, by_agent)
         .await
     {
         Ok(entry_id) => Json(json!({
@@ -670,7 +666,10 @@ async fn substrate_blackboard_clear(
         phoenix_memory::lifecycle_jobs::bridge::EngineSubstrate::new(substrate, &owner),
     );
     let board = phoenix_memory::structures::Blackboard::new(job_substrate);
-    match board.clear_section(&owner, "workspace", &section, "api").await {
+    match board
+        .clear_section(&owner, "workspace", &section, "api")
+        .await
+    {
         Ok(cleared) => Json(json!({
             "owner": owner,
             "section": section,
@@ -827,12 +826,7 @@ async fn substrate_lifecycle_watermark(
     let ws = query.workspace.as_deref().unwrap_or("default");
     let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
         std::sync::Arc::new(state.store.clone());
-    match phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(
-        repository,
-        &owner,
-        ws,
-    )
-    .await
+    match phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(repository, &owner, ws).await
     {
         Ok(watermark) => Json(json!({
             "owner": owner,
@@ -901,9 +895,7 @@ async fn substrate_lifecycle_run(
                 }
             }
             let watermark = phoenix_memory::lifecycle_jobs::runner::read_owner_watermark(
-                repository,
-                &owner,
-                ws,
+                repository, &owner, ws,
             )
             .await
             .ok()
@@ -1002,9 +994,7 @@ async fn substrate_due_intentions(
         );
     };
     let owner = state.store.owner_id().to_string();
-    let now = query
-        .at
-        .unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
+    let now = query.at.unwrap_or_else(|| chrono::Utc::now().to_rfc3339());
     match substrate.due_intentions(&owner, &now).await {
         Ok(records) => Json(json!({
             "owner": owner,
@@ -1037,10 +1027,7 @@ async fn substrate_parametric_list(
     };
     let owner = state.store.owner_id().to_string();
     let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    match substrate
-        .list_parametric_registry(&owner, limit)
-        .await
-    {
+    match substrate.list_parametric_registry(&owner, limit).await {
         Ok(mut entries) => {
             if let Some(model_name) = query.model_name.as_deref() {
                 entries.retain(|entry| entry.model_name.as_deref() == Some(model_name));

@@ -248,7 +248,9 @@ impl SessionInsightPlugin {
             "session.insight.stats".to_string(),
             "session.insight.title".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             insight: Arc::new(SessionInsight::new()),

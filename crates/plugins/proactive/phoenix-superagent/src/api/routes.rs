@@ -3,9 +3,9 @@
 use axum::extract::State;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::sse::{Event, KeepAlive, Sse};
-use axum::Json;
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use axum::Json;
 use axum::Router;
 use futures_util::StreamExt;
 use serde::{Deserialize, Serialize};
@@ -146,8 +146,12 @@ pub struct SuperagentPanelApi {
 }
 
 impl SuperagentPanelApi {
-    pub fn scope(&self) -> &crate::engine::runtime::RuntimeScope { self.coordinator.repo().scope() }
-    pub fn runtime_ready(&self) -> bool { self.coordinator.runtime_ready() }
+    pub fn scope(&self) -> &crate::engine::runtime::RuntimeScope {
+        self.coordinator.repo().scope()
+    }
+    pub fn runtime_ready(&self) -> bool {
+        self.coordinator.runtime_ready()
+    }
 
     pub fn new(coordinator: Arc<SuperagentCoordinator>) -> Self {
         let assembler = coordinator.prompt_assembler();
@@ -371,16 +375,22 @@ impl SuperagentPanelApi {
         ticket_id: &str,
         req: ApprovalRequest,
     ) -> Result<Value, PanelApiError> {
-        self.post_approval_as(ticket_id, req, "panel-operator").await
+        self.post_approval_as(ticket_id, req, "panel-operator")
+            .await
     }
 
     /// The HTTP host supplies the approving actor; worker/source arguments are
     /// not an identity. The compatibility method above remains for trusted callers.
     pub async fn post_approval_as(
-        &self, ticket_id: &str, req: ApprovalRequest, actor: &str,
+        &self,
+        ticket_id: &str,
+        req: ApprovalRequest,
+        actor: &str,
     ) -> Result<Value, PanelApiError> {
         if actor.trim().is_empty() || actor.len() > 128 || actor.chars().any(char::is_control) {
-            return Err(PanelApiError::Conflict("invalid authenticated approval actor".into()));
+            return Err(PanelApiError::Conflict(
+                "invalid authenticated approval actor".into(),
+            ));
         }
         if req
             .note
@@ -747,14 +757,12 @@ async fn get_realtime_tickets(State(api): State<Arc<SuperagentPanelApi>>) -> Res
             let mut response = Sse::new(stream.map(crate::realtime::ticket_sse_event))
                 .keep_alive(KeepAlive::default())
                 .into_response();
-            response.headers_mut().insert(
-                header::CACHE_CONTROL,
-                HeaderValue::from_static("no-cache"),
-            );
-            response.headers_mut().insert(
-                "x-accel-buffering",
-                HeaderValue::from_static("no"),
-            );
+            response
+                .headers_mut()
+                .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+            response
+                .headers_mut()
+                .insert("x-accel-buffering", HeaderValue::from_static("no"));
             response
         }
         Err(error) => (

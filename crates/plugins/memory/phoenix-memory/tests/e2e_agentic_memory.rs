@@ -20,8 +20,8 @@ use std::sync::Arc;
 
 use phoenix_memory::lifecycle_jobs::runner::run_owner_pass;
 use phoenix_memory::memory_tools::{
-    MemoryContextTool, MemoryForgetTool, MemoryInspectTool, MemoryRecallTool, MemoryRememberTool,
-    MemoryReflectTool, MemoryUploadTool, TOOL_SCOPE,
+    MemoryContextTool, MemoryForgetTool, MemoryInspectTool, MemoryRecallTool, MemoryReflectTool,
+    MemoryRememberTool, MemoryUploadTool, TOOL_SCOPE,
 };
 use phoenix_memory::service::MemoryService;
 use phoenix_plugin_sdk::PhoenixTool;
@@ -53,7 +53,9 @@ async fn create_test_service(owner: &str) -> MemoryService {
     let engine = phoenix_memory::storage_backend::engine::SurrealEngine::open_in_memory()
         .await
         .expect("open in-memory SurrealDB engine");
-    let store = Arc::new(phoenix_memory::storage_backend::SurrealMemoryStore::new(engine));
+    let store = Arc::new(phoenix_memory::storage_backend::SurrealMemoryStore::new(
+        engine,
+    ));
     store
         .substrate()
         .apply_schema()
@@ -183,7 +185,10 @@ fn test_f9_tools_forget_soft_deletes_and_keeps_audit() {
                 "category": "knowledge"
             }))
             .await;
-        let id = out_w.structured.unwrap()["record_id"].as_str().unwrap().to_string();
+        let id = out_w.structured.unwrap()["record_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         let out_f = forget.execute(&json!({ "record_id": id })).await;
         assert!(!out_f.is_error);
@@ -209,7 +214,10 @@ fn test_f6_f10_lifecycle_runner_executes_pass_and_saves_watermark() {
             .await
             .expect("run owner pass");
 
-        assert!(pass.watermark_saved, "Lifecycle pass must persist durable watermark");
+        assert!(
+            pass.watermark_saved,
+            "Lifecycle pass must persist durable watermark"
+        );
     });
 }
 
@@ -291,15 +299,24 @@ fn test_tier2_tool_missing_required_parameters() {
 
         // Remember missing "content"
         let out_r = remember.execute(&json!({})).await;
-        assert!(out_r.is_error, "Remember tool must fail when content is missing");
+        assert!(
+            out_r.is_error,
+            "Remember tool must fail when content is missing"
+        );
 
         // Inspect missing "record_id"
         let out_i = inspect.execute(&json!({})).await;
-        assert!(out_i.is_error, "Inspect tool must fail when record_id is missing");
+        assert!(
+            out_i.is_error,
+            "Inspect tool must fail when record_id is missing"
+        );
 
         // Forget missing "record_id"
         let out_f = forget.execute(&json!({})).await;
-        assert!(out_f.is_error, "Forget tool must fail when record_id is missing");
+        assert!(
+            out_f.is_error,
+            "Forget tool must fail when record_id is missing"
+        );
     });
 }
 
@@ -312,7 +329,10 @@ fn test_tier2_tool_inspect_nonexistent_record() {
         let out = inspect
             .execute(&json!({ "record_id": "nonexistent-record-id-99999" }))
             .await;
-        assert!(out.is_error, "Inspecting non-existent record must return error");
+        assert!(
+            out.is_error,
+            "Inspecting non-existent record must return error"
+        );
     });
 }
 
@@ -325,7 +345,10 @@ fn test_tier2_tool_forget_nonexistent_record() {
         let out = forget
             .execute(&json!({ "record_id": "nonexistent-record-id-99999" }))
             .await;
-        assert!(out.is_error, "Forgetting non-existent record must return error");
+        assert!(
+            out.is_error,
+            "Forgetting non-existent record must return error"
+        );
     });
 }
 
@@ -359,7 +382,10 @@ fn test_tier2_tool_cross_owner_isolation_enforced() {
                 "about": "alice_salt"
             }))
             .await;
-        let id_a = out_a.structured.unwrap()["record_id"].as_str().unwrap().to_string();
+        let id_a = out_a.structured.unwrap()["record_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Bob cannot inspect Alice's record
         let out_i = inspect_bob.execute(&json!({ "record_id": id_a })).await;
@@ -479,7 +505,10 @@ fn test_tier3_decay_forgetter_and_hybrid_recall_exclusion() {
                 "category": "knowledge"
             }))
             .await;
-        let id = out.structured.unwrap()["record_id"].as_str().unwrap().to_string();
+        let id = out.structured.unwrap()["record_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Recall initially finds it
         let rec1 = recall
@@ -497,7 +526,8 @@ fn test_tier3_decay_forgetter_and_hybrid_recall_exclusion() {
             .await;
         let hits2 = rec2.structured.unwrap()["hits"].as_array().unwrap().clone();
         assert!(
-            !hits2.iter().any(|h| h["id"].as_str() == Some(&id) || h["content"].as_str().unwrap_or("").contains("xyz-987")),
+            !hits2.iter().any(|h| h["id"].as_str() == Some(&id)
+                || h["content"].as_str().unwrap_or("").contains("xyz-987")),
             "Forgotten record must not appear in recall hits"
         );
     });
@@ -527,7 +557,10 @@ fn test_tier4_real_world_agent_multiturn_session() {
             }))
             .await;
         assert!(!out_up.is_error, "Stage 1 failed: {}", out_up.content);
-        let auth_id = out_up.structured.unwrap()["record_id"].as_str().unwrap().to_string();
+        let auth_id = out_up.structured.unwrap()["record_id"]
+            .as_str()
+            .unwrap()
+            .to_string();
 
         // Stage 2: Agent performs interactive coding session, recording context and observations
         let out_ctx = remember
@@ -550,7 +583,9 @@ fn test_tier4_real_world_agent_multiturn_session() {
 
         // Stage 3: Agent queries context during session
         let ctx_res = context
-            .execute(&json!({ "task": "configure mTLS certificate SAN for gRPC client", "limit": 5 }))
+            .execute(
+                &json!({ "task": "configure mTLS certificate SAN for gRPC client", "limit": 5 }),
+            )
             .await;
         assert!(!ctx_res.is_error);
         assert!(ctx_res.content.contains("gRPC") || ctx_res.content.contains("mTLS"));
@@ -572,8 +607,14 @@ fn test_tier4_real_world_agent_multiturn_session() {
             .execute(&json!({ "query": "Phoenix microservice communication timeout policy", "limit": 5 }))
             .await;
         assert!(!out_rec.is_error);
-        let hits = out_rec.structured.unwrap()["hits"].as_array().unwrap().clone();
-        assert!(!hits.is_empty(), "Must recall authoritative architecture policy");
+        let hits = out_rec.structured.unwrap()["hits"]
+            .as_array()
+            .unwrap()
+            .clone();
+        assert!(
+            !hits.is_empty(),
+            "Must recall authoritative architecture policy"
+        );
 
         let insp = inspect.execute(&json!({ "record_id": auth_id })).await;
         assert!(!insp.is_error);

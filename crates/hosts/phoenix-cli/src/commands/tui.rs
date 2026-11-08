@@ -16,9 +16,9 @@
 //! working.
 
 use anyhow::Result;
-use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 #[cfg(unix)]
 use crossterm::event::KeyModifiers;
+use crossterm::event::{self, Event, KeyCode, KeyEventKind};
 use phoenix_config::Config;
 use phoenix_core::ThreadId;
 use phoenix_tui::transcript::KeyAction;

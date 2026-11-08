@@ -130,13 +130,19 @@ pub struct DelegationGrant {
 }
 
 impl DelegationGrant {
-    pub fn enabled(&self) -> bool { self.max_children > 0 && self.max_depth > 0 && !self.bots.is_empty() }
+    pub fn enabled(&self) -> bool {
+        self.max_children > 0 && self.max_depth > 0 && !self.bots.is_empty()
+    }
 
     pub fn clamp(proposed: Self, maximum: &Self) -> Self {
         Self {
             max_children: proposed.max_children.min(maximum.max_children).min(16),
             max_depth: proposed.max_depth.min(maximum.max_depth).min(5),
-            bots: proposed.bots.into_iter().filter(|bot| maximum.bots.contains(bot)).collect(),
+            bots: proposed
+                .bots
+                .into_iter()
+                .filter(|bot| maximum.bots.contains(bot))
+                .collect(),
             swarm: proposed.swarm && maximum.swarm,
             council: proposed.council && maximum.council,
         }

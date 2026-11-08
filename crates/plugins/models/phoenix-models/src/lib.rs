@@ -9,9 +9,8 @@
 pub mod adapters;
 pub mod auxiliary;
 pub mod capabilities;
-pub mod catalog_plugin;
-mod usage_plugin;
 pub mod capture;
+pub mod catalog_plugin;
 pub mod circuit;
 pub mod credentials;
 pub mod diagnostics;
@@ -32,6 +31,7 @@ pub mod selection;
 pub mod smart_routing;
 pub mod structured;
 pub mod types;
+mod usage_plugin;
 
 pub use adapters::{AdapterConfig, ProviderAdapter};
 pub use auxiliary::{AuxiliaryConfig, AuxiliaryRoute, AuxiliaryRouter};
@@ -45,7 +45,6 @@ pub use capture::{
     TeeCaptureSink,
 };
 pub use catalog_plugin::ModelCatalogPlugin;
-pub use usage_plugin::{usage_response_json, UsagePlugin};
 pub use circuit::CircuitBreaker;
 pub use credentials::{Credential, CredentialPool};
 pub use diagnostics::PublicDiagnostic;
@@ -77,6 +76,7 @@ pub use types::{
     ChatChunk, ChatRequest, ChatResponse, ChatStream, ReasoningEffort, ResponseFormat, ToolChoice,
     UpstreamModel,
 };
+pub use usage_plugin::{usage_response_json, UsagePlugin};
 
 /// Build a [`ModelRouter`] from configuration, wiring an optional usage sink and metrics.
 pub fn build_router(

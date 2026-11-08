@@ -36,8 +36,7 @@ pub async fn should_reflect(
     if existing.is_empty() {
         return Ok(true);
     }
-    let average = existing.iter().map(|node| node.importance).sum::<f64>()
-        / existing.len() as f64;
+    let average = existing.iter().map(|node| node.importance).sum::<f64>() / existing.len() as f64;
     Ok(average >= config.reflection_threshold)
 }
 

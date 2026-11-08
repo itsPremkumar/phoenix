@@ -50,9 +50,7 @@ use std::collections::BTreeSet;
 const NAME_SEPARATOR: &str = "\u{1f}";
 
 /// The outcome of one CI check-run or commit status, as reported by GitHub.
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CheckState {
     /// The check passed.
@@ -263,10 +261,7 @@ pub fn next_baseline(prev: Option<&CiBaseline>, snapshot: &CiSnapshot) -> Baseli
 /// failing) are ordinary fingerprint changes ([`next_baseline`] →
 /// [`BaselineStep::Changed`]), never recovery reports; and a baseline that
 /// never saw a failure reports nothing when checks merely stay green.
-pub fn recovery_only_when_all_pass(
-    prev_failing: &BTreeSet<String>,
-    snapshot: &CiSnapshot,
-) -> bool {
+pub fn recovery_only_when_all_pass(prev_failing: &BTreeSet<String>, snapshot: &CiSnapshot) -> bool {
     !prev_failing.is_empty() && failing_set(snapshot).is_empty()
 }
 
@@ -393,16 +388,10 @@ mod tests {
             None,
             &snap(&[("build", CheckState::Pending)]),
         ));
-        let step = next_baseline(
-            Some(&running),
-            &snap(&[("build", CheckState::Success)]),
-        );
+        let step = next_baseline(Some(&running), &snap(&[("build", CheckState::Success)]));
         assert_eq!(step, BaselineStep::Unchanged);
 
-        let grew = next_baseline(
-            Some(&running),
-            &snap(&[("build", CheckState::Failure)]),
-        );
+        let grew = next_baseline(Some(&running), &snap(&[("build", CheckState::Failure)]));
         assert!(
             matches!(grew, BaselineStep::Changed { .. }),
             "pending → failure is a real set change and fires"
@@ -428,11 +417,17 @@ mod tests {
     fn unchanged_fingerprint_emits_nothing() {
         let baseline = initial(next_baseline(
             None,
-            &snap(&[("build", CheckState::Failure), ("lint", CheckState::Success)]),
+            &snap(&[
+                ("build", CheckState::Failure),
+                ("lint", CheckState::Success),
+            ]),
         ));
         let step = next_baseline(
             Some(&baseline),
-            &snap(&[("lint", CheckState::Pending), ("build", CheckState::Failure)]),
+            &snap(&[
+                ("lint", CheckState::Pending),
+                ("build", CheckState::Failure),
+            ]),
         );
         assert_eq!(step, BaselineStep::Unchanged);
     }
@@ -482,10 +477,7 @@ mod tests {
         ));
 
         // Failure → success: one Changed step (recovery of the check).
-        let second = match next_baseline(
-            Some(&first),
-            &snap(&[("flaky", CheckState::Success)]),
-        ) {
+        let second = match next_baseline(Some(&first), &snap(&[("flaky", CheckState::Success)])) {
             BaselineStep::Changed {
                 baseline,
                 newly_failing,
@@ -501,10 +493,7 @@ mod tests {
         // Success → failure again: a second Changed step. Two triggers for
         // one flake — accepted per the plan; nothing fires in between for
         // pending/stale churn.
-        match next_baseline(
-            Some(&second),
-            &snap(&[("flaky", CheckState::Failure)]),
-        ) {
+        match next_baseline(Some(&second), &snap(&[("flaky", CheckState::Failure)])) {
             BaselineStep::Changed {
                 baseline,
                 newly_failing,
@@ -522,17 +511,32 @@ mod tests {
     /// the new snapshot is all green.
     #[test]
     fn recovery_only_when_all_pass_rule() {
-        let all_pass = snap(&[("build", CheckState::Success), ("lint", CheckState::Skipped)]);
-        let still_failing = snap(&[("build", CheckState::Failure), ("lint", CheckState::Success)]);
+        let all_pass = snap(&[
+            ("build", CheckState::Success),
+            ("lint", CheckState::Skipped),
+        ]);
+        let still_failing = snap(&[
+            ("build", CheckState::Failure),
+            ("lint", CheckState::Success),
+        ]);
 
         // Nothing to recover from.
         assert!(!recovery_only_when_all_pass(&set(&[]), &all_pass));
         // Still failing.
-        assert!(!recovery_only_when_all_pass(&set(&["build"]), &still_failing));
+        assert!(!recovery_only_when_all_pass(
+            &set(&["build"]),
+            &still_failing
+        ));
         // The real thing.
-        assert!(recovery_only_when_all_pass(&set(&["build", "lint"]), &all_pass));
+        assert!(recovery_only_when_all_pass(
+            &set(&["build", "lint"]),
+            &all_pass
+        ));
         // Partial recovery is an ordinary fingerprint change, not recovery.
-        assert!(!recovery_only_when_all_pass(&set(&["build", "lint"]), &still_failing));
+        assert!(!recovery_only_when_all_pass(
+            &set(&["build", "lint"]),
+            &still_failing
+        ));
     }
 
     /// Baseline serde: the default reads back as the synthetic empty-set

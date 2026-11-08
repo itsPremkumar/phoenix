@@ -33,9 +33,7 @@ use serde::{Deserialize, Serialize};
 
 /// A PR's lifecycle state, as polled from GitHub (plan B7 "reconcile polled
 /// PR state").
-#[derive(
-    Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default,
-)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum PullState {
     /// The PR is open (or was reopened — plan B7: "reopened → re-bind").
@@ -272,8 +270,7 @@ mod tests {
         assert!(!pull.is_agent_authored);
 
         let partial: PullRef =
-            serde_json::from_value(serde_json::json!({ "number": 7, "state": "merged" }))
-                .unwrap();
+            serde_json::from_value(serde_json::json!({ "number": 7, "state": "merged" })).unwrap();
         assert_eq!(partial.number, 7);
         assert_eq!(partial.state, PullState::Merged);
         assert_eq!(partial.head_branch, "", "missing fields default");

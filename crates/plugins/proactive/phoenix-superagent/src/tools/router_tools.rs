@@ -1021,26 +1021,59 @@ pub fn validate_eval_decision(rules: &RuleSet, args: &EvalDecideToolArgs) -> Res
 
 /// The advanced host path requires affirmative coverage of every enabled rule;
 /// a missing entry is not silently interpreted as a negative verdict.
-pub fn validate_full_rule_decision(snapshot: &PolicySnapshot, args: &EvalDecideToolArgs) -> Result<(), String> {
+pub fn validate_full_rule_decision(
+    snapshot: &PolicySnapshot,
+    args: &EvalDecideToolArgs,
+) -> Result<(), String> {
     validate_eval_decision(&snapshot.rules, args)?;
-    if args.policy_version.as_deref() != Some(snapshot.version.as_str()) { return Err("assessment policy seal is missing or stale".into()); }
-    if !matches!(args.decision.as_str(), "accept" | "ignore" | "unavailable") { return Err("a semantic assessment cannot stop another ticket".into()); }
-    let expected: std::collections::BTreeSet<_> = snapshot.rules.enabled().map(|rule| rule.id.as_str()).collect();
+    if args.policy_version.as_deref() != Some(snapshot.version.as_str()) {
+        return Err("assessment policy seal is missing or stale".into());
+    }
+    if !matches!(args.decision.as_str(), "accept" | "ignore" | "unavailable") {
+        return Err("a semantic assessment cannot stop another ticket".into());
+    }
+    let expected: std::collections::BTreeSet<_> = snapshot
+        .rules
+        .enabled()
+        .map(|rule| rule.id.as_str())
+        .collect();
     let mut seen = std::collections::BTreeSet::new();
     let mut matched = std::collections::BTreeSet::new();
     for verdict in &args.rule_verdicts {
-        if !expected.contains(verdict.rule_id.as_str()) || !seen.insert(verdict.rule_id.as_str()) { return Err("rule verdicts contain a duplicate, disabled or unknown rule".into()); }
-        if verdict.evidence.trim().is_empty() || verdict.evidence.chars().count() > 1200 { return Err("every rule verdict requires bounded explicit evidence, including non-matches".into()); }
-        if verdict.matched { matched.insert(verdict.rule_id.as_str()); }
+        if !expected.contains(verdict.rule_id.as_str()) || !seen.insert(verdict.rule_id.as_str()) {
+            return Err("rule verdicts contain a duplicate, disabled or unknown rule".into());
+        }
+        if verdict.evidence.trim().is_empty() || verdict.evidence.chars().count() > 1200 {
+            return Err(
+                "every rule verdict requires bounded explicit evidence, including non-matches"
+                    .into(),
+            );
+        }
+        if verdict.matched {
+            matched.insert(verdict.rule_id.as_str());
+        }
     }
-    if seen != expected { return Err("assessment requires exactly one verdict for every enabled rule".into()); }
-    if matched != args.matched_rules.iter().map(String::as_str).collect() { return Err("matched_rules disagrees with the full rule verdicts".into()); }
-    if args.scope.as_ref().is_some_and(|scope| scope.chars().count() > 1500)
-        || args.acknowledgement.as_ref().is_some_and(|ack| word_count(ack) > 100)
+    if seen != expected {
+        return Err("assessment requires exactly one verdict for every enabled rule".into());
+    }
+    if matched != args.matched_rules.iter().map(String::as_str).collect() {
+        return Err("matched_rules disagrees with the full rule verdicts".into());
+    }
+    if args
+        .scope
+        .as_ref()
+        .is_some_and(|scope| scope.chars().count() > 1500)
+        || args
+            .acknowledgement
+            .as_ref()
+            .is_some_and(|ack| word_count(ack) > 100)
         || args.intent_evidence.chars().count() > 4000
         || args.direction.evidence.chars().count() > 1200
-        || args.direction.target_basis.chars().count() > 1500 {
-        return Err("assessment direction, scope, evidence or acknowledgement exceeds its budget".into());
+        || args.direction.target_basis.chars().count() > 1500
+    {
+        return Err(
+            "assessment direction, scope, evidence or acknowledgement exceeds its budget".into(),
+        );
     }
     Ok(())
 }
@@ -1101,11 +1134,17 @@ impl SuperagentEvalDecideTool {
         }
     }
 
-    pub fn with_full_verdicts(mut self) -> Self { self.full_verdicts = true; self }
+    pub fn with_full_verdicts(mut self) -> Self {
+        self.full_verdicts = true;
+        self
+    }
 
     /// A scoped router window captures a validated proposal only. The host
     /// applies it after the run, policy recheck, and durable decision commit.
-    pub fn capture_only(mut self, capture: Arc<std::sync::Mutex<Option<EvalDecideToolArgs>>>) -> Self {
+    pub fn capture_only(
+        mut self,
+        capture: Arc<std::sync::Mutex<Option<EvalDecideToolArgs>>>,
+    ) -> Self {
         self.full_verdicts = true;
         self.capture = Some(capture);
         self
@@ -1211,10 +1250,25 @@ impl PhoenixTool for SuperagentEvalDecideTool {
             "assessment".into(),
         ];
         if self.full_verdicts {
-            spec.input_schema["required"] = json!(["trigger_id", "decision", "policy_version", "rule_verdicts", "direction", "intent_evidence"]);
-            spec.input_schema["properties"]["direction"]["required"] = json!(["implementation_requested","target_basis","requires_design_decision","evidence"]);
+            spec.input_schema["required"] = json!([
+                "trigger_id",
+                "decision",
+                "policy_version",
+                "rule_verdicts",
+                "direction",
+                "intent_evidence"
+            ]);
+            spec.input_schema["properties"]["direction"]["required"] = json!([
+                "implementation_requested",
+                "target_basis",
+                "requires_design_decision",
+                "evidence"
+            ]);
         }
-        if self.capture.is_some() { spec.risk = RiskLevel::ReadOnly; spec.timeout_ms = 5000; }
+        if self.capture.is_some() {
+            spec.risk = RiskLevel::ReadOnly;
+            spec.timeout_ms = 5000;
+        }
         spec
     }
 
@@ -1227,14 +1281,29 @@ impl PhoenixTool for SuperagentEvalDecideTool {
             Ok(policy) => policy.unwrap_or_default(),
             Err(error) => return ToolOutput::error(error),
         };
-        let snapshot = if self.capture.is_some() { (*self.snapshot).clone() } else { crate::engine::eval::policy_snapshot_from_domain(&policy) };
-        let valid = if self.full_verdicts { validate_full_rule_decision(&snapshot, &args) } else { validate_eval_decision(&snapshot.rules, &args) };
+        let snapshot = if self.capture.is_some() {
+            (*self.snapshot).clone()
+        } else {
+            crate::engine::eval::policy_snapshot_from_domain(&policy)
+        };
+        let valid = if self.full_verdicts {
+            validate_full_rule_decision(&snapshot, &args)
+        } else {
+            validate_eval_decision(&snapshot.rules, &args)
+        };
         if let Err(err) = valid {
             return ToolOutput::error(err);
         }
         if let Some(capture) = &self.capture {
-            let mut captured = match capture.lock() { Ok(capture) => capture, Err(_) => return ToolOutput::error("assessment capture is unavailable") };
-            if captured.as_ref().is_some_and(|old| old != &args) { return ToolOutput::error("an assessment window may submit only one immutable verdict"); }
+            let mut captured = match capture.lock() {
+                Ok(capture) => capture,
+                Err(_) => return ToolOutput::error("assessment capture is unavailable"),
+            };
+            if captured.as_ref().is_some_and(|old| old != &args) {
+                return ToolOutput::error(
+                    "an assessment window may submit only one immutable verdict",
+                );
+            }
             *captured = Some(args.clone());
             return ToolOutput::ok("Validated assessment proposal captured; no ticket, stop, approval, or outside effect was applied.").with_structured(decision_json(&args));
         }

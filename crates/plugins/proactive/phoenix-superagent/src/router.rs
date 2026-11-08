@@ -91,7 +91,9 @@ async fn list_projects(State(index): State<ProjectIndex>, request: Request) -> R
     // An authenticated caller with no matching projects sees an empty list,
     // not other owners' identifiers. Missing host identity fails closed.
     let mut authenticated = !matches!(
-        index.authorizer.authorize(&request, &crate::engine::runtime::RuntimeScope::default()),
+        index
+            .authorizer
+            .authorize(&request, &crate::engine::runtime::RuntimeScope::default()),
         Err(PanelAccessError::Unauthenticated)
     );
     let mut projects = Vec::new();

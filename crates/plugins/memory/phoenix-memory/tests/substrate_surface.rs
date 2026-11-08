@@ -6,8 +6,8 @@ use std::sync::Arc;
 use phoenix_memory::benchmark::run_strategy_benchmark;
 use phoenix_memory::lifecycle_jobs::runner::run_owner_pass;
 use phoenix_memory::memory_tools::{
-    MemoryContextTool, MemoryForgetTool, MemoryInspectTool, MemoryRecallTool, MemoryRememberTool,
-    MemoryUploadTool, MemoryReflectTool, TOOL_SCOPE,
+    MemoryContextTool, MemoryForgetTool, MemoryInspectTool, MemoryRecallTool, MemoryReflectTool,
+    MemoryRememberTool, MemoryUploadTool, TOOL_SCOPE,
 };
 use phoenix_memory::service::MemoryService;
 use phoenix_plugin_sdk::PhoenixTool;
@@ -17,7 +17,9 @@ async fn surreal_service(owner: &str) -> MemoryService {
     let engine = phoenix_memory::storage_backend::engine::SurrealEngine::open_in_memory()
         .await
         .expect("open in-memory SurrealDB engine");
-    let store = Arc::new(phoenix_memory::storage_backend::SurrealMemoryStore::new(engine));
+    let store = Arc::new(phoenix_memory::storage_backend::SurrealMemoryStore::new(
+        engine,
+    ));
     store
         .substrate()
         .apply_schema()
@@ -157,12 +159,10 @@ async fn surreal_substrate_tools_body() {
     assert!(!out_ref.is_error);
     let s_ref = out_ref.structured.expect("structured");
     assert!(!s_ref["records"].as_array().expect("records").is_empty());
-    assert!(
-        !s_ref["traced_queries"]
-            .as_array()
-            .expect("traced_queries")
-            .is_empty()
-    );
+    assert!(!s_ref["traced_queries"]
+        .as_array()
+        .expect("traced_queries")
+        .is_empty());
 
     // 7. Cross-owner isolation: Bob cannot inspect or forget Alice's record.
     let bob_inspect = MemoryInspectTool::new(bob_shared.clone());
@@ -182,7 +182,11 @@ async fn surreal_substrate_tools_body() {
 
     // 8. Soft-forget on SurrealDB sets state = "forgotten" and keeps record inspectable.
     let out_forget = forget.execute(&json!({ "record_id": id2 })).await;
-    assert!(!out_forget.is_error, "forget failed: {}", out_forget.content);
+    assert!(
+        !out_forget.is_error,
+        "forget failed: {}",
+        out_forget.content
+    );
     let s_forget = out_forget.structured.expect("structured");
     assert_eq!(s_forget["state"], json!("forgotten"));
 

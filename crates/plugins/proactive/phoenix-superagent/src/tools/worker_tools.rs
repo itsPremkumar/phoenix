@@ -548,20 +548,15 @@ impl PhoenixTool for SuperagentWorkerAckTool {
             return ToolOutput::error(err);
         }
 
-        let ticket = match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id)
-            .await
-        {
-            Ok(ticket) => ticket,
-            Err(err) => return ToolOutput::error(err),
-        };
+        let ticket =
+            match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id).await {
+                Ok(ticket) => ticket,
+                Err(err) => return ToolOutput::error(err),
+            };
         if let Err(err) = refuse_ended(&ticket) {
             return ToolOutput::error(err);
         }
-        let assignment = match self
-            .repo
-            .get_active_assignment_for_ticket(&ticket.id)
-            .await
-        {
+        let assignment = match self.repo.get_active_assignment_for_ticket(&ticket.id).await {
             Ok(Some(assignment)) => assignment,
             Ok(None) => {
                 return ToolOutput::error(format!(
@@ -678,20 +673,15 @@ impl PhoenixTool for SuperagentWorkerHandbackTool {
             return ToolOutput::error(err);
         }
 
-        let ticket = match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id)
-            .await
-        {
-            Ok(ticket) => ticket,
-            Err(err) => return ToolOutput::error(err),
-        };
+        let ticket =
+            match resolve_unique_open_ticket_for_trigger(&self.repo, &args.trigger_id).await {
+                Ok(ticket) => ticket,
+                Err(err) => return ToolOutput::error(err),
+            };
         if let Err(err) = refuse_ended(&ticket) {
             return ToolOutput::error(err);
         }
-        let assignment = match self
-            .repo
-            .get_active_assignment_for_ticket(&ticket.id)
-            .await
-        {
+        let assignment = match self.repo.get_active_assignment_for_ticket(&ticket.id).await {
             Ok(Some(assignment)) => assignment,
             Ok(None) => {
                 return ToolOutput::error(format!(
@@ -719,9 +709,7 @@ impl PhoenixTool for SuperagentWorkerHandbackTool {
         // Close the assignment binding (the coordinator only ends it on
         // `ready`; a handback ends it too, carrying the same report).
         if let Err(err) = self.repo.end_assignment(&assignment.id, Some(report)).await {
-            return ToolOutput::error(format!(
-                "Failed to end the handed-back assignment: {err}"
-            ));
+            return ToolOutput::error(format!("Failed to end the handed-back assignment: {err}"));
         }
         // Return the ticket to the dispatch queue: the pass cycle launches
         // queued tickets when a slot frees (B4).
@@ -730,9 +718,7 @@ impl PhoenixTool for SuperagentWorkerHandbackTool {
             .update_ticket_stage(&ticket.id, TicketStage::Queued)
             .await
         {
-            return ToolOutput::error(format!(
-                "Failed to re-queue the handed-back ticket: {err}"
-            ));
+            return ToolOutput::error(format!("Failed to re-queue the handed-back ticket: {err}"));
         }
 
         ToolOutput::ok(format!(
@@ -846,7 +832,11 @@ impl PhoenixTool for SuperagentWorkerUnrelatedTool {
             Err(err) => return ToolOutput::error(err),
         };
         for ticket_id in &open_ids {
-            if let Err(err) = self.repo.add_subscription(ticket_id, &args.thread, true).await {
+            if let Err(err) = self
+                .repo
+                .add_subscription(ticket_id, &args.thread, true)
+                .await
+            {
                 return ToolOutput::error(format!(
                     "Failed to demote the subscription of ticket {ticket_id}: {err}"
                 ));
@@ -901,8 +891,13 @@ mod tests {
 
     #[test]
     fn ack_text_budget_is_enforced() {
-        assert!(validate_word_budget(&"word ".repeat(ACK_MAX_WORDS), ACK_MAX_WORDS, "text").is_ok());
-        assert!(validate_word_budget(&"word ".repeat(ACK_MAX_WORDS + 1), ACK_MAX_WORDS, "text").is_err());
+        assert!(
+            validate_word_budget(&"word ".repeat(ACK_MAX_WORDS), ACK_MAX_WORDS, "text").is_ok()
+        );
+        assert!(
+            validate_word_budget(&"word ".repeat(ACK_MAX_WORDS + 1), ACK_MAX_WORDS, "text")
+                .is_err()
+        );
     }
 
     #[test]
@@ -911,7 +906,12 @@ mod tests {
         assert!(validate_char_budget(&reason, HANDBACK_MAX_CHARS, "reason").is_ok());
         assert!(validate_char_budget(&format!("{reason}x"), HANDBACK_MAX_CHARS, "reason").is_err());
         // Character (not byte) budgeting.
-        assert!(validate_char_budget(&"é".repeat(UNRELATED_MAX_CHARS), UNRELATED_MAX_CHARS, "reason").is_ok());
+        assert!(validate_char_budget(
+            &"é".repeat(UNRELATED_MAX_CHARS),
+            UNRELATED_MAX_CHARS,
+            "reason"
+        )
+        .is_ok());
     }
 
     // --- stage-rule refusals -------------------------------------------------
@@ -978,10 +978,19 @@ mod tests {
     fn restrictive_guard() -> CapabilityGuard {
         CapabilityGuard::new(Capabilities {
             fs: vec![
-                PathSpec { glob: "src/**".into(), write: true },
-                PathSpec { glob: "docs/*.md".into(), write: false },
+                PathSpec {
+                    glob: "src/**".into(),
+                    write: true,
+                },
+                PathSpec {
+                    glob: "docs/*.md".into(),
+                    write: false,
+                },
             ],
-            net: vec![HostSpec { host: "api.github.com".into(), port: Some(443) }],
+            net: vec![HostSpec {
+                host: "api.github.com".into(),
+                port: Some(443),
+            }],
             shell_allow: vec!["cargo".into(), "git".into()],
             shell_block: vec!["rm -rf".into()],
             ..Capabilities::default()
@@ -999,10 +1008,16 @@ mod tests {
         let guard = restrictive_guard();
         // Out of scope: refused.
         assert!(guard.check_path("../Cargo.toml", true).is_err());
-        assert!(guard.check_path("docs/readme.md", true).is_err(), "read-only spec");
+        assert!(
+            guard.check_path("docs/readme.md", true).is_err(),
+            "read-only spec"
+        );
         assert!(guard.check_net("evil.example.net", Some(80)).is_err());
         assert!(guard.check_shell("curl").is_err());
-        assert!(guard.check_shell("rm").is_err(), "blocklist wins over the allowlist");
+        assert!(
+            guard.check_shell("rm").is_err(),
+            "blocklist wins over the allowlist"
+        );
         // In scope: permitted.
         assert!(guard.check_path("src/lib.rs", true).is_ok());
         assert!(guard.check_path("docs/readme.md", false).is_ok());
@@ -1039,11 +1054,9 @@ mod tests {
             Ok(())
         );
         // Inside a wired guard the same layer is deny-by-default.
-        assert!(
-            CapabilityGuard::new(Capabilities::default())
-                .check_path("src/lib.rs", false)
-                .is_err()
-        );
+        assert!(CapabilityGuard::new(Capabilities::default())
+            .check_path("src/lib.rs", false)
+            .is_err());
     }
 
     /// Every refusal reaches the tool result as the Phoenix-mapped reason:
@@ -1051,7 +1064,9 @@ mod tests {
     #[test]
     fn refusals_carry_the_phoenix_mapped_reason() {
         use phoenix_core::ErrorClass;
-        let violation = restrictive_guard().check_path("../Cargo.toml", true).unwrap_err();
+        let violation = restrictive_guard()
+            .check_path("../Cargo.toml", true)
+            .unwrap_err();
         let mapped = PhoenixError::from(violation);
         assert_eq!(mapped.class(), ErrorClass::Permission);
         let message = mapped.to_string();

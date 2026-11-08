@@ -85,7 +85,11 @@ impl MemoryOs {
                 owner,
                 1,
                 None,
-                &format!("[spilled from sensory:{}] {}", entry.source, entry.text.trim()),
+                &format!(
+                    "[spilled from sensory:{}] {}",
+                    entry.source,
+                    entry.text.trim()
+                ),
                 None,
                 None,
                 vec![format!("sensory:{}", entry.source)],

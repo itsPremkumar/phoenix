@@ -11,7 +11,9 @@
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{BlackboardKind, BlackboardRecord, CognitionError, CognitionResult, OwnerScope};
+use crate::cognition_engine::types::{
+    BlackboardKind, BlackboardRecord, CognitionError, CognitionResult, OwnerScope,
+};
 
 /// Write one entry to a swarm's board.
 ///
@@ -28,8 +30,10 @@ pub async fn write(
     kind: BlackboardKind,
     written_by: &str,
 ) -> CognitionResult<BlackboardRecord> {
-    repo.board_write(owner, swarm_id, topic, key, content, kind, written_by, "swarm", None)
-        .await
+    repo.board_write(
+        owner, swarm_id, topic, key, content, kind, written_by, "swarm", None,
+    )
+    .await
 }
 
 /// Read a board's active entries, optionally narrowed to one topic.
@@ -107,7 +111,10 @@ pub async fn changes_since(
                     "scope",
                     phoenix_storage_surrealdb::engine::value(owner.scope.clone()),
                 ),
-                ("limit", phoenix_storage_surrealdb::engine::value(limit as u32)),
+                (
+                    "limit",
+                    phoenix_storage_surrealdb::engine::value(limit as u32),
+                ),
             ],
         )
         .await
@@ -186,7 +193,10 @@ mod tests {
     fn render_shows_key_topic_revision_and_author() {
         let entries = vec![entry("plan", "q1", "use rocksdb", "bot-a", 1)];
         let text = render(&entries, 4096);
-        assert!(text.contains("[plan/q1#r1] bot-a: use rocksdb"), "got: {text}");
+        assert!(
+            text.contains("[plan/q1#r1] bot-a: use rocksdb"),
+            "got: {text}"
+        );
     }
 
     #[test]

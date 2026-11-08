@@ -209,74 +209,71 @@ pub async fn compose_superagent(
     projects: &phoenix_projects::ProjectService,
 ) -> Result<SuperagentComposition, String> {
     let repository = SuperagentRepository::new(Arc::new(repositories.engine.clone()));
-    let construct =
-        |repository: SuperagentRepository, settings: SuperagentConfig| -> Result<_, String> {
-            let scoped = repositories.scoped_to(&repository.scope().owner_id);
-            let executor = Arc::new(ServerSuperagentAssignmentExecutor::new(
-                repository.clone(),
-                settings.clone(),
-                config.clone(),
-                RuntimeRepositories {
-                    conversations: scoped.conversations,
-                    runs: scoped.runs,
-                    usage: scoped.usage,
-                    ledger: scoped.tool_ledger,
-                    audit: scoped.audit,
-                    bots: scoped.bots,
-                    inbox: scoped.cross_session,
-                },
-            )?);
-            let router = models.clone();
-            let selected_model = settings.execution.role_models.get("router").cloned();
-            let call: phoenix_superagent::engine::eval::ModelAssessorFn = Arc::new(move |prompt| {
-                let router = router.clone();
-                let selected_model = selected_model.clone();
-                Box::pin(async move {
-                    let model = selected_model
-                        .as_deref()
-                        .or_else(|| router.default_model())
-                        .ok_or_else(|| "no router model is configured".to_string())?;
-                    let request = phoenix_models::ChatRequest::new(
-                        model,
-                        vec![phoenix_core::Message::user(prompt)],
-                    )
-                    .with_max_tokens(2048);
-                    router
-                        .complete_auxiliary(&request, Some(model))
-                        .await
-                        .map(|response| response.content)
-                        .map_err(|error| error.public_message())
-                })
-            });
-            let eval = Arc::new(
-                phoenix_superagent::engine::eval::EvalEngine::new(Arc::new(
-                    phoenix_superagent::engine::eval::LlmAssessor::new(call),
-                ))
-                .with_proposed_capabilities(settings.default_capabilities.clone())
-                .with_model_call_observer(Arc::new(
-                    phoenix_superagent::cost_ledger::CostLedgerObserver::new(
-                        repository.clone(),
-                    ),
-                )),
-            );
-            let coordinator = Arc::new(
-                phoenix_superagent::SuperagentCoordinator::new(
-                    repository,
-                    &settings.worktree_base_dir,
-                    &settings.repo_root,
-                    eval,
+    let construct = |repository: SuperagentRepository,
+                     settings: SuperagentConfig|
+     -> Result<_, String> {
+        let scoped = repositories.scoped_to(&repository.scope().owner_id);
+        let executor = Arc::new(ServerSuperagentAssignmentExecutor::new(
+            repository.clone(),
+            settings.clone(),
+            config.clone(),
+            RuntimeRepositories {
+                conversations: scoped.conversations,
+                runs: scoped.runs,
+                usage: scoped.usage,
+                ledger: scoped.tool_ledger,
+                audit: scoped.audit,
+                bots: scoped.bots,
+                inbox: scoped.cross_session,
+            },
+        )?);
+        let router = models.clone();
+        let selected_model = settings.execution.role_models.get("router").cloned();
+        let call: phoenix_superagent::engine::eval::ModelAssessorFn = Arc::new(move |prompt| {
+            let router = router.clone();
+            let selected_model = selected_model.clone();
+            Box::pin(async move {
+                let model = selected_model
+                    .as_deref()
+                    .or_else(|| router.default_model())
+                    .ok_or_else(|| "no router model is configured".to_string())?;
+                let request = phoenix_models::ChatRequest::new(
+                    model,
+                    vec![phoenix_core::Message::user(prompt)],
                 )
-                .with_policy_max_capabilities(settings.policy_max_capabilities.clone())
-                .with_max_workers(settings.clamped_max_workers())
-                .with_eval_timeout_ms(settings.eval_timeout_ms)
-                .with_executor(executor.clone())
-                .with_delegation_handles(
-                    phoenix_superagent::delegation::DelegationHandles::default(),
-                ),
-            );
-            coordinator.attach_runtime_read_model(executor.clone())?;
-            Ok((coordinator, executor))
-        };
+                .with_max_tokens(2048);
+                router
+                    .complete_auxiliary(&request, Some(model))
+                    .await
+                    .map(|response| response.content)
+                    .map_err(|error| error.public_message())
+            })
+        });
+        let eval = Arc::new(
+            phoenix_superagent::engine::eval::EvalEngine::new(Arc::new(
+                phoenix_superagent::engine::eval::LlmAssessor::new(call),
+            ))
+            .with_proposed_capabilities(settings.default_capabilities.clone())
+            .with_model_call_observer(Arc::new(
+                phoenix_superagent::cost_ledger::CostLedgerObserver::new(repository.clone()),
+            )),
+        );
+        let coordinator = Arc::new(
+            phoenix_superagent::SuperagentCoordinator::new(
+                repository,
+                &settings.worktree_base_dir,
+                &settings.repo_root,
+                eval,
+            )
+            .with_policy_max_capabilities(settings.policy_max_capabilities.clone())
+            .with_max_workers(settings.clamped_max_workers())
+            .with_eval_timeout_ms(settings.eval_timeout_ms)
+            .with_executor(executor.clone())
+            .with_delegation_handles(phoenix_superagent::delegation::DelegationHandles::default()),
+        );
+        coordinator.attach_runtime_read_model(executor.clone())?;
+        Ok((coordinator, executor))
+    };
     let (coordinator, executor) = construct(repository.clone(), settings.clone())?;
     let authorizer = Arc::new(HttpPanelAuthorizer {
         policy: Arc::new(

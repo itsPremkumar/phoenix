@@ -626,25 +626,21 @@ pub async fn build_tooling_with(
     let memory_plugin_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_memory::MemoryPlugin::ID);
-    let delegation_registry_supplied = extra_plugins
-        .iter()
-        .any(|plugin| {
-            plugin.manifest().id == phoenix_agent::delegation::DelegationRegistry::PLUGIN_ID
-        });
+    let delegation_registry_supplied = extra_plugins.iter().any(|plugin| {
+        plugin.manifest().id == phoenix_agent::delegation::DelegationRegistry::PLUGIN_ID
+    });
     let subagent_extensions_supplied = extra_plugins
         .iter()
-        .any(|plugin| {
-            plugin.manifest().id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID
-        });
+        .any(|plugin| plugin.manifest().id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID);
     let letta_plugin_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_letta::LettaPlugin::ID);
     let expert_panel_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_agent::ExpertPanelPlugin::ID);
-    let audit_plugin_supplied = extra_plugins.iter().any(|plugin| {
-        plugin.manifest().id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID
-    });
+    let audit_plugin_supplied = extra_plugins
+        .iter()
+        .any(|plugin| plugin.manifest().id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID);
     if config
         .plugins
         .get(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)
@@ -661,12 +657,16 @@ pub async fn build_tooling_with(
         .get(phoenix_memory::MemoryPlugin::ID)
         .is_some_and(|activation| !activation.enabled);
     if memory_explicitly_disabled {
-        let enabled_dependents = config.plugins.iter().filter_map(|(id, activation)| {
-            (id.starts_with("phoenix.memory.")
-                && id != phoenix_memory::MemoryPlugin::ID
-                && activation.enabled)
-                .then_some(id.as_str())
-        }).collect::<Vec<_>>();
+        let enabled_dependents = config
+            .plugins
+            .iter()
+            .filter_map(|(id, activation)| {
+                (id.starts_with("phoenix.memory.")
+                    && id != phoenix_memory::MemoryPlugin::ID
+                    && activation.enabled)
+                    .then_some(id.as_str())
+            })
+            .collect::<Vec<_>>();
         if !enabled_dependents.is_empty() {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,
@@ -675,7 +675,8 @@ pub async fn build_tooling_with(
                     enabled_dependents.join(", "),
                     phoenix_memory::MemoryPlugin::ID,
                 ),
-            ).into());
+            )
+            .into());
         }
     }
     if !memory_plugin_supplied && !memory_explicitly_disabled {
@@ -720,11 +721,7 @@ pub async fn build_tooling_with(
         let (manifests, issues) = phoenix_plugins::discover_report(&directory);
         let mut host = phoenix_plugins::ExternalPluginHost::new();
         for issue in issues {
-            let plugin_id = issue
-                .plugin_id
-                .as_deref()
-                .unwrap_or("unknown")
-                .to_owned();
+            let plugin_id = issue.plugin_id.as_deref().unwrap_or("unknown").to_owned();
             let issue_path = issue
                 .path
                 .as_deref()
@@ -774,10 +771,7 @@ pub async fn build_tooling_with(
             let manifest = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref());
             let activation = plugin_config.entry(manifest.id.clone()).or_default();
             activation.grants.insert("services.register".into());
-            if manifest
-                .requested_permissions
-                .contains("routes.register")
-            {
+            if manifest.requested_permissions.contains("routes.register") {
                 activation.grants.insert("routes.register".into());
             }
             linked_plugins.register(plugin)?;
@@ -831,9 +825,9 @@ pub async fn build_tooling_with(
         linked_plugins.register(plugin)?;
     }
     if !expert_panel_supplied {
-        let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
-            Arc::new(store.clone()),
-        ));
+        let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(Arc::new(
+            store.clone(),
+        )));
         let activation = plugin_config
             .entry(phoenix_agent::ExpertPanelPlugin::ID.into())
             .or_default();
@@ -1149,16 +1143,19 @@ pub async fn build_tooling_with(
             let activation = plugin_config.entry(id).or_default();
             activation.grants.insert("services.register".into());
             linked_plugins.register(plugin)?;
-        } else if id
-            .split('.')
-            .nth(2)
-            .is_some_and(|kind| {
-                matches!(
-                    kind,
-                    "preset" | "role" | "strategy" | "planner" | "executor" | "verifier" | "recovery" | "collector"
-                )
-            })
-        {
+        } else if id.split('.').nth(2).is_some_and(|kind| {
+            matches!(
+                kind,
+                "preset"
+                    | "role"
+                    | "strategy"
+                    | "planner"
+                    | "executor"
+                    | "verifier"
+                    | "recovery"
+                    | "collector"
+            )
+        }) {
             // Subagent capability contributions are mounted through the shared catalog. They
             // receive that one named service and no additional execution or data permission.
             let activation = plugin_config.entry(id).or_default();
@@ -1233,19 +1230,20 @@ pub async fn build_tooling_with(
     tool_policy.memory = if memory_explicitly_disabled {
         None
     } else {
-        Some(plugin_host.service::<phoenix_memory::MemoryService>(
-            phoenix_memory::MemoryPlugin::SERVICE,
-        )?)
+        Some(
+            plugin_host
+                .service::<phoenix_memory::MemoryService>(phoenix_memory::MemoryPlugin::SERVICE)?,
+        )
     };
-    tool_policy.scheduler = Some(plugin_host.service::<phoenix_scheduler::Scheduler>(
-        "phoenix.scheduler.service",
-    )?);
+    tool_policy.scheduler =
+        Some(plugin_host.service::<phoenix_scheduler::Scheduler>("phoenix.scheduler.service")?);
     let bot_modes = plugin_host.service::<phoenix_agent::BotBehaviorModeRegistry>(
         phoenix_agent::BotBehaviorModeRegistry::SERVICE,
     )?;
-    let delegation_registry = plugin_host.service::<phoenix_agent::delegation::DelegationRegistry>(
-        phoenix_agent::delegation::DelegationRegistry::SERVICE,
-    )?;
+    let delegation_registry = plugin_host
+        .service::<phoenix_agent::delegation::DelegationRegistry>(
+            phoenix_agent::delegation::DelegationRegistry::SERVICE,
+        )?;
     let subagent_extensions = plugin_host.service::<phoenix_agent::SubagentExtensionRegistry>(
         phoenix_agent::SubagentExtensionRegistry::SERVICE,
     )?;
@@ -1265,9 +1263,11 @@ pub async fn build_tooling_with(
             ),
         }
     }
-    tools = tools.with_runtime_service(plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
-        phoenix_storage_surrealdb::AuditRecorder::SERVICE,
-    )?)?;
+    tools = tools.with_runtime_service(
+        plugin_host.service::<phoenix_storage_surrealdb::AuditRecorder>(
+            phoenix_storage_surrealdb::AuditRecorder::SERVICE,
+        )?,
+    )?;
     if config.memory.cognition.enabled {
         match plugin_host.service::<phoenix_cognition::CognitionService>(
             phoenix_cognition::CognitionPlugin::SERVICE,
@@ -1322,7 +1322,12 @@ pub async fn build_tooling_with(
             }
         };
     }
-    if let Some(reason) = memory_explicitly_disabled.then(|| format!("`{}` is disabled by operator configuration", phoenix_memory::MemoryPlugin::ID)) {
+    if let Some(reason) = memory_explicitly_disabled.then(|| {
+        format!(
+            "`{}` is disabled by operator configuration",
+            phoenix_memory::MemoryPlugin::ID
+        )
+    }) {
         tools = tools.with_unavailable_plugin(phoenix_memory::MemoryPlugin::ID, reason)?;
     } else {
         inject_memory_plugin_service!(
@@ -1410,9 +1415,8 @@ pub async fn build_tooling_with(
         )?,
     )?;
     if config.letta.enabled && letta_plugin_enabled {
-        let service = plugin_host.service::<phoenix_letta::LettaService>(
-            phoenix_letta::LettaPlugin::SERVICE,
-        )?;
+        let service = plugin_host
+            .service::<phoenix_letta::LettaService>(phoenix_letta::LettaPlugin::SERVICE)?;
         tools = tools.with_runtime_service(service)?;
     }
     match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>(
@@ -1420,10 +1424,8 @@ pub async fn build_tooling_with(
     ) {
         Ok(service) => tools = tools.with_runtime_service(service)?,
         Err(error) => {
-            tools = tools.with_unavailable_plugin(
-                phoenix_agent::ExpertPanelPlugin::ID,
-                error.to_string(),
-            )?;
+            tools = tools
+                .with_unavailable_plugin(phoenix_agent::ExpertPanelPlugin::ID, error.to_string())?;
             tracing::warn!(%error, "expert catalog plugin unavailable; expert routes will report this explicitly");
         }
     }
@@ -1444,9 +1446,8 @@ pub async fn build_tooling_with(
     }
     let mut statuses = plugin_host.statuses().to_vec();
     statuses.extend(external_plugin_statuses);
-    validate_plugin_identities(&statuses).map_err(|error| {
-        std::io::Error::new(std::io::ErrorKind::InvalidInput, error)
-    })?;
+    validate_plugin_identities(&statuses)
+        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidInput, error))?;
     Ok((tools, plugin_host, statuses))
 }
 
@@ -1484,7 +1485,11 @@ pub async fn mount_additional_plugin(
         .grants
         .extend(extra_grants.iter().map(|grant| (*grant).to_string()));
     plugin_host.mount_additional(plugin, activation).await?;
-    if let Some(status) = plugin_host.statuses().iter().find(|status| status.id == plugin_id) {
+    if let Some(status) = plugin_host
+        .statuses()
+        .iter()
+        .find(|status| status.id == plugin_id)
+    {
         plugin_statuses.retain(|existing| existing.id != plugin_id);
         plugin_statuses.push(status.clone());
     }
@@ -1556,7 +1561,8 @@ mod tests {
     #[test]
     fn built_in_tool_bundles_default_on_but_respect_explicit_disable() {
         let directory = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("plugins.db")).unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("plugins.db")).unwrap();
         let plugin = phoenix_tools::ToolBundlePlugin::new(
             phoenix_tools::WorkforceMessagingTool::ID,
             "workforce",
@@ -1649,19 +1655,18 @@ mod tests {
 
     async fn base_plugin_host() -> phoenix_plugins::PluginHost {
         let mut manifest = phoenix_plugins::PluginManifest::new("phoenix.test.base", "1.0.0");
-        manifest.requested_permissions.insert("services.register".into());
-        let base: Arc<dyn phoenix_plugins::PhoenixPlugin> =
-            Arc::new(AdditionalMountTestPlugin {
-                manifest,
-                activated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-            });
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        let base: Arc<dyn phoenix_plugins::PhoenixPlugin> = Arc::new(AdditionalMountTestPlugin {
+            manifest,
+            activated: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        });
         let mut host = phoenix_plugins::PluginHost::new();
         let mut base_activation = phoenix_plugins::PluginActivation::default();
         base_activation.grants.insert("services.register".into());
-        let authorized = std::collections::BTreeMap::from([(
-            "phoenix.test.base".to_string(),
-            base_activation,
-        )]);
+        let authorized =
+            std::collections::BTreeMap::from([("phoenix.test.base".to_string(), base_activation)]);
         host.mount(vec![base], &authorized)
             .await
             .expect("the base plugin mounts");
@@ -1673,7 +1678,9 @@ mod tests {
         Arc<std::sync::atomic::AtomicBool>,
     ) {
         let mut manifest = phoenix_plugins::PluginManifest::new("phoenix.test.additional", "1.0.0");
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         manifest
             .requested_permissions
             .insert("services.register".into());
@@ -1710,9 +1717,15 @@ mod tests {
             .insert("phoenix.test.additional".into(), activation);
         let (plugin, activated) = additional_mount_test_plugin();
 
-        mount_additional_plugin(&mut host, &mut statuses, &config, plugin, &["routes.register"])
-            .await
-            .expect("the post-composition mount succeeds");
+        mount_additional_plugin(
+            &mut host,
+            &mut statuses,
+            &config,
+            plugin,
+            &["routes.register"],
+        )
+        .await
+        .expect("the post-composition mount succeeds");
 
         assert!(activated.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(
@@ -1748,9 +1761,15 @@ mod tests {
             .insert("phoenix.test.additional".into(), activation);
         let (plugin, activated) = additional_mount_test_plugin();
 
-        mount_additional_plugin(&mut host, &mut statuses, &config, plugin, &["routes.register"])
-            .await
-            .expect("the disabled mount succeeds without activating");
+        mount_additional_plugin(
+            &mut host,
+            &mut statuses,
+            &config,
+            plugin,
+            &["routes.register"],
+        )
+        .await
+        .expect("the disabled mount succeeds without activating");
 
         assert!(!activated.load(std::sync::atomic::Ordering::SeqCst));
         let status = statuses
@@ -1763,8 +1782,9 @@ mod tests {
     #[tokio::test]
     async fn the_verifier_seam_is_defined_and_provided_by_the_composition() {
         let directory = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("verifier-seam.db"))
-            .unwrap();
+        let store =
+            phoenix_storage_surrealdb::Store::new(&directory.path().join("verifier-seam.db"))
+                .unwrap();
         let config = phoenix_config::Config::default();
         let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 
@@ -1799,9 +1819,8 @@ mod tests {
     #[tokio::test]
     async fn the_default_composition_mounts_the_mandatory_runtime_services() {
         let directory = tempfile::tempdir().unwrap();
-        let store =
-            phoenix_storage_surrealdb::Store::new(&directory.path().join("composition.db"))
-                .unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("composition.db"))
+            .unwrap();
         let config = phoenix_config::Config::default();
         let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 

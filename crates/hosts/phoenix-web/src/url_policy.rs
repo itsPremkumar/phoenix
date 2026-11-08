@@ -150,6 +150,15 @@ pub fn evaluate_url_safety(url: &str, allow_private: bool) -> Option<UrlPolicyEr
             "Blocked: URL targets a cloud metadata endpoint",
         ));
     }
+    if url::Url::parse(url)
+        .ok()
+        .is_some_and(|parsed| !parsed.username().is_empty() || parsed.password().is_some())
+    {
+        return Some(UrlPolicyError::new(
+            "userinfo",
+            "Blocked: URL contains embedded credentials. Credentials must not be sent in URLs.",
+        ));
+    }
     if !allow_private {
         if let Some(host) = host_of(url) {
             if host_is_private(&host) {
@@ -170,24 +179,21 @@ pub fn evaluate_url_safety(url: &str, allow_private: bool) -> Option<UrlPolicyEr
     None
 }
 
-/// Extract the host from an http(s) URL, brackets stripped, port removed.
+/// Extract the canonical host from an http(s) URL.
+///
+/// Use the URL parser instead of splitting the authority ourselves: WHATWG URL
+/// parsing canonicalizes legacy IPv4 spellings (for example `127.1` and
+/// `0x7f000001`) to their dotted form before private-address policy is applied.
 fn host_of(url: &str) -> Option<String> {
-    let rest = url
-        .strip_prefix("https://")
-        .or_else(|| url.strip_prefix("http://"))?;
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let authority = authority.rsplit('@').next().unwrap_or_default();
-    let host_port = if authority.starts_with('[') {
-        // IPv6: [addr]:port
-        let end = authority.find(']')?;
-        &authority[..=end]
-    } else {
-        authority
-            .rsplit_once(':')
-            .map_or(authority, |(host, _)| host)
-    };
-    let host = host_port.trim_start_matches('[').trim_end_matches(']');
-    (!host.trim().is_empty()).then(|| host.to_string())
+    let parsed = url::Url::parse(url).ok()?;
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return None;
+    }
+    parsed.host_str().map(|host| {
+        host.trim_start_matches('[')
+            .trim_end_matches(']')
+            .to_owned()
+    })
 }
 
 /// A minimal percent-decoder, enough to see through `%2D`-style smuggling in
@@ -250,6 +256,30 @@ mod tests {
         ] {
             assert!(!host_is_private(host), "{host} should be public");
         }
+    }
+
+    #[test]
+    fn legacy_ipv4_spellings_cannot_bypass_private_address_blocking() {
+        for url in [
+            "http://127.1/",
+            "http://0177.0.0.1/",
+            "http://0x7f000001/",
+            "http://2130706433/",
+            "http://0x7f.1/",
+        ] {
+            let refusal = evaluate_url_safety(url, false)
+                .unwrap_or_else(|| panic!("{url} should resolve to a blocked loopback host"));
+            assert_eq!(refusal.rule, "private", "{url}");
+        }
+    }
+
+    #[test]
+    fn embedded_url_credentials_are_refused() {
+        let refusal = evaluate_url_safety("https://agent:secret@example.com/path", false)
+            .expect("credentials embedded in URLs must be refused");
+
+        assert_eq!(refusal.rule, "userinfo");
+        assert!(!refusal.message.contains("secret"));
     }
 
     #[test]

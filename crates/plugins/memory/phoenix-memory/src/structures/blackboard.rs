@@ -201,8 +201,8 @@ pub struct SectionSnapshot {
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use serde_json::json;
 
     fn setup() -> (Substrate, Arc<MockSubstrate>) {
@@ -217,15 +217,36 @@ mod tests {
         let board = Blackboard::new(substrate);
 
         board
-            .post("owner-a", "ws", "findings", "db-choice", json!({"pick": "postgres"}), "agent-a")
+            .post(
+                "owner-a",
+                "ws",
+                "findings",
+                "db-choice",
+                json!({"pick": "postgres"}),
+                "agent-a",
+            )
             .await
             .unwrap();
         board
-            .post("owner-a", "ws", "findings", "db-choice", json!({"pick": "surrealdb"}), "agent-b")
+            .post(
+                "owner-a",
+                "ws",
+                "findings",
+                "db-choice",
+                json!({"pick": "surrealdb"}),
+                "agent-b",
+            )
             .await
             .unwrap();
         board
-            .post("owner-a", "ws", "findings", "cache", json!({"pick": "none"}), "agent-a")
+            .post(
+                "owner-a",
+                "ws",
+                "findings",
+                "cache",
+                json!({"pick": "none"}),
+                "agent-a",
+            )
             .await
             .unwrap();
 
@@ -237,7 +258,10 @@ mod tests {
         assert_eq!(rows[1].key, "cache");
 
         // The raw store keeps both db-choice entries: the audit trail survives.
-        let history = board.read_with_history("owner-a", "ws", "findings").await.unwrap();
+        let history = board
+            .read_with_history("owner-a", "ws", "findings")
+            .await
+            .unwrap();
         assert_eq!(history.len(), 3);
     }
 
@@ -247,15 +271,32 @@ mod tests {
         let board = Blackboard::new(substrate);
 
         board
-            .post("owner-a", "ws", "plans", "step-1", json!({"do": "ingest"}), "agent-a")
+            .post(
+                "owner-a",
+                "ws",
+                "plans",
+                "step-1",
+                json!({"do": "ingest"}),
+                "agent-a",
+            )
             .await
             .unwrap();
         board
-            .post("owner-a", "ws", "plans", "step-2", json!({"do": "link"}), "agent-a")
+            .post(
+                "owner-a",
+                "ws",
+                "plans",
+                "step-2",
+                json!({"do": "link"}),
+                "agent-a",
+            )
             .await
             .unwrap();
 
-        let cleared = board.clear_section("owner-a", "ws", "plans", "coordinator").await.unwrap();
+        let cleared = board
+            .clear_section("owner-a", "ws", "plans", "coordinator")
+            .await
+            .unwrap();
         assert_eq!(cleared, 2);
 
         // The section reads empty...
@@ -263,7 +304,10 @@ mod tests {
         assert!(rows.is_empty());
 
         // ...but the history still shows the originals AND their tombstones.
-        let history = board.read_with_history("owner-a", "ws", "plans").await.unwrap();
+        let history = board
+            .read_with_history("owner-a", "ws", "plans")
+            .await
+            .unwrap();
         assert_eq!(history.len(), 4);
         let tombstones: Vec<&BlackboardRow> = history
             .iter()
@@ -273,7 +317,9 @@ mod tests {
         assert!(tombstones
             .iter()
             .all(|row| row.payload[CLEARED_BY] == "coordinator"));
-        assert!(tombstones.iter().all(|row| row.payload[TOMBSTONE_FLAG] == true));
+        assert!(tombstones
+            .iter()
+            .all(|row| row.payload[TOMBSTONE_FLAG] == true));
 
         // The mock's delete path was never touched: posts only.
         let state = mock.lock();
@@ -326,7 +372,10 @@ mod tests {
 
         let rows = board.read("owner-a", "ws", "ghost-section").await.unwrap();
         assert!(rows.is_empty());
-        let cleared = board.clear_section("owner-a", "ws", "ghost-section", "x").await.unwrap();
+        let cleared = board
+            .clear_section("owner-a", "ws", "ghost-section", "x")
+            .await
+            .unwrap();
         assert_eq!(cleared, 0);
 
         let error = board

@@ -117,9 +117,10 @@ mod tests {
                     .build()
                     .expect("test runtime")
                     .block_on(async {
-                        let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
-                            .await
-                            .expect("the in-memory datastore opens");
+                        let engine =
+                            phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
+                                .await
+                                .expect("the in-memory datastore opens");
                         let log = RigSessionLog::new(engine)
                             .await
                             .expect("the session log schema applies");

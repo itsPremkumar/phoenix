@@ -35,7 +35,12 @@ pub async fn rollup_window(
                           Reply with at most 120 words, factual, no preamble.";
             let user = sources
                 .iter()
-                .map(|(id, text)| format!("- {id}: {}", crate::cognition_engine::dream::truncate_for_rollup(text, 200)))
+                .map(|(id, text)| {
+                    format!(
+                        "- {id}: {}",
+                        crate::cognition_engine::dream::truncate_for_rollup(text, 200)
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n");
             match llm.complete(system, &user).await {
@@ -87,8 +92,14 @@ pub async fn rollup_level(
         }
         _ => extractive_join(&sources),
     };
-    let covers_from = children.iter().filter_map(|node| node.covers_from.clone()).min();
-    let covers_to = children.iter().filter_map(|node| node.covers_to.clone()).max();
+    let covers_from = children
+        .iter()
+        .filter_map(|node| node.covers_from.clone())
+        .min();
+    let covers_to = children
+        .iter()
+        .filter_map(|node| node.covers_to.clone())
+        .max();
     let source_ids: Vec<String> = children.iter().map(|node| node.record_id.clone()).collect();
     let parent = children.first().and_then(|node| node.parent_id.clone());
     repo.insert_hierarchy_node(
@@ -164,7 +175,9 @@ pub async fn search(
             ],
         )
         .await
-        .map_err(|error| crate::cognition_engine::types::CognitionError::Storage(error.to_string()))?;
+        .map_err(|error| {
+            crate::cognition_engine::types::CognitionError::Storage(error.to_string())
+        })?;
     Ok(rows
         .into_iter()
         .map(|row| HierarchyNode {
@@ -203,7 +216,13 @@ pub fn render(nodes: &[HierarchyNode], budget_bytes: usize) -> String {
 fn extractive_join(sources: &[(String, String)]) -> String {
     sources
         .iter()
-        .map(|(id, text)| format!("- {}: {}", id, crate::cognition_engine::dream::truncate_for_rollup(text, 160)))
+        .map(|(id, text)| {
+            format!(
+                "- {}: {}",
+                id,
+                crate::cognition_engine::dream::truncate_for_rollup(text, 160)
+            )
+        })
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -228,10 +247,7 @@ mod tests {
 
     #[test]
     fn render_prefers_the_highest_resolution() {
-        let nodes = vec![
-            node(1, "window detail"),
-            node(3, "lifetime paragraph"),
-        ];
+        let nodes = vec![node(1, "window detail"), node(3, "lifetime paragraph")];
         let text = render(&nodes, 4096);
         let lifetime = text.find("lifetime paragraph").expect("L3 present");
         let window = text.find("window detail").expect("L1 present");

@@ -257,10 +257,7 @@ impl EvalEngine {
 
     /// Wire the E4 decision-reuse ring for deterministic routing verdicts.
     /// Additive builder; construction sites stay unchanged.
-    pub fn with_route_reuse(
-        mut self,
-        reuse: Arc<crate::decision_reuse::RouteReuse>,
-    ) -> Self {
+    pub fn with_route_reuse(mut self, reuse: Arc<crate::decision_reuse::RouteReuse>) -> Self {
         self.route_reuse = Some(reuse);
         self
     }
@@ -455,9 +452,7 @@ impl EvalEngine {
                 });
                 if let (Some(ring), Some(key)) = (&reuse, &reuse_key) {
                     if let Some(verdict) = ring.served_verdict(&ring.lookup(key)) {
-                        if let Some(outcome) =
-                            served_route_outcome(&verdict, &snapshot.version.0)
-                        {
+                        if let Some(outcome) = served_route_outcome(&verdict, &snapshot.version.0) {
                             info!(
                                 trigger_id = %trigger.id,
                                 outcome = %verdict.outcome,
@@ -597,7 +592,10 @@ impl EvalEngine {
 /// verdict kinds the eval layer itself stores are reconstructable — today the
 /// deterministic `ignore:mode_off`; assessment-derived verdicts are never
 /// stored, so they can never be served either.
-fn served_route_outcome(verdict: &crate::decision_reuse::RouteVerdict, policy_version: &str) -> Option<EvalOutcome> {
+fn served_route_outcome(
+    verdict: &crate::decision_reuse::RouteVerdict,
+    policy_version: &str,
+) -> Option<EvalOutcome> {
     match verdict.outcome.as_str() {
         "ignore:mode_off" => Some(EvalOutcome::Ignore(Reason::new(
             ReasonCode::Custom("mode_off".into()),
@@ -1373,8 +1371,8 @@ mod tests {
                 ..Default::default()
             },
         ));
-        let engine = EvalEngine::new(Arc::new(CountingAssessor::unmatched()))
-            .with_route_reuse(ring.clone());
+        let engine =
+            EvalEngine::new(Arc::new(CountingAssessor::unmatched())).with_route_reuse(ring.clone());
         let t = trigger("bob");
 
         let old = policy(AcceptMode::Off);
@@ -1471,7 +1469,10 @@ mod tests {
             .await
             .expect("observe evaluates");
         assert!(matches!(outcome, EvalOutcome::Observed(_)));
-        assert!(ring.is_empty(), "observe verdicts are assessment-derived too");
+        assert!(
+            ring.is_empty(),
+            "observe verdicts are assessment-derived too"
+        );
         assert_eq!(ring.stats().stored, 0);
     }
 

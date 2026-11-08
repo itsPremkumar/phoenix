@@ -37,7 +37,8 @@ pub use manifest::{
 };
 pub use plan::plan_activation;
 pub use plugin::{
-    Cleanup, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PhoenixToolRuntimeHandle, PluginFactory, PluginTask,
+    Cleanup, PhoenixPlugin, PhoenixTool, PhoenixToolContext, PhoenixToolRuntimeHandle,
+    PluginFactory, PluginTask,
 };
 pub use routes::{ApiRouteContribution, PLUGIN_NAMESPACE_PREFIX, ROUTES_REGISTER_PERMISSION};
 pub use seams::{

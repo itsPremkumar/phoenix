@@ -278,7 +278,10 @@ mod tests {
             package_for_path(&nested, win).as_deref(),
             Some("phoenix-storage-surrealdb")
         );
-        assert_eq!(classify_path(&nested, &format!("\\{deep}")), Origin::Unclassified);
+        assert_eq!(
+            classify_path(&nested, &format!("\\{deep}")),
+            Origin::Unclassified
+        );
         assert_eq!(classify_path(&nested, deep), Origin::Package);
         let nested_plan = plan(&nested, &[deep.to_string()]);
         assert!(nested_plan.packages.contains("phoenix-storage-surrealdb"));

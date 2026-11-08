@@ -147,7 +147,11 @@ impl LocalSpillStore {
         let cleaned: String = suggested
             .chars()
             .map(|character| {
-                if character.is_ascii_alphanumeric() || character == '-' || character == '_' || character == '.' {
+                if character.is_ascii_alphanumeric()
+                    || character == '-'
+                    || character == '_'
+                    || character == '.'
+                {
                     character
                 } else {
                     '_'
@@ -212,8 +216,8 @@ impl SpillStore for LocalSpillStore {
         let written = tokio::task::spawn_blocking(move || {
             std::fs::create_dir_all(&directory)
                 .map_err(|error| SpillError::Storage(error.to_string()))?;
-            let mut file = create_exclusive(&path)
-                .map_err(|error| SpillError::Storage(error.to_string()))?;
+            let mut file =
+                create_exclusive(&path).map_err(|error| SpillError::Storage(error.to_string()))?;
             use std::io::Write;
             file.write_all(content.as_bytes())
                 .map_err(|error| SpillError::Storage(error.to_string()))?;
@@ -327,10 +331,7 @@ impl SpillPolicy {
                     "{}\n\n[output truncated: {} bytes spilled to {}. {}]",
                     window, reference.bytes, reference.locator, reference.retrieval_hint
                 );
-                SpillOutcome::Spilled {
-                    content,
-                    reference,
-                }
+                SpillOutcome::Spilled { content, reference }
             }
             Err(error) => {
                 tracing::warn!(error = %error, "spill failed; keeping the inline result");
@@ -375,7 +376,9 @@ impl SpillPlugin {
             "seam.spill.store".to_string(),
             "tool.output.spill".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             store: Arc::new(LocalSpillStore::new(root)),
@@ -422,7 +425,9 @@ impl SpillPolicyPlugin {
         manifest
             .capabilities
             .extend(["seam.spill.consumer".to_string()]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self { manifest, config }
     }
 }
@@ -475,7 +480,10 @@ mod tests {
 
     #[test]
     fn names_are_reduced_to_one_safe_segment() {
-        assert_eq!(LocalSpillStore::sanitize_name("../../etc/passwd"), "etc_passwd");
+        assert_eq!(
+            LocalSpillStore::sanitize_name("../../etc/passwd"),
+            "etc_passwd"
+        );
         assert_eq!(LocalSpillStore::sanitize_name(""), "spill.txt");
         assert_eq!(LocalSpillStore::sanitize_name("a/b\\c"), "a_b_c");
         let long = "x".repeat(200);
@@ -499,7 +507,12 @@ mod tests {
         assert_eq!(reference.bytes, content.len());
         let path = std::path::Path::new(&reference.locator);
         assert_eq!(std::fs::read_to_string(path).unwrap(), content);
-        let parent = path.parent().unwrap().file_name().unwrap().to_string_lossy();
+        let parent = path
+            .parent()
+            .unwrap()
+            .file_name()
+            .unwrap()
+            .to_string_lossy();
         assert!(parent.starts_with("session-"));
         assert!(!parent.contains("session-1"));
     }

@@ -15,9 +15,13 @@ use phoenix_plugins::{
 
 use crate::cognition_engine::CognitionService;
 
-fn profile_memory_type(kind: crate::cognition_engine::ProfileKind) -> crate::cognition_engine::MemoryType {
+fn profile_memory_type(
+    kind: crate::cognition_engine::ProfileKind,
+) -> crate::cognition_engine::MemoryType {
     match kind {
-        crate::cognition_engine::ProfileKind::User => crate::cognition_engine::MemoryType::Preference,
+        crate::cognition_engine::ProfileKind::User => {
+            crate::cognition_engine::MemoryType::Preference
+        }
         _ => crate::cognition_engine::MemoryType::Parametric,
     }
 }
@@ -115,9 +119,8 @@ impl CognitionPlugin {
         service: CognitionService,
     ) -> Result<Vec<std::sync::Arc<dyn PhoenixPlugin>>, phoenix_plugins::PluginError> {
         let shared = std::sync::Arc::new(service);
-        let mut plugins: Vec<std::sync::Arc<dyn PhoenixPlugin>> = vec![
-            std::sync::Arc::new(Self::new((*shared).clone())),
-        ];
+        let mut plugins: Vec<std::sync::Arc<dyn PhoenixPlugin>> =
+            vec![std::sync::Arc::new(Self::new((*shared).clone()))];
         macro_rules! capability {
             ($id:expr, $category:literal, $subcategory:literal, $service_name:expr, $capability:literal, $service:expr) => {{
                 let plugin = SharedServicePlugin::new(
@@ -359,7 +362,11 @@ impl CognitionContextCapability {
         Self(service)
     }
 
-    pub async fn assemble(&self, query: &str, budget_bytes: usize) -> crate::cognition_engine::CognitionResult<String> {
+    pub async fn assemble(
+        &self,
+        query: &str,
+        budget_bytes: usize,
+    ) -> crate::cognition_engine::CognitionResult<String> {
         self.0.cognition_context(query, budget_bytes).await
     }
 }
@@ -384,7 +391,9 @@ impl CognitionCaptureCapability {
         episode_text: &str,
         source_ref: Option<String>,
     ) -> crate::cognition_engine::CognitionResult<()> {
-        self.0.on_turn_end(turn_ok, tool_errors, episode_text, source_ref).await
+        self.0
+            .on_turn_end(turn_ok, tool_errors, episode_text, source_ref)
+            .await
     }
 }
 
@@ -418,11 +427,19 @@ impl CognitionWorkingCapability {
         self.0.sense(text, modality, source).await
     }
 
-    pub async fn promote(&self, query_terms: &[String]) -> Vec<crate::cognition_engine::SensoryEntry> {
+    pub async fn promote(
+        &self,
+        query_terms: &[String],
+    ) -> Vec<crate::cognition_engine::SensoryEntry> {
         self.0.promote_sensory(query_terms).await
     }
 
-    pub async fn push(&self, key: &str, text: &str, pinned: bool) -> Vec<crate::cognition_engine::WorkingEntry> {
+    pub async fn push(
+        &self,
+        key: &str,
+        text: &str,
+        pinned: bool,
+    ) -> Vec<crate::cognition_engine::WorkingEntry> {
         self.0.work_push(key, text, pinned).await
     }
 
@@ -444,7 +461,11 @@ impl CognitionWorkingCapability {
 pub struct CognitionSearchCapability(CognitionService);
 
 impl CognitionSearchCapability {
-    pub async fn search(&self, query: &str, limit: usize) -> crate::cognition_engine::CognitionResult<String> {
+    pub async fn search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> crate::cognition_engine::CognitionResult<String> {
         self.0.search_candidates_for_tools(query, limit).await
     }
 }
@@ -459,7 +480,10 @@ impl CognitionGraphCapability {
         text: &str,
         source_ref: Option<String>,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::FactRecord>> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Semantic) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for semantic memory by policy".into(),
             ));
@@ -479,22 +503,46 @@ impl CognitionGraphCapability {
         &self,
         name: &str,
         threshold: f32,
-    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::EntityRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::EntityRecord>>
+    {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(None);
         }
-        crate::cognition_engine::graph::fuzzy_find_entity(self.0.repo(), self.0.owner(), name, threshold).await
+        crate::cognition_engine::graph::fuzzy_find_entity(
+            self.0.repo(),
+            self.0.owner(),
+            name,
+            threshold,
+        )
+        .await
     }
 
     pub async fn neighborhood(
         &self,
         entity_id: &str,
         limit: usize,
-    ) -> crate::cognition_engine::CognitionResult<Vec<(crate::cognition_engine::FactRecord, crate::cognition_engine::EntityRecord)>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+    ) -> crate::cognition_engine::CognitionResult<
+        Vec<(
+            crate::cognition_engine::FactRecord,
+            crate::cognition_engine::EntityRecord,
+        )>,
+    > {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::graph::entity_neighborhood(self.0.repo(), self.0.owner(), entity_id, limit).await
+        crate::cognition_engine::graph::entity_neighborhood(
+            self.0.repo(),
+            self.0.owner(),
+            entity_id,
+            limit,
+        )
+        .await
     }
 }
 
@@ -508,8 +556,13 @@ impl CognitionProspectiveCapability {
         now: chrono::DateTime<chrono::Utc>,
         turn_text: &str,
         cooldown_seconds: i64,
-    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::prospective::CueEngineReport> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Prospective) {
+    ) -> crate::cognition_engine::CognitionResult<
+        crate::cognition_engine::prospective::CueEngineReport,
+    > {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Prospective)
+        {
             return Ok(crate::cognition_engine::prospective::CueEngineReport::default());
         }
         crate::cognition_engine::prospective::fire_due(
@@ -537,7 +590,10 @@ impl CognitionBlackboardCapability {
         kind: crate::cognition_engine::BlackboardKind,
         written_by: &str,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::BlackboardRecord> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Shared) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for shared memory by policy".into(),
             ));
@@ -560,11 +616,22 @@ impl CognitionBlackboardCapability {
         swarm_id: &str,
         topic: Option<&str>,
         limit: usize,
-    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::BlackboardRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Shared) {
+    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::BlackboardRecord>>
+    {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::blackboard::read_board(self.0.repo(), self.0.owner(), swarm_id, topic, limit).await
+        crate::cognition_engine::blackboard::read_board(
+            self.0.repo(),
+            self.0.owner(),
+            swarm_id,
+            topic,
+            limit,
+        )
+        .await
     }
 
     pub async fn search(
@@ -572,11 +639,22 @@ impl CognitionBlackboardCapability {
         swarm_id: &str,
         query: &str,
         limit: usize,
-    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::BlackboardRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Shared) {
+    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::BlackboardRecord>>
+    {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::blackboard::search(self.0.repo(), self.0.owner(), swarm_id, query, limit).await
+        crate::cognition_engine::blackboard::search(
+            self.0.repo(),
+            self.0.owner(),
+            swarm_id,
+            query,
+            limit,
+        )
+        .await
     }
 }
 
@@ -592,7 +670,10 @@ impl CognitionHandoffCapability {
         summary: &str,
         payload: serde_json::Value,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::HandoffRecord> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Shared) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for shared memory by policy".into(),
             ));
@@ -612,7 +693,10 @@ impl CognitionHandoffCapability {
         &self,
         to_agent: &str,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::HandoffRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Shared) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Ok(Vec::new());
         }
         crate::cognition_engine::handoff::pending(self.0.repo(), self.0.owner(), to_agent).await
@@ -621,8 +705,12 @@ impl CognitionHandoffCapability {
     pub async fn consume(
         &self,
         handoff_id: &str,
-    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::HandoffRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Shared) {
+    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::HandoffRecord>>
+    {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Shared)
+        {
             return Ok(None);
         }
         crate::cognition_engine::handoff::consume(self.0.repo(), self.0.owner(), handoff_id).await
@@ -703,7 +791,10 @@ impl CognitionMetamemoryCapability {
         why: Option<String>,
         salience: f64,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::UnknownRecord> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Reflective) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Reflective)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for reflective memory by policy".into(),
             ));
@@ -723,15 +814,26 @@ impl CognitionMetamemoryCapability {
         record_id: &str,
         answer: &str,
     ) -> crate::cognition_engine::CognitionResult<()> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Reflective) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Reflective)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for reflective memory by policy".into(),
             ));
         }
-        crate::cognition_engine::metamemory::resolve_unknown(self.0.repo(), self.0.owner(), record_id, answer).await
+        crate::cognition_engine::metamemory::resolve_unknown(
+            self.0.repo(),
+            self.0.owner(),
+            record_id,
+            answer,
+        )
+        .await
     }
 
-    pub async fn health_report(&self) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::MemoryHealthReport> {
+    pub async fn health_report(
+        &self,
+    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::MemoryHealthReport> {
         crate::cognition_engine::metamemory::health_report(self.0.repo(), self.0.owner()).await
     }
 }
@@ -741,11 +843,17 @@ impl CognitionMetamemoryCapability {
 pub struct CognitionAffectCapability(CognitionService);
 
 impl CognitionAffectCapability {
-    pub async fn current(&self) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::AffectState>> {
+    pub async fn current(
+        &self,
+    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::AffectState>>
+    {
         self.0.affect().await
     }
 
-    pub async fn apply(&self, state: &crate::cognition_engine::AffectState) -> crate::cognition_engine::CognitionResult<()> {
+    pub async fn apply(
+        &self,
+        state: &crate::cognition_engine::AffectState,
+    ) -> crate::cognition_engine::CognitionResult<()> {
         crate::cognition_engine::affect::apply(
             self.0.repo(),
             &self.0.owner().owner_id,
@@ -764,13 +872,20 @@ impl CognitionBanditCapability {
     pub async fn select(
         &self,
         exploration: f64,
-    ) -> crate::cognition_engine::CognitionResult<(crate::cognition_engine::Strategy, Vec<crate::cognition_engine::StrategyStats>)> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Reflective) {
+    ) -> crate::cognition_engine::CognitionResult<(
+        crate::cognition_engine::Strategy,
+        Vec<crate::cognition_engine::StrategyStats>,
+    )> {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Reflective)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "retrieval is disabled for reflective memory by policy".into(),
             ));
         }
-        crate::cognition_engine::bandit::select_strategy(self.0.repo(), self.0.owner(), exploration).await
+        crate::cognition_engine::bandit::select_strategy(self.0.repo(), self.0.owner(), exploration)
+            .await
     }
 
     pub async fn reward(
@@ -781,7 +896,10 @@ impl CognitionBanditCapability {
         trace_id: &str,
         note: Option<String>,
     ) -> crate::cognition_engine::CognitionResult<()> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Reflective) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Reflective)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for reflective memory by policy".into(),
             ));
@@ -809,7 +927,10 @@ impl CognitionHippoCapability {
         seeds: &[String],
         config: &crate::cognition_engine::hippo::PprConfig,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::hippo::PprResult> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "retrieval is disabled for semantic memory by policy".into(),
             ));
@@ -826,13 +947,23 @@ impl CognitionCommunitiesCapability {
     pub async fn detect(
         &self,
         config: &crate::cognition_engine::communities::CommunityConfig,
-    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::CommunityRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
-            || !self.0.capture_enabled(crate::cognition_engine::MemoryType::Semantic)
+    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::CommunityRecord>>
+    {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+            || !self
+                .0
+                .capture_enabled(crate::cognition_engine::MemoryType::Semantic)
         {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::communities::detect_and_store(self.0.repo(), self.0.owner(), config).await
+        crate::cognition_engine::communities::detect_and_store(
+            self.0.repo(),
+            self.0.owner(),
+            config,
+        )
+        .await
     }
 }
 
@@ -846,18 +977,29 @@ impl CognitionHierarchyCapability {
         query: &str,
         limit: usize,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::HierarchyNode>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Summary) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Summary)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::hierarchy::search(self.0.repo(), self.0.owner(), query, limit).await
+        crate::cognition_engine::hierarchy::search(self.0.repo(), self.0.owner(), query, limit)
+            .await
     }
 
-    pub async fn distill(&self) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::HierarchyNode>> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Summary) {
+    pub async fn distill(
+        &self,
+    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::HierarchyNode>>
+    {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Summary)
+        {
             return Ok(None);
         }
         let llm = self.0.llm().await;
-        crate::cognition_engine::hierarchy::distill(self.0.repo(), self.0.owner(), llm.as_deref()).await
+        crate::cognition_engine::hierarchy::distill(self.0.repo(), self.0.owner(), llm.as_deref())
+            .await
     }
 }
 
@@ -869,8 +1011,12 @@ impl CognitionReflectionCapability {
     pub async fn maybe_reflect(
         &self,
         episode_summaries: &[String],
-    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::ReflectionRecord>> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Reflective) {
+    ) -> crate::cognition_engine::CognitionResult<Option<crate::cognition_engine::ReflectionRecord>>
+    {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Reflective)
+        {
             return Ok(None);
         }
         let llm = self.0.llm().await;
@@ -894,8 +1040,15 @@ impl CognitionForgettingCapability {
         &self,
         stability_days: f64,
         max_scan: u32,
-    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::forgetting::DecayReport> {
-        crate::cognition_engine::forgetting::sweep_decay(self.0.repo(), self.0.owner(), stability_days, max_scan).await
+    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::forgetting::DecayReport>
+    {
+        crate::cognition_engine::forgetting::sweep_decay(
+            self.0.repo(),
+            self.0.owner(),
+            stability_days,
+            max_scan,
+        )
+        .await
     }
 }
 
@@ -910,10 +1063,20 @@ impl CognitionSkillsCapability {
         include_candidates: bool,
         limit: usize,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::SkillRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Procedural) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Procedural)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::skills::lookup(self.0.repo(), self.0.owner(), query, include_candidates, limit).await
+        crate::cognition_engine::skills::lookup(
+            self.0.repo(),
+            self.0.owner(),
+            query,
+            include_candidates,
+            limit,
+        )
+        .await
     }
 
     pub async fn learn(
@@ -924,7 +1087,10 @@ impl CognitionSkillsCapability {
         triggers: Vec<String>,
         source_ref: Option<String>,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::SkillRecord> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Procedural) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Procedural)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for procedural memory by policy".into(),
             ));
@@ -948,7 +1114,10 @@ impl CognitionSkillsCapability {
         promote_successes: usize,
         retire_failures: usize,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::SkillStatus> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Procedural) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Procedural)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for procedural memory by policy".into(),
             ));
@@ -974,13 +1143,18 @@ impl CognitionMemoryOsCapability {
         &self,
         query_terms: &[String],
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::os::Residency> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Summary) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Summary)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for summary memory by policy".into(),
             ));
         }
         let coordinator = crate::cognition_engine::os::MemoryOs::from_config(self.0.config());
-        coordinator.tick(&self.0, self.0.repo(), self.0.owner(), query_terms).await
+        coordinator
+            .tick(&self.0, self.0.repo(), self.0.owner(), query_terms)
+            .await
     }
 }
 
@@ -993,41 +1167,66 @@ impl CognitionCausalityCapability {
         &self,
         entity_id: &str,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::FactRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::causality::causes_of(self.0.repo(), self.0.owner(), entity_id).await
+        crate::cognition_engine::causality::causes_of(self.0.repo(), self.0.owner(), entity_id)
+            .await
     }
 
     pub async fn effects_of(
         &self,
         entity_id: &str,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::FactRecord>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::causality::effects_of(self.0.repo(), self.0.owner(), entity_id).await
+        crate::cognition_engine::causality::effects_of(self.0.repo(), self.0.owner(), entity_id)
+            .await
     }
 
     pub async fn chains_forward(
         &self,
         entity_id: &str,
         max_chains: usize,
-    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::causality::CausalChain>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+    ) -> crate::cognition_engine::CognitionResult<
+        Vec<crate::cognition_engine::causality::CausalChain>,
+    > {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::causality::chains_forward(self.0.repo(), self.0.owner(), entity_id, max_chains).await
+        crate::cognition_engine::causality::chains_forward(
+            self.0.repo(),
+            self.0.owner(),
+            entity_id,
+            max_chains,
+        )
+        .await
     }
 
     pub async fn root_causes(
         &self,
         entity_id: &str,
-    ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::causality::CausalChain>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Semantic) {
+    ) -> crate::cognition_engine::CognitionResult<
+        Vec<crate::cognition_engine::causality::CausalChain>,
+    > {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Semantic)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::causality::root_causes(self.0.repo(), self.0.owner(), entity_id).await
+        crate::cognition_engine::causality::root_causes(self.0.repo(), self.0.owner(), entity_id)
+            .await
     }
 }
 
@@ -1042,19 +1241,36 @@ impl CognitionZettelCapability {
         text: &str,
         max_links: usize,
     ) -> crate::cognition_engine::CognitionResult<Vec<String>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Note) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Note)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::zettel::link_new_note(self.0.repo(), self.0.owner(), note_id, text, max_links).await
+        crate::cognition_engine::zettel::link_new_note(
+            self.0.repo(),
+            self.0.owner(),
+            note_id,
+            text,
+            max_links,
+        )
+        .await
     }
 
-    pub async fn evolve_neighbors(&self, note_id: &str) -> crate::cognition_engine::CognitionResult<usize> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Note) {
+    pub async fn evolve_neighbors(
+        &self,
+        note_id: &str,
+    ) -> crate::cognition_engine::CognitionResult<usize> {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Note)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for note memory by policy".into(),
             ));
         }
-        crate::cognition_engine::zettel::evolve_neighbors(self.0.repo(), self.0.owner(), note_id).await
+        crate::cognition_engine::zettel::evolve_neighbors(self.0.repo(), self.0.owner(), note_id)
+            .await
     }
 }
 
@@ -1063,12 +1279,7 @@ impl CognitionZettelCapability {
 pub struct CognitionCompressionCapability(CognitionService);
 
 impl CognitionCompressionCapability {
-    pub async fn compress(
-        &self,
-        text: &str,
-        query: &str,
-        budget_bytes: usize,
-    ) -> String {
+    pub async fn compress(&self, text: &str, query: &str, budget_bytes: usize) -> String {
         let llm = self.0.llm().await;
         crate::cognition_engine::compress::compress(text, query, budget_bytes, llm.as_deref()).await
     }
@@ -1086,7 +1297,8 @@ impl CognitionPortableCapability {
     pub async fn import(
         &self,
         bundle_json: &str,
-    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::portable::ImportReport> {
+    ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::portable::ImportReport>
+    {
         crate::cognition_engine::portable::import(self.0.repo(), self.0.owner(), bundle_json).await
     }
 }
@@ -1117,12 +1329,21 @@ impl CognitionToMindCapability {
         &self,
         subject_agent: &str,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::AgentModel> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Agent) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Agent)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "retrieval is disabled for agent memory by policy".into(),
             ));
         }
-        crate::cognition_engine::tomind::model_of(self.0.repo(), self.0.owner(), subject_agent, self.0.agent_id()).await
+        crate::cognition_engine::tomind::model_of(
+            self.0.repo(),
+            self.0.owner(),
+            subject_agent,
+            self.0.agent_id(),
+        )
+        .await
     }
 
     pub async fn record_interaction(
@@ -1132,7 +1353,10 @@ impl CognitionToMindCapability {
         skill_tag: Option<&str>,
         note: Option<&str>,
     ) -> crate::cognition_engine::CognitionResult<crate::cognition_engine::AgentModel> {
-        if !self.0.capture_enabled(crate::cognition_engine::MemoryType::Agent) {
+        if !self
+            .0
+            .capture_enabled(crate::cognition_engine::MemoryType::Agent)
+        {
             return Err(crate::cognition_engine::types::CognitionError::Record(
                 "capture is disabled for agent memory by policy".into(),
             ));
@@ -1142,7 +1366,11 @@ impl CognitionToMindCapability {
             self.0.owner(),
             subject_agent,
             self.0.agent_id(),
-            &crate::cognition_engine::tomind::Interaction { ok, skill_tag, note },
+            &crate::cognition_engine::tomind::Interaction {
+                ok,
+                skill_tag,
+                note,
+            },
         )
         .await
     }
@@ -1151,10 +1379,19 @@ impl CognitionToMindCapability {
         &self,
         limit: usize,
     ) -> crate::cognition_engine::CognitionResult<Vec<crate::cognition_engine::AgentModel>> {
-        if !self.0.retrieval_enabled(crate::cognition_engine::MemoryType::Agent) {
+        if !self
+            .0
+            .retrieval_enabled(crate::cognition_engine::MemoryType::Agent)
+        {
             return Ok(Vec::new());
         }
-        crate::cognition_engine::tomind::routing_table(self.0.repo(), self.0.owner(), self.0.agent_id(), limit).await
+        crate::cognition_engine::tomind::routing_table(
+            self.0.repo(),
+            self.0.owner(),
+            self.0.agent_id(),
+            limit,
+        )
+        .await
     }
 }
 
@@ -1231,8 +1468,13 @@ mod tests {
         let working = host
             .service::<CognitionWorkingCapability>(CognitionPlugin::WORKING_SERVICE)
             .unwrap();
-        working.push("plugin-test", "working memory capability is active", true).await;
-        assert!(working.render(256).await.contains("working memory capability is active"));
+        working
+            .push("plugin-test", "working memory capability is active", true)
+            .await;
+        assert!(working
+            .render(256)
+            .await
+            .contains("working memory capability is active"));
         assert!(host
             .service::<CognitionSearchCapability>(CognitionPlugin::SEARCH_SERVICE)
             .is_ok());
@@ -1278,13 +1520,27 @@ mod tests {
         assert!(host
             .service::<CognitionSkillsCapability>(CognitionPlugin::SKILLS_SERVICE)
             .is_ok());
-        assert!(host.service::<CognitionMemoryOsCapability>(CognitionPlugin::MEMORY_OS_SERVICE).is_ok());
-        assert!(host.service::<CognitionCausalityCapability>(CognitionPlugin::CAUSALITY_SERVICE).is_ok());
-        assert!(host.service::<CognitionZettelCapability>(CognitionPlugin::ZETTEL_SERVICE).is_ok());
-        assert!(host.service::<CognitionCompressionCapability>(CognitionPlugin::COMPRESSION_SERVICE).is_ok());
-        assert!(host.service::<CognitionPortableCapability>(CognitionPlugin::PORTABLE_SERVICE).is_ok());
-        assert!(host.service::<CognitionToolsCapability>(CognitionPlugin::TOOLS_SERVICE).is_ok());
-        assert!(host.service::<CognitionToMindCapability>(CognitionPlugin::TOMIND_SERVICE).is_ok());
+        assert!(host
+            .service::<CognitionMemoryOsCapability>(CognitionPlugin::MEMORY_OS_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionCausalityCapability>(CognitionPlugin::CAUSALITY_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionZettelCapability>(CognitionPlugin::ZETTEL_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionCompressionCapability>(CognitionPlugin::COMPRESSION_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionPortableCapability>(CognitionPlugin::PORTABLE_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionToolsCapability>(CognitionPlugin::TOOLS_SERVICE)
+            .is_ok());
+        assert!(host
+            .service::<CognitionToMindCapability>(CognitionPlugin::TOMIND_SERVICE)
+            .is_ok());
         host.shutdown().await.unwrap();
     }
 }

@@ -111,18 +111,16 @@ impl DeliveryLog {
                 return Err(DeliveryError::Path("empty path".into()));
             }
             let path = PathBuf::from(&file.path);
-            let canonical = std::fs::canonicalize(&path).map_err(|error| {
-                DeliveryError::Unreadable {
+            let canonical =
+                std::fs::canonicalize(&path).map_err(|error| DeliveryError::Unreadable {
                     path: file.path.clone(),
                     reason: error.to_string(),
-                }
-            })?;
-            let metadata = std::fs::metadata(&canonical).map_err(|error| {
-                DeliveryError::Unreadable {
+                })?;
+            let metadata =
+                std::fs::metadata(&canonical).map_err(|error| DeliveryError::Unreadable {
                     path: file.path.clone(),
                     reason: error.to_string(),
-                }
-            })?;
+                })?;
             if !metadata.is_file() {
                 return Err(DeliveryError::Unreadable {
                     path: file.path.clone(),
@@ -363,7 +361,9 @@ mod tests {
         let log = Arc::new(DeliveryLog::new());
         let tool = PresentTool::new(log.clone());
         let output = tool
-            .execute(&json!({"files": [{"path": path.to_string_lossy(), "description": "the report"}]}))
+            .execute(
+                &json!({"files": [{"path": path.to_string_lossy(), "description": "the report"}]}),
+            )
             .await;
         assert!(!output.is_error, "{}", output.content);
         let delivery = log.latest(UNBOUND_SCOPE).unwrap();

@@ -122,8 +122,8 @@ pub use contracts::*;
 // Re-exported under distinct names because `repositories::memory` already owns the
 // unqualified `RecallQuery`/`RecallHit` names for the RRF recall.
 pub use recall::{
-    RecallHit as HybridRecallHit, RecallQuery as HybridRecallQuery,
-    RecallWeights as HybridRecallWeights, recall_hybrid,
+    recall_hybrid, RecallHit as HybridRecallHit, RecallQuery as HybridRecallQuery,
+    RecallWeights as HybridRecallWeights,
 };
 
 // Unambiguous public native module paths remain available during caller migration.

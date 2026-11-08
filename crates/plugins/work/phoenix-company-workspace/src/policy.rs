@@ -54,7 +54,10 @@ impl Role {
             Capability::ManageCompany => matches!(self, Self::Owner | Self::Admin),
             Capability::ManageBoard => matches!(self, Self::Owner | Self::Admin | Self::Manager),
             Capability::PostMessage => {
-                matches!(self, Self::Owner | Self::Admin | Self::Manager | Self::Member)
+                matches!(
+                    self,
+                    Self::Owner | Self::Admin | Self::Manager | Self::Member
+                )
             }
             Capability::RunSession => matches!(self, Self::Owner | Self::Admin | Self::Manager),
         }
@@ -133,10 +136,7 @@ impl CompanyPolicy {
     pub fn validate(&self) -> Result<(), String> {
         let tiers = ["T1_supervised", "T2_collaborative", "T3_autonomous"];
         if !tiers.contains(&self.autonomy_tier.as_str()) {
-            return Err(format!(
-                "autonomy tier must be one of {}",
-                tiers.join(", ")
-            ));
+            return Err(format!("autonomy tier must be one of {}", tiers.join(", ")));
         }
         if !self.daily_budget_usd.is_finite() || self.daily_budget_usd < 0.0 {
             return Err("daily budget must be a finite non-negative number".into());

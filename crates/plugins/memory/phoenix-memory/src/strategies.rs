@@ -682,7 +682,13 @@ async fn save_adaptive_bandit(
         "arms": arms,
     });
     let _ = substrate
-        .blackboard_post(owner, RETRIEVAL_BANDIT_SECTION, "ucb1", payload, "adaptive_bandit")
+        .blackboard_post(
+            owner,
+            RETRIEVAL_BANDIT_SECTION,
+            "ucb1",
+            payload,
+            "adaptive_bandit",
+        )
         .await;
 }
 

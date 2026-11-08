@@ -82,7 +82,9 @@ fn fnv1a(token: &str) -> u64 {
 
 #[async_trait]
 impl Embedder for HashingEmbedder {
-    fn is_local_computation(&self) -> bool { true }
+    fn is_local_computation(&self) -> bool {
+        true
+    }
     async fn embed(&self, text: &str) -> phoenix_core::Result<Vec<f32>> {
         Ok(self.embed_sync(text))
     }
@@ -106,11 +108,17 @@ pub(crate) struct NoModelEmbedder;
 
 #[async_trait]
 impl Embedder for NoModelEmbedder {
-    fn is_local_computation(&self) -> bool { true }
-    async fn embed(&self, _text: &str) -> phoenix_core::Result<Vec<f32>> {
-        Err(phoenix_core::PhoenixError::Unavailable("model embedding is excluded from this read-only query budget".into()))
+    fn is_local_computation(&self) -> bool {
+        true
     }
-    fn model_name(&self) -> &str { "keyword-only" }
+    async fn embed(&self, _text: &str) -> phoenix_core::Result<Vec<f32>> {
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "model embedding is excluded from this read-only query budget".into(),
+        ))
+    }
+    fn model_name(&self) -> &str {
+        "keyword-only"
+    }
 }
 
 #[cfg(test)]

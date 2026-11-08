@@ -165,7 +165,9 @@ async fn list_bots(
     Path(company): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    Ok(Json(json!({"bots": state.workspace.bots(&resolved.company_id)?})))
+    Ok(Json(
+        json!({"bots": state.workspace.bots(&resolved.company_id)?}),
+    ))
 }
 
 async fn list_projects(
@@ -261,9 +263,10 @@ async fn post_message(
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
     let sender = request.sender.unwrap_or_else(|| crate::HUMAN.to_string());
-    let message = state
-        .workspace
-        .post_message(&resolved.company_id, &room, &sender, &request.content)?;
+    let message =
+        state
+            .workspace
+            .post_message(&resolved.company_id, &room, &sender, &request.content)?;
     Ok(Json(json!({"message": message})))
 }
 
@@ -315,7 +318,9 @@ async fn analytics(
     Path(company): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    Ok(Json(json!(state.workspace.analytics(&resolved.company_id)?)))
+    Ok(Json(json!(state
+        .workspace
+        .analytics(&resolved.company_id)?)))
 }
 
 async fn audit(
@@ -399,12 +404,10 @@ async fn set_rule_enabled(
     Json(request): Json<EnabledRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    let set = state.workspace.set_rule_enabled(
-        &resolved.company_id,
-        "owner",
-        &rule,
-        request.enabled,
-    )?;
+    let set =
+        state
+            .workspace
+            .set_rule_enabled(&resolved.company_id, "owner", &rule, request.enabled)?;
     Ok(Json(json!({"rules": set})))
 }
 
@@ -423,8 +426,11 @@ async fn set_wip(
     Json(request): Json<WipRequest>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
-    let limits = state
-        .workspace
-        .set_wip_limit(&resolved.company_id, "owner", &request.column, request.limit)?;
+    let limits = state.workspace.set_wip_limit(
+        &resolved.company_id,
+        "owner",
+        &request.column,
+        request.limit,
+    )?;
     Ok(Json(json!({"wip": limits})))
 }

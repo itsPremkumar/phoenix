@@ -76,7 +76,9 @@ pub fn render(handoffs: &[HandoffRecord]) -> String {
         .map(|handoff| {
             format!(
                 "=> {} -> {}: {}",
-                handoff.from_agent, handoff.to_agent, handoff.summary.trim()
+                handoff.from_agent,
+                handoff.to_agent,
+                handoff.summary.trim()
             )
         })
         .collect::<Vec<_>>()

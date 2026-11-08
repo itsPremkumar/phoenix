@@ -25,10 +25,10 @@ fn workspace() -> BTreeMap<String, gates::WorkspaceDependency> {
 
 #[test]
 fn g2_engine_deps_match_the_baseline() {
-    let baseline: EngineDepBaseline = serde_json::from_str(&std::fs::read_to_string(
-        gates::baselines_dir().join("g2-engine-deps.json"),
+    let baseline: EngineDepBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g2-engine-deps.json"))
+            .expect("the G2 baseline is committed"),
     )
-    .expect("the G2 baseline is committed"))
     .expect("the G2 baseline parses");
     let current = gates::engine_dep_crates(&members(), &workspace());
     let findings = gates::engine_dep_findings(&baseline, &current);
@@ -40,10 +40,10 @@ fn g2_engine_deps_match_the_baseline() {
 
 #[test]
 fn g3_surreal_files_match_the_baseline() {
-    let baseline: SurrealFilesBaseline = serde_json::from_str(&std::fs::read_to_string(
-        gates::baselines_dir().join("g3-surrealql-files.json"),
+    let baseline: SurrealFilesBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g3-surrealql-files.json"))
+            .expect("the G3 baseline is committed"),
     )
-    .expect("the G3 baseline is committed"))
     .expect("the G3 baseline parses");
     let current = gates::surreal_files(&repo_root(), &members());
     let findings = gates::surreal_file_findings(&baseline, &current);
@@ -55,10 +55,10 @@ fn g3_surreal_files_match_the_baseline() {
 
 #[test]
 fn g4_no_new_unused_workspace_deps() {
-    let baseline: UnusedDepsBaseline = serde_json::from_str(&std::fs::read_to_string(
-        gates::baselines_dir().join("g4-unused-workspace-deps.json"),
+    let baseline: UnusedDepsBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g4-unused-workspace-deps.json"))
+            .expect("the G4 baseline is committed"),
     )
-    .expect("the G4 baseline is committed"))
     .expect("the G4 baseline parses");
     let current = gates::unused_workspace_deps(&repo_root(), &members());
     let findings = gates::unused_dep_findings(&baseline, &current);
@@ -70,10 +70,10 @@ fn g4_no_new_unused_workspace_deps() {
 
 #[test]
 fn g5_no_new_surrealdb_version_skew() {
-    let baseline: SurrealVersionsBaseline = serde_json::from_str(&std::fs::read_to_string(
-        gates::baselines_dir().join("g5-surrealdb-versions.json"),
+    let baseline: SurrealVersionsBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g5-surrealdb-versions.json"))
+            .expect("the G5 baseline is committed"),
     )
-    .expect("the G5 baseline is committed"))
     .expect("the G5 baseline parses");
     let current = gates::surrealdb_requirements(&members(), &workspace());
     let findings = gates::surreal_version_findings(&baseline, &current);
@@ -85,10 +85,10 @@ fn g5_no_new_surrealdb_version_skew() {
 
 #[test]
 fn g6_compat_shim_count_only_shrinks() {
-    let baseline: CompatCountBaseline = serde_json::from_str(&std::fs::read_to_string(
-        gates::baselines_dir().join("g6-compat-shims.json"),
+    let baseline: CompatCountBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g6-compat-shims.json"))
+            .expect("the G6 baseline is committed"),
     )
-    .expect("the G6 baseline is committed"))
     .expect("the G6 baseline parses");
     let current = gates::count_compat_shims(&repo_root().join("crates").join("compat"));
     let finding = gates::compat_count_finding(&baseline, current);

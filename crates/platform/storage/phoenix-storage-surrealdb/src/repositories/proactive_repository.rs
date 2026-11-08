@@ -3690,8 +3690,17 @@ mod tests {
             .execute_with(
                 "CREATE $id CONTENT $record;",
                 vec![
-                    ("id", value(RecordId::new("proactive_source_cursor", "phoenix_run_failure_v1"))),
-                    ("record", value(seed_cursor(Some(baseline.clone()), Some(String::new())))),
+                    (
+                        "id",
+                        value(RecordId::new(
+                            "proactive_source_cursor",
+                            "phoenix_run_failure_v1",
+                        )),
+                    ),
+                    (
+                        "record",
+                        value(seed_cursor(Some(baseline.clone()), Some(String::new()))),
+                    ),
                 ],
             )
             .await
@@ -3744,8 +3753,17 @@ mod tests {
             .execute_with(
                 "UPSERT $id CONTENT $record;",
                 vec![
-                    ("id", value(RecordId::new("proactive_source_cursor", "phoenix_run_failure_v1"))),
-                    ("record", value(seed_cursor(Some(baseline.clone()), Some(String::new())))),
+                    (
+                        "id",
+                        value(RecordId::new(
+                            "proactive_source_cursor",
+                            "phoenix_run_failure_v1",
+                        )),
+                    ),
+                    (
+                        "record",
+                        value(seed_cursor(Some(baseline.clone()), Some(String::new()))),
+                    ),
                 ],
             )
             .await
@@ -3754,7 +3772,10 @@ mod tests {
             .collect_run_failure_signals(10)
             .await
             .expect("overlapping pass");
-        assert_eq!(third, 0, "an overlapping pass must not duplicate the signal");
+        assert_eq!(
+            third, 0,
+            "an overlapping pass must not duplicate the signal"
+        );
 
         // Verify that the inbox record exists and has the deterministic key.
         let rows = engine

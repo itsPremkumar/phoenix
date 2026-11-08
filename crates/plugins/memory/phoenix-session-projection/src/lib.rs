@@ -346,7 +346,9 @@ impl ProjectionPlugin {
             "session.projection.consistent_cut".to_string(),
             "session.projection.change_feed".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         let registry = Arc::new(ProjectionRegistry::new(64));
         let _ = registry.register(Arc::new(TodoProjection));
         let _ = registry.register(Arc::new(TurnOutlineProjection));

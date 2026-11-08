@@ -211,10 +211,27 @@ fn recall_is_scoped_by_owner_workspace_and_project() {
         let store = store().await;
         let other_owner = "hybrid-recall-intruder";
 
-        let in_scope =
-            seed_scoped(&store, "propulsion coolant loop diagram", Some("alpha"), Some("p1")).await;
-        seed_scoped(&store, "propulsion coolant pump manual", Some("alpha"), Some("p2")).await;
-        seed_scoped(&store, "propulsion coolant history notes", Some("beta"), Some("p1")).await;
+        let in_scope = seed_scoped(
+            &store,
+            "propulsion coolant loop diagram",
+            Some("alpha"),
+            Some("p1"),
+        )
+        .await;
+        seed_scoped(
+            &store,
+            "propulsion coolant pump manual",
+            Some("alpha"),
+            Some("p2"),
+        )
+        .await;
+        seed_scoped(
+            &store,
+            "propulsion coolant history notes",
+            Some("beta"),
+            Some("p1"),
+        )
+        .await;
         store
             .write_text(
                 other_owner,
@@ -255,7 +272,10 @@ fn graph_context_is_populated_from_memory_rel_edges() {
         let store = store().await;
         let source = seed(&store, "tide gauge calibration protocol").await;
         let target = seed(&store, "tide gauge maintenance windows").await;
-        store.link(&source, &target, "relates_to", 1.0).await.unwrap();
+        store
+            .link(&source, &target, "relates_to", 1.0)
+            .await
+            .unwrap();
 
         let mut query = vector_only("tide gauge calibration");
         query.weights.graph = 0.0;

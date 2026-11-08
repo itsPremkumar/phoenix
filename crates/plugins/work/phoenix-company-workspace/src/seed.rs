@@ -7,7 +7,9 @@
 use phoenix_company::CompanySpec;
 use phoenix_kanban::CardStatus;
 
-use crate::{slugify, CompanyWorkspace, NewCard, NewProject, ProvisionRequest, WorkspaceError, HUMAN};
+use crate::{
+    slugify, CompanyWorkspace, NewCard, NewProject, ProvisionRequest, WorkspaceError, HUMAN,
+};
 
 /// The demo companies and their blueprints.
 pub const DEMO: &[(&str, &str)] = &[
@@ -91,11 +93,7 @@ fn decorate(workspace: &CompanyWorkspace, company_id: &str) -> Result<(), Worksp
         let _ = workspace.post_message(company_id, "general", speaker, text);
     }
 
-    let participants: Vec<String> = bots
-        .iter()
-        .take(2)
-        .map(|bot| bot.id.clone())
-        .collect();
+    let participants: Vec<String> = bots.iter().take(2).map(|bot| bot.id.clone()).collect();
     if !participants.is_empty() {
         let session = workspace.start_group_session(
             company_id,

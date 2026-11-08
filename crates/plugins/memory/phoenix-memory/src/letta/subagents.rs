@@ -528,8 +528,11 @@ impl SubagentStore {
 
     /// Write a definition.
     pub async fn put(&self, definition: &SubagentDefinition) -> LettaResult<()> {
-        let key =
-            crate::letta::blocks::block_key(&definition.owner_id, &definition.scope, &definition.name);
+        let key = crate::letta::blocks::block_key(
+            &definition.owner_id,
+            &definition.scope,
+            &definition.name,
+        );
         let body = serde_json::json!({
             "name": definition.name,
             "description": definition.description,

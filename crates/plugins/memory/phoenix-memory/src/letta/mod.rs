@@ -298,10 +298,7 @@ pub async fn service_from_shared_db(
     Ok(Some(configure_service(config, store)))
 }
 
-fn configure_service(
-    config: &phoenix_config::Config,
-    store: LettaStore,
-) -> LettaService {
+fn configure_service(config: &phoenix_config::Config, store: LettaStore) -> LettaService {
     let mut service = LettaService::new(store)
         .with_layout(layout_from_str(&config.letta.memory_layout))
         .with_constraints(constraints_from_config(&config.letta.memory_constraints))
@@ -409,11 +406,8 @@ mod tests {
         };
         service.blocks().put(&block).await.unwrap();
         let key = blocks::block_key(&block.owner_id, &block.scope, &block.label);
-        let visible_from_primary: Option<serde_json::Value> = primary
-            .db()
-            .select(("memory_block", key))
-            .await
-            .unwrap();
+        let visible_from_primary: Option<serde_json::Value> =
+            primary.db().select(("memory_block", key)).await.unwrap();
         assert!(visible_from_primary.is_some());
     }
 

@@ -367,7 +367,11 @@ impl Effects {
                 Some(head) => head.clone(),
                 None => return Ok(Vec::new()),
             };
-            match self.store.claim_effect(&head.key, head.generation, now).await? {
+            match self
+                .store
+                .claim_effect(&head.key, head.generation, now)
+                .await?
+            {
                 Some(row) => Ok(vec![row]),
                 None => Ok(Vec::new()),
             }
@@ -459,16 +463,16 @@ impl Effects {
         let samples: Vec<EffectHealthSample> = self.store.select_effect_health_samples().await?;
         let mut by_kind: HashMap<String, EffectKindHealth> = HashMap::new();
         for sample in samples {
-            let entry = by_kind.entry(sample.kind.clone()).or_insert_with(|| {
-                EffectKindHealth {
+            let entry = by_kind
+                .entry(sample.kind.clone())
+                .or_insert_with(|| EffectKindHealth {
                     kind: sample.kind.clone(),
                     pending: 0,
                     running: 0,
                     overdue: 0,
                     max_consecutive_failures: 0,
                     unhealthy: false,
-                }
-            });
+                });
             match sample.state.as_str() {
                 "pending" => {
                     entry.pending += 1;
@@ -479,7 +483,9 @@ impl Effects {
                 "running" => entry.running += 1,
                 _ => {}
             }
-            entry.max_consecutive_failures = entry.max_consecutive_failures.max(sample.consecutive_failures);
+            entry.max_consecutive_failures = entry
+                .max_consecutive_failures
+                .max(sample.consecutive_failures);
         }
         let mut health: Vec<EffectKindHealth> = by_kind
             .into_values()
@@ -532,7 +538,11 @@ mod tests {
         assert_eq!(backoff.delay_ms(2), 8_000);
         assert_eq!(backoff.delay_ms(3), 16_000);
         assert_eq!(backoff.delay_ms(4), 32_000);
-        assert_eq!(backoff.delay_ms(5), 60_000, "2_000 * 2^5 = 64_000 caps at 60_000");
+        assert_eq!(
+            backoff.delay_ms(5),
+            60_000,
+            "2_000 * 2^5 = 64_000 caps at 60_000"
+        );
         assert_eq!(backoff.delay_ms(31), 60_000);
         assert_eq!(backoff.delay_ms(1_000), 60_000);
     }
@@ -540,8 +550,14 @@ mod tests {
     #[test]
     fn coalescing_is_decided_by_state() {
         assert!(coalesce_decision(EffectState::Pending));
-        assert!(!coalesce_decision(EffectState::Running), "a running row keeps its worker's lease");
-        assert!(!coalesce_decision(EffectState::Done), "done work is never resurrected");
+        assert!(
+            !coalesce_decision(EffectState::Running),
+            "a running row keeps its worker's lease"
+        );
+        assert!(
+            !coalesce_decision(EffectState::Done),
+            "done work is never resurrected"
+        );
     }
 
     #[test]
@@ -549,7 +565,10 @@ mod tests {
         assert!(!kind_is_unhealthy(0));
         assert!(!kind_is_unhealthy(1));
         assert!(!kind_is_unhealthy(2));
-        assert!(kind_is_unhealthy(3), "a kind reports unhealthy after 3 consecutive failures");
+        assert!(
+            kind_is_unhealthy(3),
+            "a kind reports unhealthy after 3 consecutive failures"
+        );
         assert!(kind_is_unhealthy(4));
     }
 
@@ -571,7 +590,10 @@ mod tests {
 
         // The head is due: it is claimable, and it is the only candidate ever
         // returned (followers are never considered).
-        assert_eq!(ordered_claim_head(&candidates, 500).map(|r| r.key.as_str()), Some("head"));
+        assert_eq!(
+            ordered_claim_head(&candidates, 500).map(|r| r.key.as_str()),
+            Some("head")
+        );
 
         // The head is NOT yet due: nothing is claimable, even though the
         // follower is due — a backing-off head holds back its kind.
@@ -611,7 +633,10 @@ mod tests {
             .await
             .expect("second enqueue");
         assert!(second.coalesced, "same (kind, key) must coalesce");
-        assert_eq!(second.seq, first.seq, "coalescing must preserve queue position");
+        assert_eq!(
+            second.seq, first.seq,
+            "coalescing must preserve queue position"
+        );
 
         let row = effects
             .store()
@@ -619,7 +644,11 @@ mod tests {
             .await
             .expect("get effect")
             .expect("row must exist");
-        assert_eq!(row.payload, json!({ "text": "v2" }), "payload must be replaced");
+        assert_eq!(
+            row.payload,
+            json!({ "text": "v2" }),
+            "payload must be replaced"
+        );
         assert_eq!(row.state, EffectState::Pending);
         assert_eq!(row.attempts, 0);
     }
@@ -627,12 +656,18 @@ mod tests {
     #[tokio::test]
     async fn enqueue_rejects_a_key_owned_by_another_kind() {
         let effects = test_effects().await;
-        effects.enqueue("notice", "shared", json!({})).await.unwrap();
+        effects
+            .enqueue("notice", "shared", json!({}))
+            .await
+            .unwrap();
         let error = effects
             .enqueue("reply", "shared", json!({}))
             .await
             .expect_err("a key queued for another kind must be rejected");
-        assert!(error.contains("kind"), "error should name the kind clash: {error}");
+        assert!(
+            error.contains("kind"),
+            "error should name the kind clash: {error}"
+        );
     }
 
     #[tokio::test]
@@ -647,25 +682,42 @@ mod tests {
         let claimed = effects.claim("poll", 10, now).await.unwrap();
         assert_eq!(claimed.len(), 2);
         assert!(claimed.iter().all(|row| row.state == EffectState::Running));
-        assert!(claimed.iter().all(|row| row.generation == 1), "claim bumps generation");
+        assert!(
+            claimed.iter().all(|row| row.generation == 1),
+            "claim bumps generation"
+        );
 
         // Nothing is pending anymore: a second claimer gets nothing.
         let again = effects.claim("poll", 10, now_ms()).await.unwrap();
         assert!(again.is_empty(), "claims must be at-most-once");
 
         // Claims are per kind.
-        assert!(effects.claim("notice", 10, now_ms()).await.unwrap().is_empty());
+        assert!(effects
+            .claim("notice", 10, now_ms())
+            .await
+            .unwrap()
+            .is_empty());
     }
 
     #[tokio::test]
     async fn stale_generation_cannot_overwrite_a_reclaimed_row() {
         let effects = test_effects().await;
-        effects.enqueue("launch", "ticket:9", json!({})).await.unwrap();
-        let first = effects.claim("launch", 1, now_ms()).await.unwrap().remove(0);
+        effects
+            .enqueue("launch", "ticket:9", json!({}))
+            .await
+            .unwrap();
+        let first = effects
+            .claim("launch", 1, now_ms())
+            .await
+            .unwrap()
+            .remove(0);
 
         // A stale generation (as a slow worker would hold after a re-claim)
         // must be rejected by complete and fail alike.
-        assert!(!effects.complete(&first.key, first.generation + 5).await.unwrap());
+        assert!(!effects
+            .complete(&first.key, first.generation + 5)
+            .await
+            .unwrap());
         assert!(!effects
             .fail(
                 &first.key,
@@ -676,14 +728,34 @@ mod tests {
             )
             .await
             .unwrap());
-        let stored = effects.store().get_effect(&first.key).await.unwrap().unwrap();
-        assert_eq!(stored.state, EffectState::Running, "stale writes must not land");
+        let stored = effects
+            .store()
+            .get_effect(&first.key)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            stored.state,
+            EffectState::Running,
+            "stale writes must not land"
+        );
 
         // The rightful owner still succeeds.
-        assert!(effects.complete(&first.key, first.generation).await.unwrap());
-        let done = effects.store().get_effect(&first.key).await.unwrap().unwrap();
+        assert!(effects
+            .complete(&first.key, first.generation)
+            .await
+            .unwrap());
+        let done = effects
+            .store()
+            .get_effect(&first.key)
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(done.state, EffectState::Done);
-        assert_eq!(done.consecutive_failures, 0, "success resets the failure streak");
+        assert_eq!(
+            done.consecutive_failures, 0,
+            "success resets the failure streak"
+        );
     }
 
     #[tokio::test]
@@ -694,14 +766,24 @@ mod tests {
 
         let now = now_ms();
         assert!(effects
-            .fail(&row.key, row.generation, &EffectError::Retry("boom".into()), now, DEFAULT_BACKOFF)
+            .fail(
+                &row.key,
+                row.generation,
+                &EffectError::Retry("boom".into()),
+                now,
+                DEFAULT_BACKOFF
+            )
             .await
             .unwrap());
         let failed = effects.store().get_effect(&row.key).await.unwrap().unwrap();
         assert_eq!(failed.attempts, 1);
         assert_eq!(failed.consecutive_failures, 1);
         assert_eq!(failed.state, EffectState::Pending);
-        assert_eq!(failed.due, now + DEFAULT_BACKOFF.delay_ms(1), "due follows the backoff schedule");
+        assert_eq!(
+            failed.due,
+            now + DEFAULT_BACKOFF.delay_ms(1),
+            "due follows the backoff schedule"
+        );
 
         // Re-claim after the backoff window and defer with the Later marker.
         let row = effects
@@ -710,13 +792,23 @@ mod tests {
             .unwrap()
             .remove(0);
         assert!(effects
-            .fail(&row.key, row.generation, &EffectError::Later(120_000), now, DEFAULT_BACKOFF)
+            .fail(
+                &row.key,
+                row.generation,
+                &EffectError::Later(120_000),
+                now,
+                DEFAULT_BACKOFF
+            )
             .await
             .unwrap());
         let deferred = effects.store().get_effect(&row.key).await.unwrap().unwrap();
         assert_eq!(deferred.attempts, 1, "Later must not count a failure");
         assert_eq!(deferred.consecutive_failures, 1, "Later is not a failure");
-        assert_eq!(deferred.due, now + 120_000, "Later defers by the requested window");
+        assert_eq!(
+            deferred.due,
+            now + 120_000,
+            "Later defers by the requested window"
+        );
     }
 
     #[tokio::test]
@@ -736,7 +828,13 @@ mod tests {
 
         // A failed (backing-off) head holds the whole kind back.
         effects
-            .fail(&head[0].key, head[0].generation, &EffectError::Retry("x".into()), now, DEFAULT_BACKOFF)
+            .fail(
+                &head[0].key,
+                head[0].generation,
+                &EffectError::Retry("x".into()),
+                now,
+                DEFAULT_BACKOFF,
+            )
             .await
             .unwrap();
         assert!(
@@ -751,7 +849,10 @@ mod tests {
             .unwrap();
         assert_eq!(retried.len(), 1);
         assert_eq!(retried[0].key, "a");
-        effects.complete(&retried[0].key, retried[0].generation).await.unwrap();
+        effects
+            .complete(&retried[0].key, retried[0].generation)
+            .await
+            .unwrap();
         let follower = effects.claim("reply", 10, now).await.unwrap();
         assert_eq!(follower.len(), 1);
         assert_eq!(follower[0].key, "b");
@@ -781,12 +882,21 @@ mod tests {
         }
 
         let health = effects.health(now).await.unwrap();
-        let notice = health.iter().find(|h| h.kind == "notice").expect("kind health");
+        let notice = health
+            .iter()
+            .find(|h| h.kind == "notice")
+            .expect("kind health");
         assert_eq!(notice.max_consecutive_failures, 3);
-        assert!(notice.unhealthy, "a kind reports unhealthy after 3 consecutive failures");
+        assert!(
+            notice.unhealthy,
+            "a kind reports unhealthy after 3 consecutive failures"
+        );
         assert_eq!(notice.pending, 1);
         assert_eq!(notice.running, 0);
-        assert_eq!(notice.overdue, 1, "the test clock sits just past the row's backoff window");
+        assert_eq!(
+            notice.overdue, 1,
+            "the test clock sits just past the row's backoff window"
+        );
     }
 
     #[tokio::test]
@@ -811,7 +921,10 @@ mod tests {
         }
 
         let health = effects.health(now).await.unwrap();
-        let notice = health.iter().find(|h| h.kind == "notice").expect("kind health");
+        let notice = health
+            .iter()
+            .find(|h| h.kind == "notice")
+            .expect("kind health");
         assert_eq!(notice.max_consecutive_failures, 2);
         assert!(!notice.unhealthy, "unhealthy only after the third failure");
     }

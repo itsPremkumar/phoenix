@@ -170,10 +170,7 @@ impl RouteReuse {
     /// A ring with the given (clamped) configuration.
     pub fn new(config: RouteReuseConfig) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(DecisionCache::new(
-                config.mode,
-                config.capacity,
-            ))),
+            inner: Arc::new(Mutex::new(DecisionCache::new(config.mode, config.capacity))),
             config: Arc::new(config),
         }
     }
@@ -378,7 +375,10 @@ mod tests {
         let t = trigger();
         assert_eq!(trigger_kind(&t), "person:mention");
         assert_eq!(trigger_kind(&t), trigger_kind(&t));
-        assert_eq!(actor_class(&inferred()), "inferred:admission:unlisted_addressed");
+        assert_eq!(
+            actor_class(&inferred()),
+            "inferred:admission:unlisted_addressed"
+        );
 
         // The shape does not change with content, only with structure.
         let mut different_content = trigger();
@@ -402,7 +402,10 @@ mod tests {
 
         // Bot and addressing change the kind, the basis changes the class.
         assert_eq!(
-            trigger_kind(&Trigger { is_bot: true, ..trigger() }),
+            trigger_kind(&Trigger {
+                is_bot: true,
+                ..trigger()
+            }),
             "bot:mention"
         );
         assert_eq!(
@@ -474,9 +477,7 @@ mod tests {
             mode: DecisionMode::Live,
             ..RouteReuseConfig::default()
         });
-        let mk = |n: &str| {
-            ring.route_key("v1", n, "actor", "shape")
-        };
+        let mk = |n: &str| ring.route_key("v1", n, "actor", "shape");
         let a = mk("a");
         let b = mk("b");
         let c = mk("c");
@@ -574,8 +575,13 @@ mod tests {
         );
         assert_ne!(key_v1.digest, key_v2.digest, "a policy bump invalidates");
         assert_eq!(
-            ring.route_key("policy-v1", &trigger_kind(&t), &actor_class(&inferred()), &thread_shape(&t))
-                .digest,
+            ring.route_key(
+                "policy-v1",
+                &trigger_kind(&t),
+                &actor_class(&inferred()),
+                &thread_shape(&t)
+            )
+            .digest,
             key_v1.digest,
             "same inputs, same key"
         );

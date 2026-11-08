@@ -382,7 +382,10 @@ impl CheckpointScheduler {
         } else if self.policy.every_turns > 0 && turn % u64::from(self.policy.every_turns) == 0 {
             (
                 true,
-                format!("periodic checkpoint every {} turns", self.policy.every_turns),
+                format!(
+                    "periodic checkpoint every {} turns",
+                    self.policy.every_turns
+                ),
             )
         } else {
             (false, "no rule matched".to_string())
@@ -413,7 +416,9 @@ impl SandboxPolicyPlugin {
             "policy.sandbox.per_session".to_string(),
             "policy.sandbox.confined_argv".to_string(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             resolver: SandboxResolver::new(default),
@@ -458,7 +463,9 @@ impl PresetPlugin {
         manifest
             .capabilities
             .extend(["policy.permission_presets".to_string()]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self { manifest, spec }
     }
 }
@@ -498,7 +505,9 @@ impl CheckpointPolicyPlugin {
         manifest
             .capabilities
             .extend(["policy.checkpoint_cadence".to_string()]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self {
             manifest,
             scheduler: CheckpointScheduler::new(policy),
@@ -682,14 +691,15 @@ mod tests {
 
         let sandbox = SandboxPolicyPlugin::default();
         sandbox
-            .activate(PluginContext::for_test(SandboxPolicyPlugin::ID, grants.clone()))
+            .activate(PluginContext::for_test(
+                SandboxPolicyPlugin::ID,
+                grants.clone(),
+            ))
             .await
             .unwrap();
 
         let presets = PresetPlugin::new(spec());
-        presets
-            .validate_settings(&serde_json::json!({}))
-            .unwrap();
+        presets.validate_settings(&serde_json::json!({})).unwrap();
         presets
             .activate(PluginContext::for_test(PresetPlugin::ID, grants.clone()))
             .await

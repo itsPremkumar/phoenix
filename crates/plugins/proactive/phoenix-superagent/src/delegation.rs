@@ -99,7 +99,11 @@ pub enum DelegationDecision {
 ///    ladder exists to break).
 /// 4. otherwise → [`DelegationDecision::Swarm`], sized
 ///    `clamp(scope / SWARM_SCOPE_CHARS_PER_WORKER, 2, 8)`.
-pub fn plan(ticket_scope_chars: usize, budget_remaining: u64, turns_used: u32) -> DelegationDecision {
+pub fn plan(
+    ticket_scope_chars: usize,
+    budget_remaining: u64,
+    turns_used: u32,
+) -> DelegationDecision {
     if budget_remaining == 0 {
         return DelegationDecision::CouncilReview {
             reviewers: COUNCIL_REVIEWERS,
@@ -169,10 +173,7 @@ impl DelegationHandles {
     }
 
     /// Wire the council rung (the workforce registry council cases submit to).
-    pub fn with_council(
-        mut self,
-        council: Arc<Mutex<phoenix_workforce::CouncilRegistry>>,
-    ) -> Self {
+    pub fn with_council(mut self, council: Arc<Mutex<phoenix_workforce::CouncilRegistry>>) -> Self {
         self.council = Some(council);
         self
     }
@@ -345,10 +346,9 @@ impl DelegationHandles {
             .map(|index| format!("reviewer-{index}"))
             .collect();
         let case = match council.lock() {
-            Ok(mut registry) => registry.submit_case(
-                &format!("ticket:{ticket_id}: {goal}"),
-                specialists,
-            ),
+            Ok(mut registry) => {
+                registry.submit_case(&format!("ticket:{ticket_id}: {goal}"), specialists)
+            }
             Err(_) => {
                 warn!(ticket_id = %ticket_id, "council registry lock poisoned; degrading to SelfRun");
                 return DelegationExecution::SelfRun;
@@ -475,9 +475,7 @@ mod tests {
         assert_eq!(
             handles
                 .execute(
-                    &DelegationDecision::Subagent {
-                        max_children: 4
-                    },
+                    &DelegationDecision::Subagent { max_children: 4 },
                     "t1",
                     "goal",
                     "ctx"
@@ -488,7 +486,12 @@ mod tests {
         );
         assert_eq!(
             handles
-                .execute(&DelegationDecision::Swarm { workers: 4 }, "t1", "goal", "ctx")
+                .execute(
+                    &DelegationDecision::Swarm { workers: 4 },
+                    "t1",
+                    "goal",
+                    "ctx"
+                )
                 .await,
             DelegationExecution::SelfRun
         );
@@ -510,8 +513,10 @@ mod tests {
     /// hosts use, with the executor stubbed. The store handle is returned so
     /// the test can assert on the rung's own records (the V1 boundary: the
     /// superagent holds none).
-    fn fake_subagent_runtime(
-    ) -> (Arc<SubagentRuntime>, Arc<phoenix_subagents::InMemorySubagentStore>) {
+    fn fake_subagent_runtime() -> (
+        Arc<SubagentRuntime>,
+        Arc<phoenix_subagents::InMemorySubagentStore>,
+    ) {
         let store = Arc::new(phoenix_subagents::InMemorySubagentStore::new());
         let runtime = SubagentRuntime::new(
             SubagentsConfig::default(),
@@ -565,7 +570,10 @@ mod tests {
             .expect("the delegated child run is recorded in the subagent store");
         assert_eq!(record.goal, "fix the flaky auth test");
         assert_eq!(
-            record.metadata.get("group").and_then(|value| value.as_str()),
+            record
+                .metadata
+                .get("group")
+                .and_then(|value| value.as_str()),
             Some("superagent:ticket-e5"),
             "the child's fan-out group carries the ticket correlation"
         );

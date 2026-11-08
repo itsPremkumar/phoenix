@@ -9069,14 +9069,31 @@ impl crate::CronRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::CrossSessionRepository for Store {
-    fn supports_transcript_receipts(&self) -> bool { self.repositories.cross_session.supports_transcript_receipts() }
-
-    async fn consume_session_message_into_history(&self, input_id: &str, message: &crate::MessageRow) -> phoenix_core::Result<bool> {
-        self.repositories.cross_session.consume_session_message_into_history(input_id, message).await
+    fn supports_transcript_receipts(&self) -> bool {
+        self.repositories
+            .cross_session
+            .supports_transcript_receipts()
     }
 
-    async fn session_input_receipt(&self, input_id: &str) -> phoenix_core::Result<Option<crate::SessionInputReceipt>> {
-        self.repositories.cross_session.session_input_receipt(input_id).await
+    async fn consume_session_message_into_history(
+        &self,
+        input_id: &str,
+        message: &crate::MessageRow,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .cross_session
+            .consume_session_message_into_history(input_id, message)
+            .await
+    }
+
+    async fn session_input_receipt(
+        &self,
+        input_id: &str,
+    ) -> phoenix_core::Result<Option<crate::SessionInputReceipt>> {
+        self.repositories
+            .cross_session
+            .session_input_receipt(input_id)
+            .await
     }
 
     fn scoped_to(&self, _owner_id: &str) -> std::sync::Arc<dyn CrossSessionRepository> {

@@ -247,11 +247,16 @@ impl SlackSource {
                 .transport
                 .conversations_info(&channel.id)
                 .await
-                .map_err(|_| format!("Slack conversations.info failed for channel {}", channel.id))?;
+                .map_err(|_| {
+                    format!("Slack conversations.info failed for channel {}", channel.id)
+                })?;
             if info.get("ok").and_then(Value::as_bool) != Some(true)
                 || info.pointer("/channel/id").and_then(Value::as_str) != Some(channel.id.as_str())
             {
-                return Err(format!("Slack channel {} could not be verified", channel.id));
+                return Err(format!(
+                    "Slack channel {} could not be verified",
+                    channel.id
+                ));
             }
         }
         Ok(())
@@ -261,7 +266,11 @@ impl SlackSource {
     /// current poll round. Unresolvable users (transport miss, `ok:false`,
     /// empty names) fall back to their raw id — also memoized, so a failing
     /// lookup is retried at most once per round.
-    async fn resolve_display_name(&self, user: &str, cache: &mut HashMap<String, String>) -> String {
+    async fn resolve_display_name(
+        &self,
+        user: &str,
+        cache: &mut HashMap<String, String>,
+    ) -> String {
         if user.is_empty() {
             return String::new();
         }
@@ -318,7 +327,11 @@ impl SlackSource {
         let user = string(message, "user");
         let actor = if user.is_empty() { "unknown" } else { user };
         let actor_is_bot = actor == self.cfg.bot_user_id
-            || self.policy.bots.iter().any(|b| b.eq_ignore_ascii_case(actor));
+            || self
+                .policy
+                .bots
+                .iter()
+                .any(|b| b.eq_ignore_ascii_case(actor));
         let mut meta = json!({
             "row": "slack",
             "channel": channel.id.as_str(),
@@ -386,7 +399,11 @@ impl SlackSource {
             // thread reads of this round, so a reply row observed in history
             // stays inside the replies window.
             let watermark = cursor.channels.get(&channel.id).map(String::as_str);
-            let history = match self.transport.conversations_history(&channel.id, watermark).await {
+            let history = match self
+                .transport
+                .conversations_history(&channel.id, watermark)
+                .await
+            {
                 Ok(v) if v.get("ok").and_then(Value::as_bool).unwrap_or(false) => v,
                 _ => {
                     error.get_or_insert(format!(
@@ -456,7 +473,13 @@ impl SlackSource {
                                 &mut triggers,
                                 &mut seen,
                                 self.message_trigger(
-                                    channel, message, ts, "slack_reply", parent, addressed, text,
+                                    channel,
+                                    message,
+                                    ts,
+                                    "slack_reply",
+                                    parent,
+                                    addressed,
+                                    text,
                                 ),
                             );
                         }
@@ -474,7 +497,8 @@ impl SlackSource {
                                 continue;
                             }
                         };
-                        let Some(reply_messages) = replies.get("messages").and_then(Value::as_array)
+                        let Some(reply_messages) =
+                            replies.get("messages").and_then(Value::as_array)
                         else {
                             error.get_or_insert(format!(
                                 "Slack thread replies response for channel {} is malformed",
@@ -541,7 +565,13 @@ impl SlackSource {
                             &mut triggers,
                             &mut seen,
                             self.message_trigger(
-                                channel, message, ts, "slack_message", ts, addressed, text,
+                                channel,
+                                message,
+                                ts,
+                                "slack_message",
+                                ts,
+                                addressed,
+                                text,
                             ),
                         );
                     }
@@ -928,7 +958,11 @@ mod tests {
     #[tokio::test]
     async fn mention_message_is_deterministic_threaded_and_external() {
         let t = FakeSlackTransport {
-            history: [(CH.to_string(), vec![message(TS1, "U111", "<@U0BOT> please fix")])].into(),
+            history: [(
+                CH.to_string(),
+                vec![message(TS1, "U111", "<@U0BOT> please fix")],
+            )]
+            .into(),
             ..Default::default()
         };
         let s = source(t);
@@ -970,8 +1004,11 @@ mod tests {
 
         // The configured bot user's own echo (no flag) is skipped too.
         let t = FakeSlackTransport {
-            history: [(CH.to_string(), vec![message(TS1, BOT, "echo"), message(TS0, "U111", "hello")])]
-                .into(),
+            history: [(
+                CH.to_string(),
+                vec![message(TS1, BOT, "echo"), message(TS0, "U111", "hello")],
+            )]
+            .into(),
             ..Default::default()
         };
         let r = source(t).poll(&PollCtx::default()).await;
@@ -982,7 +1019,14 @@ mod tests {
     #[tokio::test]
     async fn thread_replies_group_under_the_parent_thread() {
         let t = FakeSlackTransport {
-            history: [(CH.to_string(), vec![reply_row(TS3, TS1, "U333", "second reply"), reply_row(TS2, TS1, "U222", "first reply")])].into(),
+            history: [(
+                CH.to_string(),
+                vec![
+                    reply_row(TS3, TS1, "U333", "second reply"),
+                    reply_row(TS2, TS1, "U222", "first reply"),
+                ],
+            )]
+            .into(),
             replies: [(
                 format!("{CH}:{TS1}"),
                 vec![
@@ -997,7 +1041,11 @@ mod tests {
         let s = source(t);
         let r = s.poll(&PollCtx::default()).await;
         assert!(r.poll_error.is_none());
-        assert_eq!(r.triggers.len(), 2, "row + thread page collapse onto two ids");
+        assert_eq!(
+            r.triggers.len(),
+            2,
+            "row + thread page collapse onto two ids"
+        );
         assert_eq!(r.triggers[0].id, ids::key(&["slack", TEAM, TS2, CH]));
         assert_eq!(r.triggers[1].id, ids::key(&["slack", TEAM, TS3, CH]));
         for t in &r.triggers {
@@ -1053,7 +1101,10 @@ mod tests {
         let t = FakeSlackTransport {
             history: [(
                 CH.to_string(),
-                vec![message(TS1, "U222", "<@U0BOT> help"), message(TS0, "U111", "hello")],
+                vec![
+                    message(TS1, "U222", "<@U0BOT> help"),
+                    message(TS0, "U111", "hello"),
+                ],
             )]
             .into(),
             ..Default::default()
@@ -1097,7 +1148,10 @@ mod tests {
             .poll(&PollCtx::default())
             .await;
         assert_eq!(r.triggers.len(), 1, "C111 still produced its trigger");
-        assert_eq!(r.triggers[0].thread_key, ThreadKey(format!("slack:{CH}:{TS1}")));
+        assert_eq!(
+            r.triggers[0].thread_key,
+            ThreadKey(format!("slack:{CH}:{TS1}"))
+        );
         assert!(r.poll_error.unwrap().contains(CH2), "C222 failed softly");
         assert!(r.next_cursor.is_none(), "no clean round, no advance");
     }
@@ -1119,7 +1173,11 @@ mod tests {
     #[tokio::test]
     async fn trigger_text_is_bounded_on_unicode_char_boundaries() {
         let t = FakeSlackTransport {
-            history: [(CH.to_string(), vec![message(TS1, "U111", &"é".repeat(MAX_TEXT + 1))])].into(),
+            history: [(
+                CH.to_string(),
+                vec![message(TS1, "U111", &"é".repeat(MAX_TEXT + 1))],
+            )]
+            .into(),
             ..Default::default()
         };
         let r = source(t).poll(&PollCtx::default()).await;
@@ -1131,7 +1189,10 @@ mod tests {
         let s = source(FakeSlackTransport::default());
         let on = s.scope(&serde_json::to_value(cfg()).unwrap());
         assert_eq!(on.row, "slack");
-        assert!(on.listened && on.observes_all, "chat-style scope observes all");
+        assert!(
+            on.listened && on.observes_all,
+            "chat-style scope observes all"
+        );
 
         let mentions_off = SlackSourceCfg {
             observe_mentions: false,
@@ -1147,21 +1208,37 @@ mod tests {
             ..cfg()
         };
         assert!(!s.scope(&serde_json::to_value(&both_off).unwrap()).listened);
-        assert!(!s.scope(&json!({"channels": "oops"})).listened, "invalid stored config disables the instance");
+        assert!(
+            !s.scope(&json!({"channels": "oops"})).listened,
+            "invalid stored config disables the instance"
+        );
 
         let per_channel = s.channel_scope(&channel(CH));
         assert_eq!(per_channel.row, CH);
         assert!(per_channel.listened && per_channel.observes_all);
-        assert!(!s.channel_scope(&SlackChannelCfg {
-            id: String::new(),
-            name: "blank".into()
-        }).listened);
+        assert!(
+            !s.channel_scope(&SlackChannelCfg {
+                id: String::new(),
+                name: "blank".into()
+            })
+            .listened
+        );
     }
 
     #[test]
     fn mention_detection_is_boundary_safe() {
-        for text in ["<@U123>", "<@U123|alice>", "<@u123|ALICE>", "hey <@U123>!", "x<@U123>y"] {
-            assert_eq!(mention_detection(text, "U123"), Addressing::Mention, "{text}");
+        for text in [
+            "<@U123>",
+            "<@U123|alice>",
+            "<@u123|ALICE>",
+            "hey <@U123>!",
+            "x<@U123>y",
+        ] {
+            assert_eq!(
+                mention_detection(text, "U123"),
+                Addressing::Mention,
+                "{text}"
+            );
         }
         for text in [
             "<@U1234>",
@@ -1186,9 +1263,16 @@ mod tests {
             render_text("a &amp; b &lt;c&gt; <@U222> <@U333|Bob>", &names),
             "a & b <c> @Alice @Bob"
         );
-        assert_eq!(render_text("&amp;lt;", &names), "&lt;", "no double unescape");
+        assert_eq!(
+            render_text("&amp;lt;", &names),
+            "&lt;",
+            "no double unescape"
+        );
         assert_eq!(render_text("plain <@U222", &names), "plain <@U222");
-        assert_eq!(render_text("<#C1|general> <!here>", &names), "<#C1|general> <!here>");
+        assert_eq!(
+            render_text("<#C1|general> <!here>", &names),
+            "<#C1|general> <!here>"
+        );
         assert_eq!(
             bare_mention_ids("<@U222> <@U333|Bob> <@U222>"),
             vec!["U222".to_string()],
@@ -1198,7 +1282,11 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_cursor_is_an_explicit_error_not_a_reset() {
-        for raw in ["bad", "{\"version\":2}", "{\"channels\":{\"C111\":\"not-a-ts\"}}"] {
+        for raw in [
+            "bad",
+            "{\"version\":2}",
+            "{\"channels\":{\"C111\":\"not-a-ts\"}}",
+        ] {
             let r = source(FakeSlackTransport {
                 history: [(CH.to_string(), vec![message(TS1, "U111", "hello")])].into(),
                 ..Default::default()
@@ -1223,12 +1311,20 @@ mod tests {
             auth_ok: false,
             ..Default::default()
         };
-        assert!(source(bad).verify().await.unwrap_err().contains("auth.test"));
+        assert!(source(bad)
+            .verify()
+            .await
+            .unwrap_err()
+            .contains("auth.test"));
         let user = FakeSlackTransport {
             auth_user: "UOTHER".into(),
             ..Default::default()
         };
-        assert!(source(user).verify().await.unwrap_err().contains("bot user"));
+        assert!(source(user)
+            .verify()
+            .await
+            .unwrap_err()
+            .contains("bot user"));
         let team = FakeSlackTransport {
             auth_team: "T999".into(),
             ..Default::default()
@@ -1281,7 +1377,9 @@ mod tests {
             team: String::new(),
             ..Default::default()
         };
-        assert!(SlackSource::new(Arc::new(t), cfg()).environment().is_empty());
+        assert!(SlackSource::new(Arc::new(t), cfg())
+            .environment()
+            .is_empty());
     }
 
     #[tokio::test]
@@ -1302,7 +1400,11 @@ mod tests {
     #[tokio::test]
     async fn messages_missing_ts_are_a_soft_error() {
         let t = FakeSlackTransport {
-            history: [(CH.to_string(), vec![json!({"user": "U111", "text": "no ts here"})])].into(),
+            history: [(
+                CH.to_string(),
+                vec![json!({"user": "U111", "text": "no ts here"})],
+            )]
+            .into(),
             ..Default::default()
         };
         let r = source(t).poll(&PollCtx::default()).await;
@@ -1315,7 +1417,10 @@ mod tests {
         let t = FakeSlackTransport {
             history: [(
                 CH.to_string(),
-                vec![message(TS1, "U222", "<@U0BOT> help"), message(TS0, "U111", "just chatting")],
+                vec![
+                    message(TS1, "U222", "<@U0BOT> help"),
+                    message(TS0, "U111", "just chatting"),
+                ],
             )]
             .into(),
             ..Default::default()
@@ -1337,7 +1442,11 @@ mod tests {
     #[tokio::test]
     async fn observe_replies_off_skips_thread_fetches() {
         let fake = FakeSlackTransport {
-            history: [(CH.to_string(), vec![reply_row(TS2, TS1, "U222", "reply in thread")])].into(),
+            history: [(
+                CH.to_string(),
+                vec![reply_row(TS2, TS1, "U222", "reply in thread")],
+            )]
+            .into(),
             replies: [(
                 format!("{CH}:{TS1}"),
                 vec![message(TS2, "U222", "reply in thread")],

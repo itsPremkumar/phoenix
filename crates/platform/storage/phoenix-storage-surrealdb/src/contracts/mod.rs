@@ -150,7 +150,8 @@ pub use self::core_records::{
 pub use self::cron::{CronJobRow, CronJobRunRow, CronJobUpdate, NewCronJob};
 pub use self::cron_repository::{CronRepository, StoreCronRepository};
 pub use self::cross_session::{
-    CrossSessionRepository, MessageStatus, PeerResolution, SessionInputReceipt, SessionMessageRow, SessionPeerRow,
+    CrossSessionRepository, MessageStatus, PeerResolution, SessionInputReceipt, SessionMessageRow,
+    SessionPeerRow,
 };
 pub use self::delegation_repository::{
     DelegationRecord, DelegationRepository, DelegationStatus, NoDelegationRepository,

@@ -22,8 +22,8 @@ pub use phoenix_decisions::decisions;
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
 pub use phoenix_research::deep_research;
-pub mod handlers;
 pub mod execution_scope;
+pub mod handlers;
 pub mod invocation_guard;
 pub use phoenix_kanban as kanban;
 pub mod lifecycle;
@@ -42,9 +42,8 @@ pub use phoenix_multimodal::ocr;
 pub mod plugin;
 pub mod router;
 pub use code_mode::CODE_MODE_TOOL;
-pub use invocation_guard::ToolInvocationGuard;
 pub use execution_scope::ToolExecutionScope;
-pub use phoenix_sandbox::{SandboxPolicy, SandboxScope};
+pub use invocation_guard::ToolInvocationGuard;
 pub use lifecycle::{
     ApprovalState, InvocationContext, Origin, SessionMode, ToolCallResult, ToolInvocation,
     ToolOutcome,
@@ -68,6 +67,7 @@ pub use phoenix_multimodal::multimodal;
 pub use phoenix_multimodal::vision;
 pub use phoenix_multimodal::*;
 pub use phoenix_research::*;
+pub use phoenix_sandbox::{SandboxPolicy, SandboxScope};
 pub use phoenix_web::url_policy;
 pub use phoenix_web::web;
 pub use phoenix_web::web_extract;
@@ -1031,8 +1031,14 @@ impl ToolRegistry {
     }
 
     pub fn with_host_scope(mut self, scope: &str) -> Result<Self, String> {
-        if scope.is_empty() || scope.len() > 128 || scope.chars().any(char::is_control)
-            || self.host_scope_id.as_deref().is_some_and(|existing| existing != scope) {
+        if scope.is_empty()
+            || scope.len() > 128
+            || scope.chars().any(char::is_control)
+            || self
+                .host_scope_id
+                .as_deref()
+                .is_some_and(|existing| existing != scope)
+        {
             return Err("invalid or conflicting host tool scope".into());
         }
         self.host_scope_id = Some(scope.into());
@@ -2260,9 +2266,7 @@ impl ToolRegistry {
         let mut registered = Vec::new();
         for tool in phoenix_memory::memory_tools::memory_tools(owned) {
             let name = tool.spec().name.clone();
-            if self.specs.iter().any(|spec| spec.name == name)
-                || self.plugins.contains_key(&name)
-            {
+            if self.specs.iter().any(|spec| spec.name == name) || self.plugins.contains_key(&name) {
                 continue;
             }
             self.register_plugin_tool(tool)?;
@@ -2767,7 +2771,9 @@ impl ToolRegistry {
             return Err(ToolOutcome {
                 call_id,
                 tool,
-                decision: ToolDecision::Deny { reason: reason.clone() },
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
                 approval,
                 result: ToolCallResult::Denied { reason },
             });
@@ -2852,11 +2858,16 @@ impl ToolRegistry {
     pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
         let authorization = self.authorize_invocation(&invocation);
-        if let Err(reason) = self.record_host_attempt(&invocation, authorization.is_ok()).await {
+        if let Err(reason) = self
+            .record_host_attempt(&invocation, authorization.is_ok())
+            .await
+        {
             return ToolOutcome {
                 call_id: invocation.call_id,
                 tool: invocation.tool,
-                decision: ToolDecision::Deny { reason: reason.clone() },
+                decision: ToolDecision::Deny {
+                    reason: reason.clone(),
+                },
                 approval: invocation.approval,
                 result: ToolCallResult::Denied { reason },
             };
@@ -2879,10 +2890,17 @@ impl ToolRegistry {
             environment_overrides,
             process_start_only,
         } = invocation;
-        let process_start_only = process_start_only || (tool == "exec_command" && self.foreground_exec_budget_ms.is_some());
-        let timeout_ms = if matches!(tool.as_str(), "shell_exec" | "exec_command" | "write_stdin" | "process_manage") {
-            self.foreground_exec_budget_ms.map_or(spec.timeout_ms, |limit| spec.timeout_ms.min(limit))
-        } else { spec.timeout_ms };
+        let process_start_only = process_start_only
+            || (tool == "exec_command" && self.foreground_exec_budget_ms.is_some());
+        let timeout_ms = if matches!(
+            tool.as_str(),
+            "shell_exec" | "exec_command" | "write_stdin" | "process_manage"
+        ) {
+            self.foreground_exec_budget_ms
+                .map_or(spec.timeout_ms, |limit| spec.timeout_ms.min(limit))
+        } else {
+            spec.timeout_ms
+        };
         let context = InvocationContext {
             thread_id,
             run_id,
@@ -2900,8 +2918,14 @@ impl ToolRegistry {
                         run_id: context.run_id,
                         call_id: context.call_id.clone(),
                         scope_id: self.host_scope_id.clone(),
-                        workspace_roots: self.jail.as_ref().map(|jail| jail.roots().to_vec()).unwrap_or_default(),
-                        runtime: Some(phoenix_plugins::PhoenixToolRuntimeHandle::new(Arc::new(self.clone()))),
+                        workspace_roots: self
+                            .jail
+                            .as_ref()
+                            .map(|jail| jail.roots().to_vec())
+                            .unwrap_or_default(),
+                        runtime: Some(phoenix_plugins::PhoenixToolRuntimeHandle::new(Arc::new(
+                            self.clone(),
+                        ))),
                     };
                     plugin
                         .execute_with_context(&arguments, &plugin_context)
@@ -7423,12 +7447,19 @@ impl PhoenixTool for DelegatedFilesystemTool {
         let mut registry = if context.workspace_roots.is_empty() {
             (*self.registry).clone()
         } else {
-            match self.registry.with_workspace_roots(context.workspace_roots.clone()) {
+            match self
+                .registry
+                .with_workspace_roots(context.workspace_roots.clone())
+            {
                 Ok(registry) => registry,
                 Err(_) => return ToolOutput::error("host workspace binding is invalid"),
             }
         };
-        if let Some(runtime) = context.runtime.as_ref().and_then(|runtime| runtime.downcast::<ToolRegistry>()) {
+        if let Some(runtime) = context
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.downcast::<ToolRegistry>())
+        {
             // Preserve provider deny/approval policy, while binding its body
             // to this host invocation's process group and containment.
             registry.unified_exec = runtime.unified_exec.clone();
@@ -7437,7 +7468,9 @@ impl PhoenixTool for DelegatedFilesystemTool {
             if let Some(sandbox) = runtime.sandbox.as_ref() {
                 registry = match registry.with_contained_process_policy(sandbox.policy.clone()) {
                     Ok(registry) => registry,
-                    Err(_) => return ToolOutput::error("host process containment binding is invalid"),
+                    Err(_) => {
+                        return ToolOutput::error("host process containment binding is invalid")
+                    }
                 };
             }
         }
@@ -8056,9 +8089,8 @@ mod tests {
     #[test]
     fn substrate_memory_tools_register_the_seven_canonical_names() {
         let dir = tempfile::tempdir().unwrap();
-        let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&dir.path().join("memory.db")).unwrap(),
-        );
+        let store =
+            Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("memory.db")).unwrap());
         let service = Arc::new(phoenix_memory::MemoryService::new(store));
         let mut registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
         let registered = registry

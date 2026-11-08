@@ -85,7 +85,9 @@ pub enum PeerResolution {
 
 #[async_trait]
 pub trait CrossSessionRepository: Send + Sync {
-    fn supports_transcript_receipts(&self) -> bool { false }
+    fn supports_transcript_receipts(&self) -> bool {
+        false
+    }
 
     /// Commit the transcript message and inbox-consumption receipt atomically.
     /// Older providers must refuse rather than acknowledge an unread message.
@@ -94,10 +96,14 @@ pub trait CrossSessionRepository: Send + Sync {
         _input_id: &str,
         _message: &crate::MessageRow,
     ) -> Result<bool> {
-        Err(phoenix_core::PhoenixError::Unavailable("session provider does not support durable transcript receipts".into()))
+        Err(phoenix_core::PhoenixError::Unavailable(
+            "session provider does not support durable transcript receipts".into(),
+        ))
     }
 
-    async fn session_input_receipt(&self, _input_id: &str) -> Result<Option<SessionInputReceipt>> { Ok(None) }
+    async fn session_input_receipt(&self, _input_id: &str) -> Result<Option<SessionInputReceipt>> {
+        Ok(None)
+    }
 
     fn scoped_to(&self, _owner_id: &str) -> Arc<dyn CrossSessionRepository>;
     async fn register_session_peer(&self, peer: &SessionPeerRow) -> Result<()>;

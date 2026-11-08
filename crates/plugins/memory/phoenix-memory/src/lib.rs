@@ -36,8 +36,8 @@
 
 use std::sync::Arc;
 
-use phoenix_storage_surrealdb::MemoryRepository;
 pub use phoenix_storage_surrealdb as storage_backend;
+use phoenix_storage_surrealdb::MemoryRepository;
 use serde::{Deserialize, Serialize};
 
 #[path = "operations/backup.rs"]
@@ -62,25 +62,25 @@ pub mod failure;
 pub mod grounding;
 #[path = "operations/health.rs"]
 pub mod health;
-#[path = "core/policy.rs"]
-pub mod policy;
-#[path = "plugins/plugin.rs"]
-pub mod plugin;
-pub mod router;
 /// Wave-5 surfaces: the seven agent memory tools (`memory_remember / recall /
 /// context / reflect / forget / upload / inspect`).
 pub mod memory_tools;
-/// The per-type retrieval presets (plan §per-type read paths) and the recall
-/// adapter they ride on.
-pub mod strategies;
+#[path = "plugins/plugin.rs"]
+pub mod plugin;
+#[path = "core/policy.rs"]
+pub mod policy;
 #[path = "cognition/preferences.rs"]
 pub mod preferences;
 #[path = "retrieval/retrieval.rs"]
 pub mod retrieval;
+pub mod router;
 #[path = "lifecycle/sentinel.rs"]
 pub mod sentinel;
 #[path = "core/service.rs"]
 pub mod service;
+/// The per-type retrieval presets (plan §per-type read paths) and the recall
+/// adapter they ride on.
+pub mod strategies;
 #[path = "cognition/summarize.rs"]
 pub mod summarize;
 #[path = "core/types.rs"]
@@ -89,9 +89,9 @@ pub mod types;
 pub mod brain;
 pub mod cognition_engine;
 pub mod epistemics;
+pub mod letta;
 pub mod lifecycle_jobs;
 pub mod structures;
-pub mod letta;
 
 pub use backup::{
     export, export_substrate_bundle, import, import_substrate_bundle, parse_backup, MemoryBackup,
@@ -118,11 +118,6 @@ pub use epistemic::{
 pub use failure::FailureRecoveryService;
 pub use grounding::{ClaimGrounder, Evidence, EvidenceRef, GroundReport, Grounding};
 pub use health::{report, CaptureProfile, DecayProfile, MemoryHealth, TypeCount};
-pub use policy::{
-    Affect, Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
-    Sensitivity,
-};
-pub use preferences::{MemoryPreference, PreferenceService};
 pub use plugin::{
     MemoryBackupService, MemoryBenchmarkService, MemoryDecayAssessment, MemoryDecayService,
     MemoryHealthService, MemoryPlugin, MemoryRerankerPlugin, MemoryRerankerRegistry,
@@ -130,6 +125,11 @@ pub use plugin::{
     FAILURE_RECOVERY_PLUGIN, FAILURE_RECOVERY_SERVICE, MEMORY_RERANKER_REGISTRY_PLUGIN,
     MEMORY_RERANKER_REGISTRY_SERVICE, TRUST_RERANKER_PLUGIN,
 };
+pub use policy::{
+    Affect, Consent, MemoryState, Provenance, ProvenanceSource, RelationKind, RetentionPolicy,
+    Sensitivity,
+};
+pub use preferences::{MemoryPreference, PreferenceService};
 pub use retrieval::{
     embedder_for, match_expression, HashingEmbedder, HybridHit, HybridRetriever, NoReranker,
     NullEmbedder, Reranker, RetrievalOptions, TrustReranker,
@@ -244,9 +244,8 @@ mod agent_memory_tests {
 
     async fn svc() -> MemoryService {
         let dir = tempdir().unwrap();
-        let store = Arc::new(
-            phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap(),
-        );
+        let store =
+            Arc::new(phoenix_storage_surrealdb::Store::new(&dir.path().join("m.db")).unwrap());
         MemoryService::new(store)
     }
 

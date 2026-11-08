@@ -894,13 +894,13 @@ pub mod bridge {
     //! owner scoping, and the handful of extension operations the Wave-4 jobs
     //! need. No other module may name `phoenix_storage_surrealdb` types.
 
-    use async_trait::async_trait;
     use crate::storage_backend::memory_substrate::{
         MemoryRecord as EngineRecord, MemorySubstrate, RecallHit as EngineRecallHit,
         RecallQuery as EngineRecallQuery, RecallWeights as EngineRecallWeights,
         RememberRequest as EngineRequest,
     };
     use crate::storage_backend::recall::RecallHit as LegacyRecallHit;
+    use async_trait::async_trait;
 
     use super::{
         BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryError, MemoryRecord,
@@ -1111,11 +1111,8 @@ pub mod bridge {
 
         async fn recall(&self, spec: &RecallSpec) -> JobResult<Vec<LegacyRecallHit>> {
             let vector = spec.query_vector.clone().unwrap_or_default();
-            let mut query = EngineRecallQuery::new(
-                &self.owner_of(&spec.owner),
-                &spec.query_text,
-                vector,
-            );
+            let mut query =
+                EngineRecallQuery::new(&self.owner_of(&spec.owner), &spec.query_text, vector);
             query.workspace = spec.workspace.clone();
             query.project = spec.project.clone().unwrap_or_default();
             query.limit = spec.limit;
@@ -1348,7 +1345,11 @@ pub mod bridge {
                 .map_err(Self::error)
         }
 
-        async fn links_from(&self, record_id: &str, kind: Option<&str>) -> JobResult<Vec<LinkEdge>> {
+        async fn links_from(
+            &self,
+            record_id: &str,
+            kind: Option<&str>,
+        ) -> JobResult<Vec<LinkEdge>> {
             self.inner
                 .links_from(&self.owner, record_id, kind)
                 .await
@@ -1397,7 +1398,6 @@ pub mod bridge {
     }
 }
 
-
 // ---------------------------------------------------------------------------
 // Test mock
 // ---------------------------------------------------------------------------
@@ -1413,9 +1413,9 @@ pub(crate) mod mock {
     use async_trait::async_trait;
 
     use super::{
-        BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryRecord, RecallSpec,
-        RecallTrace, RecordSelector, RememberRequest, SubstrateApi, SubstrateCategory,
-        SubstratePillar, SubstrateReconcileOutcome, CALIBRATION_FLOOR, states,
+        states, BlackboardRow, FactRow, FactSelector, JobResult, LinkEdge, MemoryRecord,
+        RecallSpec, RecallTrace, RecordSelector, RememberRequest, SubstrateApi, SubstrateCategory,
+        SubstratePillar, SubstrateReconcileOutcome, CALIBRATION_FLOOR,
     };
 
     /// All mutable mock state, behind one mutex. The fields are public: tests
@@ -1661,9 +1661,17 @@ pub(crate) mod mock {
                 .unwrap_or(0))
         }
 
-        async fn promote_if_corroborated(&self, record_id: &str, threshold: u32) -> JobResult<bool> {
+        async fn promote_if_corroborated(
+            &self,
+            record_id: &str,
+            threshold: u32,
+        ) -> JobResult<bool> {
             let mut state = self.lock();
-            let count = state.corroboration_counts.get(record_id).copied().unwrap_or(0);
+            let count = state
+                .corroboration_counts
+                .get(record_id)
+                .copied()
+                .unwrap_or(0);
             if count >= threshold {
                 state.mutate(record_id, |record| {
                     record.pillar = SubstratePillar::Authoritative.as_str().to_string();
@@ -1832,7 +1840,9 @@ pub(crate) mod mock {
                     by: by.to_string(),
                     at: Some(super::now_rfc3339()),
                 });
-            state.log(format!("bb_post:{owner}:{workspace}:{section}:{key}:{by}:{id}"));
+            state.log(format!(
+                "bb_post:{owner}:{workspace}:{section}:{key}:{by}:{id}"
+            ));
             Ok(id)
         }
 
@@ -1969,7 +1979,11 @@ pub(crate) mod mock {
             });
             // The fact projection mirrors the record: closing the record must
             // close its fact row too, or `facts` keeps reporting it as open.
-            for fact in state.fact_rows.iter_mut().filter(|fact| fact.record_id == record_id) {
+            for fact in state
+                .fact_rows
+                .iter_mut()
+                .filter(|fact| fact.record_id == record_id)
+            {
                 fact.state = states::SUPERSEDED.to_string();
                 fact.valid_until = Some(at.to_string());
             }
@@ -1997,7 +2011,11 @@ pub(crate) mod mock {
             Ok(edge_id)
         }
 
-        async fn links_from(&self, record_id: &str, kind: Option<&str>) -> JobResult<Vec<LinkEdge>> {
+        async fn links_from(
+            &self,
+            record_id: &str,
+            kind: Option<&str>,
+        ) -> JobResult<Vec<LinkEdge>> {
             let state = self.lock();
             Ok(state
                 .links

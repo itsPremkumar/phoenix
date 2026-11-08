@@ -60,10 +60,7 @@ pub fn extractive(text: &str, query: &str, budget_bytes: usize) -> String {
         .enumerate()
         .map(|(index, sentence)| {
             let lower = sentence.to_lowercase();
-            let hits = terms
-                .iter()
-                .filter(|term| lower.contains(*term))
-                .count();
+            let hits = terms.iter().filter(|term| lower.contains(*term)).count();
             // Position matters a little: earlier sentences carry definitions.
             let score = hits as f64 + 0.1 / (index as f64 + 1.0);
             (index, score, hits, *sentence)

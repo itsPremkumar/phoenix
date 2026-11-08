@@ -197,7 +197,10 @@ impl SessionIndex {
 
     /// Append one record.
     pub fn insert(&self, record: IndexedRecord) -> Result<(), QueryError> {
-        let mut records = self.records.lock().unwrap_or_else(|error| error.into_inner());
+        let mut records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         if let Some(last) = records.last() {
             if record.seq <= last.seq {
                 return Err(QueryError::OutOfOrder {
@@ -212,7 +215,10 @@ impl SessionIndex {
 
     /// Search with a filter.
     pub fn search(&self, filter: &QueryFilter) -> QueryPage {
-        let records = self.records.lock().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let matched: Vec<&IndexedRecord> = records
             .iter()
             .filter(|record| matches(record, filter))
@@ -234,7 +240,10 @@ impl SessionIndex {
 
     /// The call and result pair for one tool call id.
     pub fn trace(&self, session_id: &str, call_id: &str) -> Vec<IndexedRecord> {
-        let records = self.records.lock().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         records
             .iter()
             .filter(|record| record.session_id == session_id)
@@ -266,7 +275,10 @@ impl SessionIndex {
 
     /// Counts per family.
     pub fn stats(&self) -> QueryStats {
-        let records = self.records.lock().unwrap_or_else(|error| error.into_inner());
+        let records = self
+            .records
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
         let mut by_kind: BTreeMap<String, usize> = BTreeMap::new();
         let mut sessions = std::collections::BTreeSet::new();
         for record in records.iter() {
@@ -324,9 +336,12 @@ fn matches(record: &IndexedRecord, filter: &QueryFilter) -> bool {
 
 fn haystack(record: &SessionRecord) -> String {
     match record {
-        SessionRecord::UserMessage { text }
-        | SessionRecord::AssistantMessage { text, .. } => text.clone(),
-        SessionRecord::ToolCall { tool, arguments, .. } => format!("{tool} {arguments}"),
+        SessionRecord::UserMessage { text } | SessionRecord::AssistantMessage { text, .. } => {
+            text.clone()
+        }
+        SessionRecord::ToolCall {
+            tool, arguments, ..
+        } => format!("{tool} {arguments}"),
         SessionRecord::ToolResult { tool, output, .. } => format!("{tool} {output}"),
         SessionRecord::TodoWrite { todos } => todos
             .iter()
@@ -352,7 +367,10 @@ fn filter_from_arguments(arguments: &Value) -> Result<QueryFilter, QueryError> {
             .get("text")
             .and_then(Value::as_str)
             .map(str::to_string),
-        tool: arguments.get("tool").and_then(Value::as_str).map(str::to_string),
+        tool: arguments
+            .get("tool")
+            .and_then(Value::as_str)
+            .map(str::to_string),
         limit: arguments
             .get("limit")
             .and_then(Value::as_u64)
@@ -368,9 +386,9 @@ fn filter_from_arguments(arguments: &Value) -> Result<QueryFilter, QueryError> {
     if let Some(kinds) = arguments.get("kinds").and_then(Value::as_array) {
         for kind in kinds {
             let label = kind.as_str().unwrap_or_default();
-            filter
-                .kinds
-                .push(RecordKind::parse(label).ok_or_else(|| QueryError::UnknownKind(label.into()))?);
+            filter.kinds.push(
+                RecordKind::parse(label).ok_or_else(|| QueryError::UnknownKind(label.into()))?,
+            );
         }
     }
     Ok(filter)
@@ -515,9 +533,8 @@ impl PhoenixTool for SessionTraceTool {
         for record in &records {
             content.push_str(&format!("\n- {}", RecordKind::of(&record.record).as_str()));
         }
-        ToolOutput::ok(content).with_structured(
-            serde_json::to_value(&records).unwrap_or(Value::Null),
-        )
+        ToolOutput::ok(content)
+            .with_structured(serde_json::to_value(&records).unwrap_or(Value::Null))
     }
 }
 
@@ -573,10 +590,14 @@ impl PhoenixPlugin for SessionQueryPlugin {
             .register_service(SESSION_INDEX_SERVICE, self.index.clone())
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(SessionSearchTool::new(self.index.clone())))
+            .register_tool(std::sync::Arc::new(SessionSearchTool::new(
+                self.index.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         context
-            .register_tool(std::sync::Arc::new(SessionTraceTool::new(self.index.clone())))
+            .register_tool(std::sync::Arc::new(SessionTraceTool::new(
+                self.index.clone(),
+            )))
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -696,12 +717,19 @@ mod tests {
     fn the_index_refuses_a_non_advancing_sequence() {
         let index = index();
         let error = index
-            .insert(record(3, 999, SessionRecord::TurnEnd {
-                turn: 1,
-                reason: phoenix_session_format::TurnEndReason::Completed,
-            }))
+            .insert(record(
+                3,
+                999,
+                SessionRecord::TurnEnd {
+                    turn: 1,
+                    reason: phoenix_session_format::TurnEndReason::Completed,
+                },
+            ))
             .unwrap_err();
-        assert!(matches!(error, QueryError::OutOfOrder { last: 4, actual: 3 }));
+        assert!(matches!(
+            error,
+            QueryError::OutOfOrder { last: 4, actual: 3 }
+        ));
     }
 
     #[test]

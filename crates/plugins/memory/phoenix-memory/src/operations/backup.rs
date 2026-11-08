@@ -332,7 +332,16 @@ pub async fn export_substrate_bundle(
     let owner = service.owner_id();
     let cap = limit.clamp(1, 256);
     let raw_records = substrate
-        .list_records(&owner, workspace.trim(), "", None, None, Some("active"), None, cap)
+        .list_records(
+            &owner,
+            workspace.trim(),
+            "",
+            None,
+            None,
+            Some("active"),
+            None,
+            cap,
+        )
         .await
         .map_err(|e| PhoenixError::Storage(e.to_string()))?;
 
@@ -345,9 +354,13 @@ pub async fn export_substrate_bundle(
         }
         if let Ok(edges) = substrate.links_from(&owner, &rec.id, None).await {
             for edge in edges {
-                if !associations.iter().any(|existing: &crate::storage_backend::memory_substrate::AssociationRow| {
-                    existing.from == edge.from && existing.to == edge.to && existing.kind == edge.kind
-                }) {
+                if !associations.iter().any(
+                    |existing: &crate::storage_backend::memory_substrate::AssociationRow| {
+                        existing.from == edge.from
+                            && existing.to == edge.to
+                            && existing.kind == edge.kind
+                    },
+                ) {
                     associations.push(edge);
                 }
             }
@@ -407,11 +420,7 @@ pub async fn import_substrate_bundle(
             report.skipped += 1;
             continue;
         }
-        let existing_same_id = substrate
-            .get_record(&owner, &rec.id)
-            .await
-            .ok()
-            .flatten();
+        let existing_same_id = substrate.get_record(&owner, &rec.id).await.ok().flatten();
         if existing_same_id.is_some() {
             report.skipped += 1;
             continue;
@@ -477,7 +486,8 @@ pub async fn import_substrate_bundle(
                     report.skipped += 1;
                 }
                 crate::lifecycle_jobs::reconciler::ReconcileMode::Committed => {
-                    if rec.confidence < crate::storage_backend::memory_substrate::CALIBRATION_FLOOR {
+                    if rec.confidence < crate::storage_backend::memory_substrate::CALIBRATION_FLOOR
+                    {
                         report.uncertain_gated += 1;
                     } else {
                         report.committed += 1;

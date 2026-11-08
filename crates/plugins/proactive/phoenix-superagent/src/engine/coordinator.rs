@@ -55,12 +55,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use tracing::{info, warn};
 
+use crate::delegation::DelegationExecution;
 use crate::domain::{
     limits::RESERVED_HUMAN_SLOT_COUNT,
     model::{Assignment, AssignmentReport, AssignmentStatus, Attention, Ticket, TicketDomain},
     stage::{compute_ticket_stage, ReportStatus, TicketStage},
 };
-use crate::delegation::DelegationExecution;
 use crate::durable_store::DurableStore;
 use crate::effects::{EffectError, EffectRow, Effects, DEFAULT_BACKOFF};
 use crate::engine::worker::{InputDelivery, WorkerContext};
@@ -111,13 +111,19 @@ fn same_spine_store(a: &DurableStore, b: &DurableStore) -> bool {
 
 #[async_trait::async_trait]
 pub trait AssignmentExecutor: Send + Sync {
-    fn is_ready(&self) -> bool { true }
+    fn is_ready(&self) -> bool {
+        true
+    }
 
     /// Production adapters require verified Git isolation instead of the
     /// historical standalone-directory compatibility preparation path.
-    fn requires_isolated_worktree(&self) -> bool { false }
+    fn requires_isolated_worktree(&self) -> bool {
+        false
+    }
 
-    async fn cancel_assignment(&self, _assignment: &Assignment) -> Result<(), String> { Ok(()) }
+    async fn cancel_assignment(&self, _assignment: &Assignment) -> Result<(), String> {
+        Ok(())
+    }
 
     async fn execute_assignment(
         &self,
@@ -218,7 +224,9 @@ pub struct SuperagentCoordinator {
     worker_tasks: tokio_util::task::TaskTracker,
     worker_aborts: Arc<Mutex<std::collections::HashMap<String, tokio::task::AbortHandle>>>,
     worker_cancellation: tokio_util::sync::CancellationToken,
-    worker_tokens: Arc<Mutex<std::collections::HashMap<String, (String, tokio_util::sync::CancellationToken)>>>,
+    worker_tokens: Arc<
+        Mutex<std::collections::HashMap<String, (String, tokio_util::sync::CancellationToken)>>,
+    >,
     runtime_read_model: Arc<OnceLock<Arc<dyn crate::engine::runtime::RuntimeReadModel>>>,
     context_provider: Arc<OnceLock<Arc<dyn crate::engine::runtime::ContextProvider>>>,
     /// Durable effect queue (plan §5.C C1). Unset → no durable record is
@@ -307,39 +315,76 @@ impl SuperagentCoordinator {
         self
     }
 
-    pub fn attach_admission_reuse(&self, provider: Arc<dyn crate::engine::intake::AdmissionReuse>) -> Result<(), String> {
+    pub fn attach_admission_reuse(
+        &self,
+        provider: Arc<dyn crate::engine::intake::AdmissionReuse>,
+    ) -> Result<(), String> {
         self.intake.attach_reuse(provider)
     }
 
-    pub fn attach_context_provider(&self, provider: Arc<dyn crate::engine::runtime::ContextProvider>) -> Result<(), String> {
-        self.context_provider.set(provider).map_err(|_| "context provider is already attached".into())
+    pub fn attach_context_provider(
+        &self,
+        provider: Arc<dyn crate::engine::runtime::ContextProvider>,
+    ) -> Result<(), String> {
+        self.context_provider
+            .set(provider)
+            .map_err(|_| "context provider is already attached".into())
     }
 
-    pub async fn contextual_evidence(&self, query: &str) -> Result<crate::engine::runtime::ContextEvidence, String> {
+    pub async fn contextual_evidence(
+        &self,
+        query: &str,
+    ) -> Result<crate::engine::runtime::ContextEvidence, String> {
         match self.context_provider.get() {
-            Some(provider) => tokio::time::timeout(std::time::Duration::from_secs(2), provider.recall(self.repo.scope(), query, 4096))
-                .await.map_err(|_| "context retrieval exceeded its two-second budget".to_string())?,
+            Some(provider) => tokio::time::timeout(
+                std::time::Duration::from_secs(2),
+                provider.recall(self.repo.scope(), query, 4096),
+            )
+            .await
+            .map_err(|_| "context retrieval exceeded its two-second budget".to_string())?,
             None => Ok(crate::engine::runtime::ContextEvidence::default()),
         }
     }
 
-    pub async fn record_rule_feedback(&self, audit: &crate::storage::repository::ShadowAuditRecord) -> Result<(), String> {
-        if let Some(provider) = self.context_provider.get() { provider.record_rule_feedback(self.repo.scope(), audit).await?; }
+    pub async fn record_rule_feedback(
+        &self,
+        audit: &crate::storage::repository::ShadowAuditRecord,
+    ) -> Result<(), String> {
+        if let Some(provider) = self.context_provider.get() {
+            provider
+                .record_rule_feedback(self.repo.scope(), audit)
+                .await?;
+        }
         Ok(())
     }
 
     pub async fn rule_suggestions(&self) -> Result<serde_json::Value, String> {
         match self.context_provider.get() {
-            Some(provider) => provider.rule_suggestions(self.repo.scope(), &self.repo.list_shadow_audits(None, 500).await?).await,
+            Some(provider) => {
+                provider
+                    .rule_suggestions(
+                        self.repo.scope(),
+                        &self.repo.list_shadow_audits(None, 500).await?,
+                    )
+                    .await
+            }
             None => Ok(serde_json::json!([])),
         }
     }
 
     pub async fn reconcile_retrospective_projections(&self) -> Result<usize, String> {
-        let Some(provider) = self.context_provider.get().filter(|provider| provider.memory_ready()) else { return Ok(0); };
+        let Some(provider) = self
+            .context_provider
+            .get()
+            .filter(|provider| provider.memory_ready())
+        else {
+            return Ok(0);
+        };
         let mut indexed = 0;
         for record in self.repo.pending_retrospective_projections().await? {
-            provider.index_retrospective(self.repo.scope(), &record).await?;
+            provider
+                .index_retrospective(self.repo.scope(), &record)
+                .await?;
             self.repo.mark_retrospective_projected(&record.id).await?;
             indexed += 1;
         }
@@ -347,36 +392,62 @@ impl SuperagentCoordinator {
     }
 
     pub fn runtime_ready(&self) -> bool {
-        !self.worker_cancellation.is_cancelled() && self.executor.as_ref().is_some_and(|executor| executor.is_ready())
+        !self.worker_cancellation.is_cancelled()
+            && self
+                .executor
+                .as_ref()
+                .is_some_and(|executor| executor.is_ready())
     }
 
     pub fn executor_requires_isolation(&self) -> bool {
-        self.executor.as_ref().is_some_and(|executor| executor.requires_isolated_worktree())
+        self.executor
+            .as_ref()
+            .is_some_and(|executor| executor.requires_isolated_worktree())
     }
 
-    pub fn attach_runtime_read_model(&self, provider: Arc<dyn crate::engine::runtime::RuntimeReadModel>) -> Result<(), String> {
-        self.runtime_read_model.set(provider).map_err(|_| "runtime read-model provider is already attached".into())
+    pub fn attach_runtime_read_model(
+        &self,
+        provider: Arc<dyn crate::engine::runtime::RuntimeReadModel>,
+    ) -> Result<(), String> {
+        self.runtime_read_model
+            .set(provider)
+            .map_err(|_| "runtime read-model provider is already attached".into())
     }
 
-    pub async fn ticket_usage(&self, ticket_id: &str) -> Result<crate::engine::runtime::TicketUsage, String> {
-        self.runtime_read_model.get().ok_or_else(|| "canonical runtime usage provider is unavailable".to_string())?
-            .ticket_usage(ticket_id).await
+    pub async fn ticket_usage(
+        &self,
+        ticket_id: &str,
+    ) -> Result<crate::engine::runtime::TicketUsage, String> {
+        self.runtime_read_model
+            .get()
+            .ok_or_else(|| "canonical runtime usage provider is unavailable".to_string())?
+            .ticket_usage(ticket_id)
+            .await
     }
 
     pub fn cancel_worker(&self, ticket_id: &str) {
         if let Ok(tokens) = self.worker_tokens.lock() {
-            if let Some((_, cancellation)) = tokens.get(ticket_id) { cancellation.cancel(); }
+            if let Some((_, cancellation)) = tokens.get(ticket_id) {
+                cancellation.cancel();
+            }
         }
     }
 
     pub async fn shutdown_workers(&self) {
         self.worker_cancellation.cancel();
         self.worker_tasks.close();
-        if tokio::time::timeout(std::time::Duration::from_secs(5), self.worker_tasks.wait()).await.is_err() {
+        if tokio::time::timeout(std::time::Duration::from_secs(5), self.worker_tasks.wait())
+            .await
+            .is_err()
+        {
             if let Ok(aborts) = self.worker_aborts.lock() {
-                for handle in aborts.values() { handle.abort(); }
+                for handle in aborts.values() {
+                    handle.abort();
+                }
             }
-            let _ = tokio::time::timeout(std::time::Duration::from_secs(1), self.worker_tasks.wait()).await;
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(1), self.worker_tasks.wait())
+                    .await;
         }
     }
 
@@ -392,7 +463,9 @@ impl SuperagentCoordinator {
             if let Some(executor) = &self.executor {
                 executor.cancel_assignment(&assignment).await?;
             }
-            self.repo.mark_assignment_interrupted(&assignment.id).await?;
+            self.repo
+                .mark_assignment_interrupted(&assignment.id)
+                .await?;
             if let Some(ticket) = self.repo.get_ticket(&assignment.ticket_id).await? {
                 if ticket.is_open() {
                     self.repo.save_worker_input(&WorkerInputRecord {
@@ -401,8 +474,16 @@ impl SuperagentCoordinator {
                         text: "Phoenix restarted during the previous assignment. Inspect the directory, Git history, recorded run/tool outcomes and remote artifact state before repeating any action. Interrupted tool effects may be indeterminate; this note supplies context, never new authority.".into(),
                         is_human: false, trigger_id: None, at: assignment.started_at.to_rfc3339(), consumed_at: None,
                     }).await?;
-                    if ticket.active_attention.is_none() && self.repo.get_pending_ticket_approval(&ticket.id).await?.is_none() {
-                        self.repo.update_ticket_stage(&ticket.id, TicketStage::Queued).await?;
+                    if ticket.active_attention.is_none()
+                        && self
+                            .repo
+                            .get_pending_ticket_approval(&ticket.id)
+                            .await?
+                            .is_none()
+                    {
+                        self.repo
+                            .update_ticket_stage(&ticket.id, TicketStage::Queued)
+                            .await?;
                     }
                 }
             }
@@ -464,9 +545,14 @@ impl SuperagentCoordinator {
             }
         };
         match self.contextual_evidence(&original_request).await {
-            Ok(evidence) if !evidence.text.is_empty() => { recalled_context.push('\n'); recalled_context.push_str(&evidence.text); }
-            Ok(_) => {},
-            Err(_) => warn!(ticket_id = %ticket.id, "scoped memory/graph context is unavailable; no authority changed"),
+            Ok(evidence) if !evidence.text.is_empty() => {
+                recalled_context.push('\n');
+                recalled_context.push_str(&evidence.text);
+            }
+            Ok(_) => {}
+            Err(_) => {
+                warn!(ticket_id = %ticket.id, "scoped memory/graph context is unavailable; no authority changed")
+            }
         }
         let env = [(
             "PHOENIX_TICKET_DIRECTORY".to_string(),
@@ -1232,10 +1318,16 @@ impl SuperagentCoordinator {
         let short_slug = crate::tools::router_tools::sanitize_slug(short_slug);
         let short_slug = if self.executor_requires_isolation() {
             format!("{}-{}", short_slug, &ticket_id[..8])
-        } else { short_slug };
+        } else {
+            short_slug
+        };
 
         // 1. Prepare isolated worktree
-        let work_dir = if self.executor.as_ref().is_some_and(|executor| executor.requires_isolated_worktree()) {
+        let work_dir = if self
+            .executor
+            .as_ref()
+            .is_some_and(|executor| executor.requires_isolated_worktree())
+        {
             self.worktree.planned_worktree_path(&short_slug)?
         } else {
             self.worktree.prepare_worktree(&short_slug)?
@@ -1351,7 +1443,12 @@ impl SuperagentCoordinator {
             "E5 delegation ladder consulted"
         );
         self.delegation
-            .execute(&decision, &ticket.id, &ticket.title, &ticket.mandate.authorized_scope)
+            .execute(
+                &decision,
+                &ticket.id,
+                &ticket.title,
+                &ticket.mandate.authorized_scope,
+            )
             .await
     }
 
@@ -1390,7 +1487,12 @@ impl SuperagentCoordinator {
 
     /// Launches an execution assignment for a ticket.
     pub async fn launch_assignment(&self, ticket_id: &str) -> Result<String, String> {
-        if self.worker_cancellation.is_cancelled() || self.executor.as_ref().is_some_and(|executor| !executor.is_ready()) {
+        if self.worker_cancellation.is_cancelled()
+            || self
+                .executor
+                .as_ref()
+                .is_some_and(|executor| !executor.is_ready())
+        {
             self.slots.release_slot(ticket_id).await;
             return Err("host worker runtime is unavailable; ticket remains queued".into());
         }
@@ -1501,7 +1603,11 @@ impl SuperagentCoordinator {
         };
 
         if !self.repo.try_create_assignment(&assignment).await? {
-            if let Some(existing) = self.repo.get_active_assignment_for_ticket(ticket_id).await? {
+            if let Some(existing) = self
+                .repo
+                .get_active_assignment_for_ticket(ticket_id)
+                .await?
+            {
                 return Ok(existing.id);
             }
             self.slots.release_slot(ticket_id).await;
@@ -1537,7 +1643,9 @@ impl SuperagentCoordinator {
             let aid = assignment_id.clone();
             let assignment_clone = assignment.clone();
             let cancellation = self.worker_cancellation.child_token();
-            self.worker_tokens.lock().map_err(|_| "worker supervision lock poisoned".to_string())?
+            self.worker_tokens
+                .lock()
+                .map_err(|_| "worker supervision lock poisoned".to_string())?
                 .insert(tid.clone(), (aid.clone(), cancellation.clone()));
             let abort_id = aid.clone();
             let task = self.worker_tasks.spawn(async move {
@@ -1575,7 +1683,9 @@ impl SuperagentCoordinator {
             let abort = task.abort_handle();
             if let Ok(mut aborts) = self.worker_aborts.lock() {
                 aborts.retain(|_, handle| !handle.is_finished());
-                if !abort.is_finished() { aborts.insert(abort_id, abort); }
+                if !abort.is_finished() {
+                    aborts.insert(abort_id, abort);
+                }
             }
         }
 
@@ -2177,8 +2287,14 @@ impl SuperagentCoordinator {
         }
 
         // Launches wait for a normal slot (never the human lane).
-        if self.executor.as_ref().is_some_and(|executor| !executor.is_ready()) {
-            return self.fail_effect(effects, row, EffectError::Later(2_000)).await;
+        if self
+            .executor
+            .as_ref()
+            .is_some_and(|executor| !executor.is_ready())
+        {
+            return self
+                .fail_effect(effects, row, EffectError::Later(2_000))
+                .await;
         }
         if !self.slots.try_acquire_slot(ticket_id, false).await {
             return self
@@ -2292,7 +2408,9 @@ impl SuperagentCoordinator {
     /// change (U3 realtime, plan §4 Play 3).
     pub async fn run_pass_cycle(&self) {
         if self.reconcile_retrospective_projections().await.is_err() {
-            warn!("retrospective memory projection failed; durable pending records remain for retry");
+            warn!(
+                "retrospective memory projection failed; durable pending records remain for retry"
+            );
         }
         // 1. Reap watchdog background jobs exceeding 30 minutes
         let expired = self.watchdog.reap_expired_jobs().await;
@@ -3230,11 +3348,15 @@ mod tests {
         assert_eq!(rows[0].role, crate::cost_ledger::CostRole::Worker);
         assert_eq!(rows[0].ticket_id, ticket_id);
         assert_eq!(rows[0].input_tokens, 0, "turn-level seam: no usage yet");
-        assert_eq!(rows[0].id, crate::cost_ledger::CostLedger::record_id(
-            &ticket_id,
-            crate::cost_ledger::CostRole::Worker,
-            &rows[0].request_id,
-        ), "deterministic id from (ticket, role, request)");
+        assert_eq!(
+            rows[0].id,
+            crate::cost_ledger::CostLedger::record_id(
+                &ticket_id,
+                crate::cost_ledger::CostRole::Worker,
+                &rows[0].request_id,
+            ),
+            "deterministic id from (ticket, role, request)"
+        );
 
         // The direct launch already created the assignment, so a resume that
         // finds it active adds no second row.
@@ -3328,7 +3450,13 @@ mod tests {
         let mut mandate = explicit_mandate("gina");
         mandate.authorized_scope = wide_scope;
         let ticket_id = coordinator
-            .accept_work("trigger-11", "gina-0011", "Delegated work", mandate, &thread.id)
+            .accept_work(
+                "trigger-11",
+                "gina-0011",
+                "Delegated work",
+                mandate,
+                &thread.id,
+            )
             .await
             .expect("accept work");
 

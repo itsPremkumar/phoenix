@@ -608,8 +608,11 @@ impl CommandStore {
 
     /// Write a command.
     pub async fn put(&self, command: &CommandDefinition) -> LettaResult<()> {
-        let key =
-            crate::letta::blocks::block_key(&command.owner_id, command.scope.as_str(), &command.name);
+        let key = crate::letta::blocks::block_key(
+            &command.owner_id,
+            command.scope.as_str(),
+            &command.name,
+        );
         let body = serde_json::json!({
             "name": command.name,
             "description": command.description,

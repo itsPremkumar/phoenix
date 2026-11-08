@@ -31,7 +31,9 @@ pub trait PhoenixTool: Send + Sync {
 pub struct PhoenixToolRuntimeHandle(Arc<dyn Any + Send + Sync>);
 
 impl PhoenixToolRuntimeHandle {
-    pub fn new<T: Any + Send + Sync>(runtime: Arc<T>) -> Self { Self(runtime) }
+    pub fn new<T: Any + Send + Sync>(runtime: Arc<T>) -> Self {
+        Self(runtime)
+    }
 
     pub fn downcast<T: Any + Send + Sync>(&self) -> Option<Arc<T>> {
         self.0.clone().downcast::<T>().ok()
@@ -45,7 +47,9 @@ impl std::fmt::Debug for PhoenixToolRuntimeHandle {
 }
 
 impl PartialEq for PhoenixToolRuntimeHandle {
-    fn eq(&self, other: &Self) -> bool { Arc::ptr_eq(&self.0, &other.0) }
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 impl Eq for PhoenixToolRuntimeHandle {}
 

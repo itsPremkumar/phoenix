@@ -140,17 +140,16 @@ impl LspService {
     }
 
     /// Register one provider.
-    pub fn register(
-        &self,
-        provider: std::sync::Arc<dyn LspProvider>,
-    ) -> Result<(), LspError> {
+    pub fn register(&self, provider: std::sync::Arc<dyn LspProvider>) -> Result<(), LspError> {
         let name = provider.name().to_string();
         let mut providers = self
             .providers
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         if providers.contains_key(&name) {
-            return Err(LspError::Query(format!("provider {name} is already registered")));
+            return Err(LspError::Query(format!(
+                "provider {name} is already registered"
+            )));
         }
         providers.insert(name, provider);
         Ok(())
@@ -165,8 +164,10 @@ impl LspService {
         if !providers.contains_key(name) {
             return Err(LspError::UnknownProvider(name.to_string()));
         }
-        *self.active.lock().unwrap_or_else(|error| error.into_inner()) =
-            Some(name.to_string());
+        *self
+            .active
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = Some(name.to_string());
         Ok(())
     }
 
@@ -383,7 +384,10 @@ mod tests {
     fn without_a_selection_the_seam_reports_unavailable() {
         let service = LspService::new();
         service.register(std::sync::Arc::new(Stub)).unwrap();
-        assert_eq!(service.query(&request()).unwrap_err(), LspError::Unavailable);
+        assert_eq!(
+            service.query(&request()).unwrap_err(),
+            LspError::Unavailable
+        );
         assert_eq!(service.active_name(), None);
     }
 

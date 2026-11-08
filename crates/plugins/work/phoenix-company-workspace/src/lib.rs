@@ -22,9 +22,7 @@ pub mod seed;
 pub use analytics::CompanyAnalytics;
 pub use automation::{Action, AutomationRule, AutomationRuleSet, Trigger};
 pub use bundle::CompanyBundle;
-pub use persistence::{
-    KvSnapshotStore, MemorySnapshotStore, SnapshotStore, WorkspaceSnapshot,
-};
+pub use persistence::{KvSnapshotStore, MemorySnapshotStore, SnapshotStore, WorkspaceSnapshot};
 pub use policy::{Capability, CompanyPolicy, Member, Role};
 
 use std::collections::BTreeMap;
@@ -527,7 +525,10 @@ impl CompanyWorkspace {
     }
 
     /// Provision one company from a blueprint.
-    pub async fn provision(&self, request: ProvisionRequest) -> Result<CompanySpec, WorkspaceError> {
+    pub async fn provision(
+        &self,
+        request: ProvisionRequest,
+    ) -> Result<CompanySpec, WorkspaceError> {
         let name = request.name.trim().to_string();
         if name.is_empty() || name.chars().count() > 80 {
             return Err(WorkspaceError::Invalid(
@@ -569,9 +570,7 @@ impl CompanyWorkspace {
 
         let mut company = CompanySpec::new(&company_id, &name, &plan.key);
         company.slug = slug.clone();
-        company.description = request
-            .tagline
-            .unwrap_or_else(|| plan.tagline.clone());
+        company.description = request.tagline.unwrap_or_else(|| plan.tagline.clone());
         if let Some(tier) = request.autonomy_tier {
             company.charter.autonomy_tier = tier;
         }
@@ -749,11 +748,10 @@ impl CompanyWorkspace {
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             state.companies.insert(company_id.clone(), company.clone());
-            state
-                .wip
-                .entry(company_id.clone())
-                .or_default()
-                .extend([("review".to_string(), 4usize), ("in_progress".to_string(), 6)]);
+            state.wip.entry(company_id.clone()).or_default().extend([
+                ("review".to_string(), 4usize),
+                ("in_progress".to_string(), 6),
+            ]);
             state
                 .policies
                 .insert(company_id.clone(), CompanyPolicy::default());
@@ -768,13 +766,17 @@ impl CompanyWorkspace {
             state
                 .automation
                 .insert(company_id.clone(), AutomationRuleSet::shipped());
-            state.audit.entry(company_id.clone()).or_default().push(AuditEntry {
-                at: Utc::now(),
-                actor: SYSTEM.to_string(),
-                action: "company.provisioned".to_string(),
-                subject: company_id.clone(),
-                detail: Some(plan.key.clone()),
-            });
+            state
+                .audit
+                .entry(company_id.clone())
+                .or_default()
+                .push(AuditEntry {
+                    at: Utc::now(),
+                    actor: SYSTEM.to_string(),
+                    action: "company.provisioned".to_string(),
+                    subject: company_id.clone(),
+                    detail: Some(plan.key.clone()),
+                });
         }
         self.recalculate_workload(&company_id);
         self.save_now(&company_id).await?;
@@ -827,11 +829,7 @@ impl CompanyWorkspace {
         Ok(WorkspaceView {
             company: company.clone(),
             bots: state.bots.get(&company_id).cloned().unwrap_or_default(),
-            projects: state
-                .projects
-                .get(&company_id)
-                .cloned()
-                .unwrap_or_default(),
+            projects: state.projects.get(&company_id).cloned().unwrap_or_default(),
             board,
             metrics,
             rooms,
@@ -1089,16 +1087,16 @@ impl CompanyWorkspace {
                 .iter()
                 .find(|card| card.id == card_id)
                 .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
-            let blockers: Vec<String> = card
-                .dependencies
-                .iter()
-                .filter(|dependency| {
-                    board.cards.iter().any(|other| {
-                        &other.id == *dependency && other.status != CardStatus::Done
+            let blockers: Vec<String> =
+                card.dependencies
+                    .iter()
+                    .filter(|dependency| {
+                        board.cards.iter().any(|other| {
+                            &other.id == *dependency && other.status != CardStatus::Done
+                        })
                     })
-                })
-                .cloned()
-                .collect();
+                    .cloned()
+                    .collect();
             if !blockers.is_empty() {
                 return Err(WorkspaceError::Blocked {
                     card: card_id.to_string(),
@@ -1133,7 +1131,10 @@ impl CompanyWorkspace {
             .iter_mut()
             .find(|card| card.id == card_id)
             .ok_or_else(|| WorkspaceError::UnknownCard(card_id.to_string()))?;
-        card.move_to(status.clone(), Some("moved from the workspace board".into()));
+        card.move_to(
+            status.clone(),
+            Some("moved from the workspace board".into()),
+        );
         let moved = card.clone();
         drop(state);
         self.recalculate_workload(company_id);
@@ -1214,7 +1215,11 @@ impl CompanyWorkspace {
     /// Open or create a company-scoped one-to-one room between the operator and one bot.
     /// The stable room id makes retries idempotent and keeps direct messages inside the
     /// owning company's snapshot and access boundary.
-    pub fn direct_room(&self, company_id: &str, bot_id: &str) -> Result<CompanyRoom, WorkspaceError> {
+    pub fn direct_room(
+        &self,
+        company_id: &str,
+        bot_id: &str,
+    ) -> Result<CompanyRoom, WorkspaceError> {
         let bot = self
             .bots(company_id)?
             .into_iter()
@@ -1251,7 +1256,13 @@ impl CompanyWorkspace {
         };
         rooms.push(entry.clone());
         drop(state);
-        self.push_audit(company_id, HUMAN, "direct_room.opened", &room_name, Some(bot.id));
+        self.push_audit(
+            company_id,
+            HUMAN,
+            "direct_room.opened",
+            &room_name,
+            Some(bot.id),
+        );
         Ok(entry)
     }
 
@@ -1302,13 +1313,8 @@ impl CompanyWorkspace {
             .iter_mut()
             .find(|entry| entry.room.name == room_name)
             .ok_or_else(|| WorkspaceError::UnknownRoom(room_name.to_string()))?;
-        let message = ChatMessage::new(
-            format!("msg-{sequence}"),
-            sender,
-            text,
-            "text",
-        )
-        .in_room(room_name);
+        let message =
+            ChatMessage::new(format!("msg-{sequence}"), sender, text, "text").in_room(room_name);
         entry.messages.push(message.clone());
         entry.room.updated_at = Utc::now();
         drop(state);
@@ -1420,7 +1426,11 @@ impl CompanyWorkspace {
                 .find(|turn| turn.response.is_none())
                 .ok_or_else(|| WorkspaceError::Invalid("every turn is already recorded".into()))?;
             turn.response = Some(text.to_string());
-            (session.company_id.clone(), session.room.clone(), turn.speaker.clone())
+            (
+                session.company_id.clone(),
+                session.room.clone(),
+                turn.speaker.clone(),
+            )
         };
         let sequence = {
             state.sequence += 1;
@@ -1481,11 +1491,10 @@ impl CompanyWorkspace {
                 );
             }
         }
-        let concluded = state
-            .sessions
-            .get(session_id)
-            .cloned()
-            .ok_or_else(|| WorkspaceError::Invalid(format!("session {session_id} is unknown")))?;
+        let concluded =
+            state.sessions.get(session_id).cloned().ok_or_else(|| {
+                WorkspaceError::Invalid(format!("session {session_id} is unknown"))
+            })?;
         drop(state);
         self.push_audit(
             &company_id,
@@ -1630,10 +1639,7 @@ impl CompanyPluginRepository for InMemoryCompanyRepository {
             .clone())
     }
 
-    async fn get_company(
-        &self,
-        id_or_slug: &str,
-    ) -> phoenix_core::Result<Option<CompanySpec>> {
+    async fn get_company(&self, id_or_slug: &str) -> phoenix_core::Result<Option<CompanySpec>> {
         Ok(self
             .companies
             .lock()
@@ -1664,9 +1670,7 @@ impl CompanyPluginRepository for InMemoryCompanyRepository {
             .lock()
             .unwrap_or_else(|error| error.into_inner());
         let before = companies.len();
-        companies.retain(|company| {
-            company.company_id != id_or_slug && company.slug != id_or_slug
-        });
+        companies.retain(|company| company.company_id != id_or_slug && company.slug != id_or_slug);
         Ok(companies.len() != before)
     }
 
@@ -1704,10 +1708,7 @@ impl CompanyPluginRepository for InMemoryCompanyRepository {
         Ok(())
     }
 
-    async fn list_directives(
-        &self,
-        company_id: &str,
-    ) -> phoenix_core::Result<Vec<ApexDirective>> {
+    async fn list_directives(&self, company_id: &str) -> phoenix_core::Result<Vec<ApexDirective>> {
         Ok(self
             .directives
             .lock()
@@ -1726,10 +1727,7 @@ impl CompanyPluginRepository for InMemoryCompanyRepository {
         Ok(())
     }
 
-    async fn list_releases(
-        &self,
-        company_id: &str,
-    ) -> phoenix_core::Result<Vec<ReleaseTracker>> {
+    async fn list_releases(&self, company_id: &str) -> phoenix_core::Result<Vec<ReleaseTracker>> {
         Ok(self
             .releases
             .lock()
@@ -1992,10 +1990,9 @@ impl WorkspaceTool {
                 }
             }
             "create_project" => {
-                let (Some(company), Some(name)) = (
-                    company,
-                    arguments.get("name").and_then(Value::as_str),
-                ) else {
+                let (Some(company), Some(name)) =
+                    (company, arguments.get("name").and_then(Value::as_str))
+                else {
                     return ToolOutput::error("company and name are required");
                 };
                 let resolved = match self.workspace.resolve(company).await {
@@ -2033,10 +2030,9 @@ impl WorkspaceTool {
                 }
             }
             "create_card" => {
-                let (Some(company), Some(title)) = (
-                    company,
-                    arguments.get("title").and_then(Value::as_str),
-                ) else {
+                let (Some(company), Some(title)) =
+                    (company, arguments.get("title").and_then(Value::as_str))
+                else {
                     return ToolOutput::error("company and title are required");
                 };
                 let resolved = match self.workspace.resolve(company).await {
@@ -2076,10 +2072,9 @@ impl WorkspaceTool {
                 }
             }
             "move_card" => {
-                let (Some(company), Some(card)) = (
-                    company,
-                    arguments.get("card").and_then(Value::as_str),
-                ) else {
+                let (Some(company), Some(card)) =
+                    (company, arguments.get("card").and_then(Value::as_str))
+                else {
                     return ToolOutput::error("company and card are required");
                 };
                 let status = arguments
@@ -2127,10 +2122,9 @@ impl WorkspaceTool {
                 }
             }
             "read_room" => {
-                let (Some(company), Some(room)) = (
-                    company,
-                    arguments.get("room").and_then(Value::as_str),
-                ) else {
+                let (Some(company), Some(room)) =
+                    (company, arguments.get("room").and_then(Value::as_str))
+                else {
                     return ToolOutput::error("company and room are required");
                 };
                 let resolved = match self.workspace.resolve(company).await {
@@ -2226,8 +2220,7 @@ impl WorkspaceTool {
             other => return ToolOutput::error(format!("unknown action {other}")),
         };
         match result {
-            Ok(value) => ToolOutput::ok(format!("{action} completed"))
-                .with_structured(value),
+            Ok(value) => ToolOutput::ok(format!("{action} completed")).with_structured(value),
             Err(error) => ToolOutput::error(error.to_string()),
         }
     }
@@ -2348,13 +2341,17 @@ impl CompanyWorkspace {
         if !applied.is_empty() {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             state.automation_runs += applied.len();
-            state.audit.entry(company_id.to_string()).or_default().push(AuditEntry {
-                at: Utc::now(),
-                actor: SYSTEM.to_string(),
-                action: "automation.applied".to_string(),
-                subject: company_id.to_string(),
-                detail: Some(format!("{} action(s)", applied.len())),
-            });
+            state
+                .audit
+                .entry(company_id.to_string())
+                .or_default()
+                .push(AuditEntry {
+                    at: Utc::now(),
+                    actor: SYSTEM.to_string(),
+                    action: "automation.applied".to_string(),
+                    subject: company_id.to_string(),
+                    detail: Some(format!("{} action(s)", applied.len())),
+                });
         }
         applied
     }
@@ -2443,7 +2440,9 @@ impl CompanyWorkspace {
             if !state.boards.contains_key(company_id) {
                 return Err(WorkspaceError::UnknownCompany(company_id.to_string()));
             }
-            state.policies.insert(company_id.to_string(), policy.clone());
+            state
+                .policies
+                .insert(company_id.to_string(), policy.clone());
         }
         self.push_audit(company_id, actor, "policy.updated", company_id, None);
         Ok(policy)
@@ -2518,10 +2517,7 @@ impl CompanyWorkspace {
     }
 
     /// The company WIP limits.
-    pub fn wip_limits(
-        &self,
-        company_id: &str,
-    ) -> Result<BTreeMap<String, usize>, WorkspaceError> {
+    pub fn wip_limits(&self, company_id: &str) -> Result<BTreeMap<String, usize>, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .wip
@@ -2573,9 +2569,7 @@ impl CompanyWorkspace {
         blocker_id: &str,
     ) -> Result<KanbanCard, WorkspaceError> {
         if card_id == blocker_id {
-            return Err(WorkspaceError::Invalid(
-                "a card cannot block itself".into(),
-            ));
+            return Err(WorkspaceError::Invalid("a card cannot block itself".into()));
         }
         let linked = {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -2677,11 +2671,7 @@ impl CompanyWorkspace {
     }
 
     /// Pick the best bot for a capability set, preferring the least loaded.
-    pub fn best_match(
-        &self,
-        company_id: &str,
-        required: &[String],
-    ) -> Result<Bot, WorkspaceError> {
+    pub fn best_match(&self, company_id: &str, required: &[String]) -> Result<Bot, WorkspaceError> {
         let bots = self.bots(company_id)?;
         bots.into_iter()
             .max_by_key(|bot| {
@@ -2690,16 +2680,16 @@ impl CompanyWorkspace {
                     .iter()
                     .filter(|capability| required.iter().any(|required| required == *capability))
                     .count();
-                (overlap, 100u16.saturating_sub(u16::from(bot.workload_percent)))
+                (
+                    overlap,
+                    100u16.saturating_sub(u16::from(bot.workload_percent)),
+                )
             })
             .ok_or_else(|| WorkspaceError::Invalid("company has no bots".into()))
     }
 
     /// The company automation rules.
-    pub fn automation_rules(
-        &self,
-        company_id: &str,
-    ) -> Result<AutomationRuleSet, WorkspaceError> {
+    pub fn automation_rules(&self, company_id: &str) -> Result<AutomationRuleSet, WorkspaceError> {
         let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
         state
             .automation
@@ -2789,7 +2779,8 @@ impl CompanyWorkspace {
             .audit
             .get(company_id)
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
-        let mut newest: Vec<AuditEntry> = entries.iter().rev().take(limit.max(1)).cloned().collect();
+        let mut newest: Vec<AuditEntry> =
+            entries.iter().rev().take(limit.max(1)).cloned().collect();
         newest.reverse();
         Ok(newest)
     }
@@ -2803,7 +2794,12 @@ impl CompanyWorkspace {
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?;
         let bots = state.bots.get(company_id).cloned().unwrap_or_default();
         let wip = state.wip.get(company_id).cloned().unwrap_or_default();
-        Ok(analytics::analyze(board, &bots, &wip, state.automation_runs))
+        Ok(analytics::analyze(
+            board,
+            &bots,
+            &wip,
+            state.automation_runs,
+        ))
     }
 
     /// Cross-company totals.
@@ -2828,22 +2824,14 @@ impl CompanyWorkspace {
             version: bundle::BUNDLE_VERSION,
             company: company.clone(),
             bots: state.bots.get(&company_id).cloned().unwrap_or_default(),
-            projects: state
-                .projects
-                .get(&company_id)
-                .cloned()
-                .unwrap_or_default(),
+            projects: state.projects.get(&company_id).cloned().unwrap_or_default(),
             board: state
                 .boards
                 .get(&company_id)
                 .cloned()
                 .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.clone()))?,
             rooms: state.rooms.get(&company_id).cloned().unwrap_or_default(),
-            policy: state
-                .policies
-                .get(&company_id)
-                .cloned()
-                .unwrap_or_default(),
+            policy: state.policies.get(&company_id).cloned().unwrap_or_default(),
             rules: state
                 .automation
                 .get(&company_id)
@@ -2892,7 +2880,10 @@ impl CompanyWorkspace {
             .map(|bot| (bot.id.clone(), format!("{}{}", bot.id, suffix)))
             .collect();
         for bot in bots.iter_mut() {
-            let mapped = bot_map.get(&bot.id).cloned().unwrap_or_else(|| bot.id.clone());
+            let mapped = bot_map
+                .get(&bot.id)
+                .cloned()
+                .unwrap_or_else(|| bot.id.clone());
             bot.id = mapped;
             bot.company_id = company_id.clone();
         }
@@ -2920,7 +2911,10 @@ impl CompanyWorkspace {
             .map(|card| (card.id.clone(), format!("{}{}", card.id, suffix)))
             .collect();
         for card in board.cards.iter_mut() {
-            let mapped = card_map.get(&card.id).cloned().unwrap_or_else(|| card.id.clone());
+            let mapped = card_map
+                .get(&card.id)
+                .cloned()
+                .unwrap_or_else(|| card.id.clone());
             card.id = mapped;
             card.company_id = Some(company_id.clone());
             card.assignee = card

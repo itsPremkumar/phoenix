@@ -10,7 +10,9 @@
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{CognitionError, CognitionResult, CueHit, CueKind, OwnerScope};
+use crate::cognition_engine::types::{
+    CognitionError, CognitionResult, CueHit, CueKind, OwnerScope,
+};
 
 /// A prospective trigger: keywords to watch for, and an optional due time.
 #[derive(Debug, Clone, Default)]
@@ -150,7 +152,9 @@ pub fn render(hits: &[CueHit]) -> String {
         .map(|hit| {
             format!(
                 "* prospective {} fired on {} cue '{}'",
-                hit.prospective_id, hit.cue_kind.as_str(), hit.cue
+                hit.prospective_id,
+                hit.cue_kind.as_str(),
+                hit.cue
             )
         })
         .collect::<Vec<_>>()
@@ -163,7 +167,8 @@ mod tests {
 
     #[test]
     fn parse_trigger_reads_keywords_and_due_at() {
-        let trigger = parse_trigger(r#"{"keywords": ["Release", "ship"], "due_at": "2026-01-02T03:04:05Z"}"#);
+        let trigger =
+            parse_trigger(r#"{"keywords": ["Release", "ship"], "due_at": "2026-01-02T03:04:05Z"}"#);
         assert_eq!(trigger.keywords, vec!["release", "ship"]);
         assert_eq!(trigger.due_at.as_deref(), Some("2026-01-02T03:04:05Z"));
     }

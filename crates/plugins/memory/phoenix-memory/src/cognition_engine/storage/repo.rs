@@ -15,7 +15,7 @@ use phoenix_storage_surrealdb::schema::{
     MEMORY_AFFECT_TABLE, MEMORY_AGENT_MODEL_TABLE, MEMORY_BANDIT_TABLE, MEMORY_BLACKBOARD_TABLE,
     MEMORY_CALIBRATION_TABLE, MEMORY_CUE_HIT_TABLE, MEMORY_ENTITY_TABLE, MEMORY_FACT_TABLE,
     MEMORY_FEEDBACK_TABLE, MEMORY_HANDOFF_TABLE, MEMORY_HIERARCHY_TABLE, MEMORY_PROFILE_TABLE,
-    MEMORY_REFLECTION_TABLE, MEMORY_SKILL_TABLE, MEMORY_SENSORY_TABLE, MEMORY_TABLE,
+    MEMORY_REFLECTION_TABLE, MEMORY_SENSORY_TABLE, MEMORY_SKILL_TABLE, MEMORY_TABLE,
     MEMORY_UNKNOWN_TABLE, MEMORY_WORKING_PAGE_TABLE,
 };
 
@@ -447,7 +447,10 @@ impl CognitionRepo {
             if let Some(source) = source {
                 params.push(("source", value(source)));
             }
-            self.engine.execute_with(sql, params).await.map_err(storage)?;
+            self.engine
+                .execute_with(sql, params)
+                .await
+                .map_err(storage)?;
             fact_id = row.fact_id;
         } else {
             // An assertion that restates the same endpoints and kind with a later
@@ -484,7 +487,10 @@ impl CognitionRepo {
                      observed_at = $now, source_refs = $sources, weight = $weight;",
                     vec![
                         ("from", value(Self::entity_id(&from.record_id))),
-                        ("edge", value(RecordId::new(MEMORY_FACT_TABLE, fact_id.clone()))),
+                        (
+                            "edge",
+                            value(RecordId::new(MEMORY_FACT_TABLE, fact_id.clone())),
+                        ),
                         ("to", value(Self::entity_id(&to.record_id))),
                         ("fact_id", value(fact_id.clone())),
                         ("owner", value(owner.owner_id.clone())),
@@ -591,10 +597,8 @@ impl CognitionRepo {
             )
             .await
             .map_err(storage)?;
-        let node_ids: std::collections::HashSet<String> = nodes
-            .iter()
-            .map(|row| row.record_id.clone())
-            .collect();
+        let node_ids: std::collections::HashSet<String> =
+            nodes.iter().map(|row| row.record_id.clone()).collect();
         let edges: Vec<FactRow> = self
             .engine
             .query_with(
@@ -653,7 +657,10 @@ impl CognitionRepo {
                  statement = $statement, evidence_ids = $evidence, importance = $importance, \
                  kind = $kind, created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_REFLECTION_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_REFLECTION_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -847,7 +854,10 @@ impl CognitionRepo {
                  subject = $subject, kind = $kind, summary = '', facts = [], version = 1, \
                  source_refs = [], created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_PROFILE_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_PROFILE_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -887,7 +897,10 @@ impl CognitionRepo {
                 vec![
                     (
                         "id",
-                        value(RecordId::new(MEMORY_PROFILE_TABLE, profile.record_id.clone())),
+                        value(RecordId::new(
+                            MEMORY_PROFILE_TABLE,
+                            profile.record_id.clone(),
+                        )),
                     ),
                     ("summary", value(profile.summary.clone())),
                     ("facts", value(facts_value)),
@@ -988,10 +1001,7 @@ impl CognitionRepo {
     // ----------------------------------------------------------------- bandit
 
     /// The per-strategy statistics, seeding missing arms at zero.
-    pub async fn bandit_stats(
-        &self,
-        owner: &OwnerScope,
-    ) -> CognitionResult<Vec<StrategyStats>> {
+    pub async fn bandit_stats(&self, owner: &OwnerScope) -> CognitionResult<Vec<StrategyStats>> {
         let rows: Vec<BanditRow> = self
             .engine
             .query_with(
@@ -1041,7 +1051,12 @@ impl CognitionRepo {
                         "id",
                         value(RecordId::new(
                             MEMORY_BANDIT_TABLE,
-                            format!("{}:{}:{}", owner.owner_id, owner.scope, stats.strategy.as_str()),
+                            format!(
+                                "{}:{}:{}",
+                                owner.owner_id,
+                                owner.scope,
+                                stats.strategy.as_str()
+                            ),
                         )),
                     ),
                     ("strategy", value(stats.strategy.as_str())),
@@ -1157,7 +1172,10 @@ impl CognitionRepo {
                  supersedes = $supersedes, state = 'active', visibility = $visibility, \
                  expires_at = $expires, created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_BLACKBOARD_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_BLACKBOARD_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -1170,7 +1188,10 @@ impl CognitionRepo {
                     ("revision", value(revision)),
                     ("supersedes", optional(supersedes.clone())),
                     ("visibility", value(visibility.to_string())),
-                    ("expires", optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?)),
+                    (
+                        "expires",
+                        optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                    ),
                     ("now", value(now.clone())),
                 ],
             )
@@ -1233,8 +1254,11 @@ impl CognitionRepo {
                 ],
             ),
         };
-        let rows: Vec<BlackboardRow> =
-            self.engine.query_with(&sql, params).await.map_err(storage)?;
+        let rows: Vec<BlackboardRow> = self
+            .engine
+            .query_with(&sql, params)
+            .await
+            .map_err(storage)?;
         Ok(rows
             .into_iter()
             .map(|row| BlackboardRecord {
@@ -1333,7 +1357,10 @@ impl CognitionRepo {
                  question = $question, why = $why, salience = $salience, state = 'open', \
                  attempts = 0, created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_UNKNOWN_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_UNKNOWN_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -1368,7 +1395,13 @@ impl CognitionRepo {
                 "UPDATE $id SET state = $state, attempts = $attempts, answer = $answer, \
                  salience = $salience, updated_at = $now WHERE owner_id = $owner;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_UNKNOWN_TABLE, unknown.record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(
+                            MEMORY_UNKNOWN_TABLE,
+                            unknown.record_id.clone(),
+                        )),
+                    ),
                     ("state", value(unknown.state.as_str())),
                     ("attempts", value(unknown.attempts)),
                     ("answer", optional(unknown.answer.clone())),
@@ -1452,8 +1485,8 @@ impl CognitionRepo {
     ) -> CognitionResult<bool> {
         // The cutoff is computed in Rust and passed as a datetime; SurrealQL
         // duration literals cannot cross the wire as bound strings.
-        let cutoff = (chrono::Utc::now() - chrono::Duration::seconds(within_seconds.max(0)))
-            .to_rfc3339();
+        let cutoff =
+            (chrono::Utc::now() - chrono::Duration::seconds(within_seconds.max(0))).to_rfc3339();
         let cutoff = datetime_from_rfc3339(&cutoff)?;
         let rows: Vec<CountRow> = self
             .engine
@@ -1560,7 +1593,10 @@ impl CognitionRepo {
                  from_agent = $from, to_agent = $to, summary = $summary, payload = $payload, \
                  state = 'open', created_at = $now, expires_at = $expires;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_HANDOFF_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_HANDOFF_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -1569,7 +1605,10 @@ impl CognitionRepo {
                     ("summary", value(summary.to_string())),
                     ("payload", value(payload.to_string())),
                     ("now", value(now.clone())),
-                    ("expires", optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?)),
+                    (
+                        "expires",
+                        optional(expires_at.map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                    ),
                 ],
             )
             .await
@@ -1612,7 +1651,10 @@ impl CognitionRepo {
             .execute_with(
                 "UPDATE $id SET state = 'consumed', consumed_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_HANDOFF_TABLE, row.record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_HANDOFF_TABLE, row.record_id.clone())),
+                    ),
                     ("now", value(now_datetime())),
                 ],
             )
@@ -1976,7 +2018,10 @@ impl CognitionRepo {
                      triggers = $triggers, version = version + 1, updated_at = $now \
                      WHERE owner_id = $owner;",
                     vec![
-                        ("id", value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone()))),
+                        (
+                            "id",
+                            value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone())),
+                        ),
                         ("description", value(description.to_string())),
                         ("steps", value(steps_json)),
                         ("triggers", value(triggers.clone())),
@@ -2010,7 +2055,10 @@ impl CognitionRepo {
                  success_count = 0, failure_count = 0, version = 1, source_refs = $sources, \
                  created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_SKILL_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -2145,7 +2193,10 @@ impl CognitionRepo {
                 "UPDATE $id SET success_count = $success, failure_count = $failure, \
                  updated_at = $now WHERE owner_id = $owner;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_SKILL_TABLE, row.record_id.clone())),
+                    ),
                     ("success", value(success_count)),
                     ("failure", value(failure_count)),
                     ("now", value(now_datetime())),
@@ -2171,7 +2222,10 @@ impl CognitionRepo {
             .execute_with(
                 "UPDATE $id SET status = $status, updated_at = $now WHERE owner_id = $owner;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_SKILL_TABLE, skill_id.to_string()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_SKILL_TABLE, skill_id.to_string())),
+                    ),
                     ("status", value(status.as_str())),
                     ("now", value(now_datetime())),
                     ("owner", value(owner.owner_id.clone())),
@@ -2204,7 +2258,10 @@ impl CognitionRepo {
                  covers_from = $from, covers_to = $to, source_ids = $sources, \
                  token_count = $tokens, created_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_HIERARCHY_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_HIERARCHY_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -2213,11 +2270,21 @@ impl CognitionRepo {
                     ("content", value(content.to_string())),
                     (
                         "from",
-                        optional(covers_from.clone().map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                        optional(
+                            covers_from
+                                .clone()
+                                .map(|s| datetime_from_rfc3339(&s))
+                                .transpose()?,
+                        ),
                     ),
                     (
                         "to",
-                        optional(covers_to.clone().map(|s| datetime_from_rfc3339(&s)).transpose()?),
+                        optional(
+                            covers_to
+                                .clone()
+                                .map(|s| datetime_from_rfc3339(&s))
+                                .transpose()?,
+                        ),
                     ),
                     ("sources", value(source_ids.clone())),
                     ("tokens", value(token_count)),
@@ -2299,7 +2366,10 @@ impl CognitionRepo {
                  skill_tags = [], reliability_events = '[]', collaboration_count = 0, \
                  created_at = $now, updated_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_AGENT_MODEL_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_AGENT_MODEL_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -2402,7 +2472,10 @@ impl CognitionRepo {
                  kind = $kind, statement = $statement, predicted_confidence = $confidence, \
                  outcome = NONE, brier = NONE, created_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_CALIBRATION_TABLE, record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(MEMORY_CALIBRATION_TABLE, record_id.clone())),
+                    ),
                     ("record_id", value(record_id.clone())),
                     ("owner", value(owner.owner_id.clone())),
                     ("scope", value(owner.scope.clone())),
@@ -2452,7 +2525,13 @@ impl CognitionRepo {
             .execute_with(
                 "UPDATE $id SET outcome = $outcome, brier = $brier, resolved_at = $now;",
                 vec![
-                    ("id", value(RecordId::new(MEMORY_CALIBRATION_TABLE, row.record_id.clone()))),
+                    (
+                        "id",
+                        value(RecordId::new(
+                            MEMORY_CALIBRATION_TABLE,
+                            row.record_id.clone(),
+                        )),
+                    ),
                     ("outcome", value(outcome)),
                     ("brier", value(brier)),
                     ("now", value(now_datetime())),
@@ -2519,16 +2598,12 @@ impl CognitionRepo {
             .map_err(|error| {
                 CognitionError::Storage(format!("cannot open the live query: {error}"))
             })?;
-        response = response
-            .check()
-            .map_err(|error| {
-                CognitionError::Storage(format!("cannot open the live query: {error}"))
-            })?;
-        let stream = response
-            .stream(0)
-            .map_err(|error| {
-                CognitionError::Storage(format!("cannot open the live query: {error}"))
-            })?;
+        response = response.check().map_err(|error| {
+            CognitionError::Storage(format!("cannot open the live query: {error}"))
+        })?;
+        let stream = response.stream(0).map_err(|error| {
+            CognitionError::Storage(format!("cannot open the live query: {error}"))
+        })?;
         Ok(stream)
     }
 

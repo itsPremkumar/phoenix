@@ -51,7 +51,13 @@ impl WorkingSet {
     /// pinning is the writer saying "the task breaks without this" — so a pathological
     /// all-pinned set can exceed its budget, and the caller sees that in
     /// [`Self::total_tokens`].
-    pub fn push(&mut self, key: &str, text: &str, pinned: bool, budget_bytes: usize) -> Vec<WorkingEntry> {
+    pub fn push(
+        &mut self,
+        key: &str,
+        text: &str,
+        pinned: bool,
+        budget_bytes: usize,
+    ) -> Vec<WorkingEntry> {
         let entry = WorkingEntry {
             key: key.to_string(),
             text: text.to_string(),
@@ -190,7 +196,10 @@ pub async fn load(
                     "task",
                     phoenix_storage_surrealdb::engine::value(task_id.to_string()),
                 ),
-                ("max", phoenix_storage_surrealdb::engine::value(max_pages as u32)),
+                (
+                    "max",
+                    phoenix_storage_surrealdb::engine::value(max_pages as u32),
+                ),
             ],
         )
         .await

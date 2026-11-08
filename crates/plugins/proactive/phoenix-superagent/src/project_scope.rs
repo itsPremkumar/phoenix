@@ -162,7 +162,9 @@ mod tests {
 
     #[test]
     fn blank_overlong_and_control_identifiers_are_refused() {
-        ProjectScope::new("team-ws", "proj-alpha").validate().unwrap();
+        ProjectScope::new("team-ws", "proj-alpha")
+            .validate()
+            .unwrap();
         ProjectScope::local().validate().unwrap();
         for (workspace, project) in [
             ("", "proj"),
@@ -183,7 +185,10 @@ mod tests {
         assert!(ProjectScope::new("team-platform", "proj-alpha").is_canonical_kebab());
         assert!(ProjectScope::new("ws2", "a1").is_canonical_kebab());
         for bad in ["-lead", "trail-", "dou--ble", "Under_Score", "MixedCase"] {
-            assert!(!ProjectScope::new(bad, "proj").is_canonical_kebab(), "{bad}");
+            assert!(
+                !ProjectScope::new(bad, "proj").is_canonical_kebab(),
+                "{bad}"
+            );
         }
         // ... while still valid: the host's canonical project IDs also allow
         // `_`, and existing deployments must keep validating.

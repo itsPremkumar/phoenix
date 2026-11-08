@@ -56,9 +56,9 @@ impl PhoenixPlugin for LettaPlugin {
         match settings {
             Value::Null => Ok(()),
             Value::Object(values) if values.is_empty() => Ok(()),
-            Value::Object(_) => {
-                Err("stateful-agent settings are supplied by the shared Phoenix configuration".into())
-            }
+            Value::Object(_) => Err(
+                "stateful-agent settings are supplied by the shared Phoenix configuration".into(),
+            ),
             _ => Err("stateful-agent plugin settings must be a JSON object".into()),
         }
     }
@@ -89,7 +89,9 @@ mod tests {
         let plugin = Arc::new(LettaPlugin::new(service));
         let manifest = plugin.manifest();
         assert_eq!(manifest.category.unwrap().subcategory, "stateful_agent");
-        assert!(plugin.validate_settings(&Value::Object(Default::default())).is_ok());
+        assert!(plugin
+            .validate_settings(&Value::Object(Default::default()))
+            .is_ok());
         assert!(plugin
             .validate_settings(&serde_json::json!({"database": "another-store"}))
             .is_err());

@@ -48,7 +48,12 @@ pub async fn distill_from_facts(
 ) -> CognitionResult<ProfileRecord> {
     let mut profile = repo.upsert_profile(owner, subject, kind).await?;
     for fact in facts {
-        if fact.text.is_empty() || profile.facts.iter().any(|existing| existing.text == fact.text) {
+        if fact.text.is_empty()
+            || profile
+                .facts
+                .iter()
+                .any(|existing| existing.text == fact.text)
+        {
             continue;
         }
         profile.source_refs.extend(fact.source_ref.clone());

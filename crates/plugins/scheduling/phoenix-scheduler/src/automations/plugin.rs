@@ -1,9 +1,9 @@
 //! Automation Plugin implementation.
 
-use std::sync::Arc;
+use crate::automations::service::AutomationService;
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use crate::automations::service::AutomationService;
+use std::sync::Arc;
 
 pub struct AutomationPlugin {
     manifest: PluginManifest,
@@ -22,8 +22,12 @@ impl AutomationPlugin {
             "automation.cron".into(),
             "automation.job_store".into(),
         ]);
-        manifest.requested_permissions.insert("services.register".into());
-        manifest.requested_permissions.insert("routes.register".into());
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
+        manifest
+            .requested_permissions
+            .insert("routes.register".into());
         Self { manifest, service }
     }
 

@@ -159,10 +159,7 @@ impl PhoenixPlugin for SwarmPlugin {
             .map_err(|error| error.to_string())?;
         #[cfg(feature = "server")]
         context
-            .register_required_route(
-                "/api/plugins/phoenix.swarm/v1",
-                self.api_router(config)?,
-            )
+            .register_required_route("/api/plugins/phoenix.swarm/v1", self.api_router(config)?)
             .map_err(|error| error.to_string())?;
         Ok(())
     }
@@ -202,13 +199,9 @@ impl SwarmPlugin {
             return Err("PHOENIX_SWARM_IDENTITY_SECRET must contain at least 32 bytes".into());
         }
 
-        let state = crate::api::SwarmApiState::new(
-            self.store.clone(),
-            config,
-            identity_secret,
-        )
-        .with_operator_token(operator_token.as_str())
-        .map_err(|error| format!("invalid PHOENIX_SWARM_OPERATOR_TOKEN: {error}"))?;
+        let state = crate::api::SwarmApiState::new(self.store.clone(), config, identity_secret)
+            .with_operator_token(operator_token.as_str())
+            .map_err(|error| format!("invalid PHOENIX_SWARM_OPERATOR_TOKEN: {error}"))?;
         Ok(crate::api::plugin_router(state))
     }
 }

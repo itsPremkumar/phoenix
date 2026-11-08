@@ -9,7 +9,7 @@ use phoenix_kanban::KanbanBoard;
 use serde::{Deserialize, Serialize};
 
 use crate::automation::AutomationRuleSet;
-use crate::{Bot, CompanyRoom, CompanyPolicy, Project};
+use crate::{Bot, CompanyPolicy, CompanyRoom, Project};
 
 /// The bundle format version this build writes.
 pub const BUNDLE_VERSION: u32 = 1;

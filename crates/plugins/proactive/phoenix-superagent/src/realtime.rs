@@ -104,8 +104,14 @@ pub fn ticket_event_from_record(action: Action, record: Json) -> Option<TicketEv
     Some(TicketEvent {
         id,
         action: action.to_string(),
-        stage: object.get("stage").and_then(Json::as_str).map(str::to_string),
-        title: object.get("title").and_then(Json::as_str).map(str::to_string),
+        stage: object
+            .get("stage")
+            .and_then(Json::as_str)
+            .map(str::to_string),
+        title: object
+            .get("title")
+            .and_then(Json::as_str)
+            .map(str::to_string),
         attention: object
             .get("active_attention")
             .cloned()
@@ -123,7 +129,10 @@ fn logical_ticket_id(object: &serde_json::Map<String, Json>) -> Option<String> {
     }
     let raw = object.get("id")?.as_str()?;
     let key = raw.split_once(':').map(|(_, key)| key).unwrap_or(raw);
-    Some(key.trim_matches(|c| c == '⟨' || c == '⟩' || c == '`').to_string())
+    Some(
+        key.trim_matches(|c| c == '⟨' || c == '⟩' || c == '`')
+            .to_string(),
+    )
 }
 
 /// Whether a live record belongs to `wanted_workspace`. Absent `workspace`
@@ -369,8 +378,7 @@ pub async fn ticket_event_stream(
                         if !record_matches_workspace(&record, wanted_workspace.as_deref()) {
                             continue;
                         }
-                        if let Some(event) = ticket_event_from_record(notification.action, record)
-                        {
+                        if let Some(event) = ticket_event_from_record(notification.action, record) {
                             return Some((event, (notifications, wanted_workspace)));
                         }
                     }
@@ -386,9 +394,7 @@ pub async fn ticket_event_stream(
 
 /// The `axum` SSE event for one [`TicketEvent`] (`event: ticket`), following
 /// the workspace's SSE conventions (`phoenix-agent`'s runs surface).
-pub fn ticket_sse_event(
-    event: TicketEvent,
-) -> Result<axum::response::sse::Event, Infallible> {
+pub fn ticket_sse_event(event: TicketEvent) -> Result<axum::response::sse::Event, Infallible> {
     use axum::response::sse::Event;
     match Event::default().event("ticket").json_data(&event) {
         Ok(event) => Ok(event),
@@ -464,7 +470,11 @@ mod tests {
     #[tokio::test]
     async fn probe_live_select_pushes_on_embedded_mem() {
         let db = test_db().await;
-        let mut stream = db.select(TICKET_TABLE).live().await.expect("live subscription");
+        let mut stream = db
+            .select(TICKET_TABLE)
+            .live()
+            .await
+            .expect("live subscription");
         db.query("CREATE superagent_ticket:one SET title = 'probe';")
             .await
             .expect("probe create")
@@ -568,7 +578,10 @@ mod tests {
             .await
             .expect("watcher stopped within 5s of cancellation")
             .expect("join");
-        assert!(outcome.is_ok(), "cancellation is a clean stop, not an error");
+        assert!(
+            outcome.is_ok(),
+            "cancellation is a clean stop, not an error"
+        );
         assert!(
             !flag.load(Ordering::Relaxed),
             "liveness flag must be down after cancellation"
@@ -580,7 +593,11 @@ mod tests {
             .check()
             .expect("post-cancellation insert check");
         tokio::time::sleep(Duration::from_millis(300)).await;
-        assert_eq!(hits.load(Ordering::SeqCst), before, "a cancelled watcher must not fire");
+        assert_eq!(
+            hits.load(Ordering::SeqCst),
+            before,
+            "a cancelled watcher must not fire"
+        );
     }
 
     /// An effect-row change fires the callback too (the pass loop wakes on
@@ -660,7 +677,9 @@ mod tests {
     #[tokio::test]
     async fn dropping_event_stream_ends_subscription_cleanly() {
         let db = test_db().await;
-        let stream = ticket_event_stream(db.clone(), None).await.expect("event stream");
+        let stream = ticket_event_stream(db.clone(), None)
+            .await
+            .expect("event stream");
         let mut stream = std::pin::pin!(stream);
         db.query("CREATE superagent_ticket:before SET title = 'x';")
             .await
@@ -727,12 +746,15 @@ mod tests {
                 .expect("in-memory surreal open failed"),
         );
         let repo = SuperagentRepository::new(engine);
-        repo.initialize_schema()
-            .await
-            .expect("superagent schema");
+        repo.initialize_schema().await.expect("superagent schema");
         let work = tempfile::tempdir().expect("tempdir");
         let root = tempfile::tempdir().expect("tempdir");
-        SuperagentCoordinator::new(repo, work.path(), root.path(), Arc::new(EvalEngine::default()))
+        SuperagentCoordinator::new(
+            repo,
+            work.path(),
+            root.path(),
+            Arc::new(EvalEngine::default()),
+        )
     }
 
     /// The pass-loop interval follows the watcher liveness flag: 2s by

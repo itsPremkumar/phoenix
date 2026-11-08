@@ -478,9 +478,7 @@ mod tests {
 
     /// A store on a fresh in-memory engine, cosine-scored, over the
     /// `rig_documents` table.
-    async fn cosine_store(
-        table: &str,
-    ) -> SurrealVectorStore<surrealdb::engine::any::Any> {
+    async fn cosine_store(table: &str) -> SurrealVectorStore<surrealdb::engine::any::Any> {
         open(table, SurrealDistanceFunction::Cosine).await
     }
 
@@ -629,7 +627,10 @@ mod tests {
             .query("anything")
             .samples(10)
             .build();
-        let ids = store.top_n_ids(request.clone()).await.expect("the id search runs");
+        let ids = store
+            .top_n_ids(request.clone())
+            .await
+            .expect("the id search runs");
         assert_eq!(ids.len(), 2, "both rows rank");
         assert!(
             ids[0].score > 0.99 && ids[1].score < -0.99,
@@ -641,9 +642,19 @@ mod tests {
             .samples(10)
             .threshold(0.9)
             .build();
-        let ids = store.top_n_ids(thresholded).await.expect("the id search runs");
-        assert_eq!(ids.len(), 1, "only the identical vector clears a 0.9 threshold");
-        assert!(ids[0].score > 0.99, "the surviving row is the identical one");
+        let ids = store
+            .top_n_ids(thresholded)
+            .await
+            .expect("the id search runs");
+        assert_eq!(
+            ids.len(),
+            1,
+            "only the identical vector clears a 0.9 threshold"
+        );
+        assert!(
+            ids[0].score > 0.99,
+            "the surviving row is the identical one"
+        );
     }
 
     /// The table schema: one record per embedding, with `document` (the
@@ -684,7 +695,11 @@ mod tests {
     /// distances come back as distances (larger = farther apart).
     #[tokio::test]
     async fn euclidean_distance_orders_by_distance() {
-        let store = open("rig_documents_euclidean", SurrealDistanceFunction::Euclidean).await;
+        let store = open(
+            "rig_documents_euclidean",
+            SurrealDistanceFunction::Euclidean,
+        )
+        .await;
         let query = mock_vector();
 
         insert_with_vector(&store, "far", query.iter().map(|v| v + 3.0).collect()).await;
@@ -694,7 +709,10 @@ mod tests {
             .query("anything")
             .samples(10)
             .build();
-        let hits = store.top_n::<String>(request).await.expect("the search runs");
+        let hits = store
+            .top_n::<String>(request)
+            .await
+            .expect("the search runs");
         assert_eq!(hits.len(), 2);
         assert!(
             hits[0].score > hits[1].score,
@@ -714,16 +732,16 @@ mod tests {
             .await
             .expect("the in-memory client opens");
         // No namespace/database selected: the search must fail, not panic.
-        let store = SurrealVectorStore::with_defaults(
-            MockEmbeddings::model(),
-            surreal,
-        );
+        let store = SurrealVectorStore::with_defaults(MockEmbeddings::model(), surreal);
         let request = VectorSearchRequest::builder()
             .query("anything")
             .samples(5)
             .build();
         let result = store.top_n::<String>(request).await;
-        assert!(result.is_err(), "a search without a selected database fails");
+        assert!(
+            result.is_err(),
+            "a search without a selected database fails"
+        );
     }
 
     /// The URL constructor maps connection failures to the crate error.

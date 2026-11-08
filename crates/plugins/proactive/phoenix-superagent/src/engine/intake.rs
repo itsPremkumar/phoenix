@@ -30,8 +30,8 @@
 
 use chrono::Utc;
 use sha2::{Digest, Sha256};
-use tracing::info;
 use std::sync::{Arc, OnceLock};
+use tracing::info;
 
 use crate::domain::model::{Thread, Trigger};
 use crate::gate::{self, ActorRef, Addressing, Admission, AdmissionCells, GateCode, GateInput};
@@ -114,8 +114,14 @@ pub struct TriggerIntake {
 /// Optional exact reuse of a pure gate decision. Implementations receive every
 /// input and the current policy seal; model verdicts and mutations are excluded.
 pub trait AdmissionReuse: Send + Sync {
-    fn admission(&self, scope: &crate::engine::runtime::RuntimeScope, source: &str, thread: &str,
-        policy_version: &str, input: &GateInput<'_>) -> Result<Admission, String>;
+    fn admission(
+        &self,
+        scope: &crate::engine::runtime::RuntimeScope,
+        source: &str,
+        thread: &str,
+        policy_version: &str,
+        input: &GateInput<'_>,
+    ) -> Result<Admission, String>;
 }
 
 impl TriggerIntake {
@@ -128,7 +134,9 @@ impl TriggerIntake {
     }
 
     pub fn attach_reuse(&self, provider: Arc<dyn AdmissionReuse>) -> Result<(), String> {
-        self.reuse.set(provider).map_err(|_| "admission reuse provider is already attached".into())
+        self.reuse
+            .set(provider)
+            .map_err(|_| "admission reuse provider is already attached".into())
     }
 
     /// Override the source-side gate inputs (allowed list / cells / visibility
@@ -395,8 +403,15 @@ impl TriggerIntake {
         };
 
         match self.reuse.get() {
-            Some(reuse) => reuse.admission(self.repo.scope(), source_id, thread_id,
-                crate::engine::eval::policy_snapshot_from_domain(&policy).version.as_str(), &input),
+            Some(reuse) => reuse.admission(
+                self.repo.scope(),
+                source_id,
+                thread_id,
+                crate::engine::eval::policy_snapshot_from_domain(&policy)
+                    .version
+                    .as_str(),
+                &input,
+            ),
             None => Ok(gate::admit(&input)),
         }
     }

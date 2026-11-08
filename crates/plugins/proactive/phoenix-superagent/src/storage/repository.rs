@@ -1283,26 +1283,47 @@ impl SuperagentRepository {
         {
             content["actors"] = serde_json::json!({});
         }
-        if let Some(mut existing) = self.record::<RetrospectiveRecord>("superagent_retrospective", &record.id).await? {
+        if let Some(mut existing) = self
+            .record::<RetrospectiveRecord>("superagent_retrospective", &record.id)
+            .await?
+        {
             let indexed = existing.indexed_at.take();
-            let mut incoming: RetrospectiveRecord = serde_json::from_value(content.clone()).map_err(|error| error.to_string())?;
+            let mut incoming: RetrospectiveRecord =
+                serde_json::from_value(content.clone()).map_err(|error| error.to_string())?;
             incoming.workspace = self.scope.workspace.clone();
             incoming.project = self.scope.project.clone();
             incoming.indexed_at = None;
             if existing == incoming {
-                if let Some(indexed) = indexed { content["indexed_at"] = Value::String(indexed); }
+                if let Some(indexed) = indexed {
+                    content["indexed_at"] = Value::String(indexed);
+                }
             }
         }
         self.upsert_record("superagent_retrospective", &record.id, &content)
             .await
     }
 
-    pub async fn pending_retrospective_projections(&self) -> SuperagentResult<Vec<RetrospectiveRecord>> {
-        self.select("superagent_retrospective", "indexed_at IS NONE", vec![], "ORDER BY at ASC LIMIT 8").await
+    pub async fn pending_retrospective_projections(
+        &self,
+    ) -> SuperagentResult<Vec<RetrospectiveRecord>> {
+        self.select(
+            "superagent_retrospective",
+            "indexed_at IS NONE",
+            vec![],
+            "ORDER BY at ASC LIMIT 8",
+        )
+        .await
     }
 
     pub async fn mark_retrospective_projected(&self, id: &str) -> SuperagentResult<()> {
-        self.update("superagent_retrospective", id, "indexed_at = $now", "indexed_at IS NONE", vec![("now", value(Utc::now().to_rfc3339()))]).await
+        self.update(
+            "superagent_retrospective",
+            id,
+            "indexed_at = $now",
+            "indexed_at IS NONE",
+            vec![("now", value(Utc::now().to_rfc3339()))],
+        )
+        .await
     }
 
     /// Fetch the retrospective recorded for one ticket, if any (the

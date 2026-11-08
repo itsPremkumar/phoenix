@@ -15,6 +15,7 @@
 //!   twice.
 
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -184,9 +185,74 @@ pub struct WebClient {
 #[derive(Debug)]
 struct Inner {
     client: reqwest::Client,
+    form_client: reqwest::Client,
     config: ClientConfig,
     hosts: Mutex<HashMap<String, HostState>>,
     cache: AsyncMutex<HashMap<String, CachedResponse>>,
+}
+
+/// DNS resolver that pins each hostname to addresses vetted before the HTTP
+/// connector can open a socket. Reqwest retains the returned address set for
+/// the connection attempt instead of resolving the hostname again downstream.
+#[derive(Debug)]
+struct PublicNetworkResolver;
+
+impl reqwest::dns::Resolve for PublicNetworkResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_owned();
+        Box::pin(async move {
+            let addresses = tokio::net::lookup_host((host.as_str(), 0))
+                .await
+                .map_err(|error| Box::new(error) as Box<dyn std::error::Error + Send + Sync>)?;
+            let public = filter_public_addresses(addresses);
+            if public.is_empty() {
+                return Err(Box::new(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    "host resolved only to non-public addresses",
+                ))
+                    as Box<dyn std::error::Error + Send + Sync>);
+            }
+            Ok(Box::new(public.into_iter()) as reqwest::dns::Addrs)
+        })
+    }
+}
+
+fn filter_public_addresses(addresses: impl IntoIterator<Item = SocketAddr>) -> Vec<SocketAddr> {
+    addresses
+        .into_iter()
+        .filter(|address| is_public_address(address.ip()))
+        .collect()
+}
+
+fn is_public_address(address: IpAddr) -> bool {
+    if crate::url_policy::host_is_private(&address.to_string())
+        || address.is_unspecified()
+        || address.is_loopback()
+        || address.is_multicast()
+    {
+        return false;
+    }
+
+    match address {
+        IpAddr::V4(ip) => {
+            let value = u32::from(ip);
+            let in_cidr = |network: u32, prefix: u32| value & prefix == network & prefix;
+            !ip.is_broadcast()
+                && !in_cidr(u32::from_be_bytes([192, 0, 0, 0]), u32::MAX << 8)
+                && !in_cidr(u32::from_be_bytes([192, 0, 2, 0]), u32::MAX << 8)
+                && !in_cidr(u32::from_be_bytes([192, 88, 99, 0]), u32::MAX << 8)
+                && !in_cidr(u32::from_be_bytes([198, 18, 0, 0]), u32::MAX << 17)
+                && !in_cidr(u32::from_be_bytes([198, 51, 100, 0]), u32::MAX << 8)
+                && !in_cidr(u32::from_be_bytes([203, 0, 113, 0]), u32::MAX << 8)
+                && value & (u32::MAX << 4) != u32::from_be_bytes([240, 0, 0, 0])
+        }
+        IpAddr::V6(ip) => {
+            let segments = ip.segments();
+            // Global unicast is currently assigned from 2000::/3. This also
+            // excludes link-local, unique-local, mapped and reserved ranges.
+            segments[0] & 0xe000 == 0x2000 && !(segments[0] == 0x2001 && segments[1] == 0x0db8)
+        }
+    }
 }
 
 impl WebClient {
@@ -200,19 +266,37 @@ impl WebClient {
         let client = reqwest::Client::builder()
             .timeout(config.timeout)
             .user_agent(config.user_agent.clone())
-            .default_headers({
-                let mut headers = reqwest::header::HeaderMap::new();
-                headers.insert(
-                    reqwest::header::ACCEPT_LANGUAGE,
-                    reqwest::header::HeaderValue::from_static("en-US,en;q=0.9"),
-                );
-                headers
-            })
+            .dns_resolver(std::sync::Arc::new(PublicNetworkResolver))
+            .redirect(reqwest::redirect::Policy::custom(|attempt| {
+                if attempt.previous().len() >= 10 {
+                    return attempt.error(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "too many redirects",
+                    ));
+                }
+                match guard::check_url(attempt.url().as_str()) {
+                    Ok(()) => attempt.follow(),
+                    Err(_) => attempt.error(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        "redirect target blocked by URL policy",
+                    )),
+                }
+            }))
+            .default_headers(default_headers())
+            .build()
+            .map_err(|error| WebError::Request(error.to_string()))?;
+        let form_client = reqwest::Client::builder()
+            .timeout(config.timeout)
+            .user_agent(config.user_agent.clone())
+            .dns_resolver(std::sync::Arc::new(PublicNetworkResolver))
+            .redirect(reqwest::redirect::Policy::none())
+            .default_headers(default_headers())
             .build()
             .map_err(|error| WebError::Request(error.to_string()))?;
         Ok(Self {
             inner: std::sync::Arc::new(Inner {
                 client,
+                form_client,
                 config,
                 hosts: Mutex::new(HashMap::new()),
                 cache: AsyncMutex::new(HashMap::new()),
@@ -260,19 +344,25 @@ impl WebClient {
         url: &str,
         form: &[(&str, &str)],
     ) -> Result<HttpResponse, WebError> {
+        guard::check_url(url)?;
         let host = host_of(url)?;
         self.wait_for_host(&host).await?;
         let mut attempt = 0u32;
         loop {
             let response = self
                 .inner
-                .client
+                .form_client
                 .post(url)
                 .form(form)
                 .send()
                 .await
                 .map_err(|error| map_request_error(&error))?;
             let status = response.status().as_u16();
+            if (300..400).contains(&status) {
+                return Err(WebError::Guard(
+                    "the form endpoint redirected; submitted data was not forwarded".into(),
+                ));
+            }
             if is_retryable(status) && attempt < self.inner.config.max_retries {
                 attempt += 1;
                 self.note_failure(&host);
@@ -556,8 +646,9 @@ fn map_request_error(error: &reqwest::Error) -> WebError {
 pub mod guard {
     /// Check that a URL may be fetched.
     ///
-    /// Only `http` and `https` are allowed, and never a loopback, link-local or private
-    /// address. A tool that fetches a URL the operator did not name is a server-side
+    /// Only `http` and `https` are allowed. Private and metadata hosts, embedded URL
+    /// credentials, and credential-bearing query parameters are refused by the shared
+    /// URL policy. A tool that fetches a URL the operator did not name is a server-side
     /// request forgery waiting to happen.
     pub fn check_url(url: &str) -> Result<(), String> {
         let trimmed = url.trim();
@@ -567,52 +658,28 @@ pub mod guard {
         if trimmed.len() > 4096 {
             return Err("the URL is too long".into());
         }
-        let rest = if let Some(rest) = trimmed.strip_prefix("https://") {
-            rest
-        } else if let Some(rest) = trimmed.strip_prefix("http://") {
-            rest
-        } else {
+        let parsed = url::Url::parse(trimmed)
+            .map_err(|_| "the URL must be a valid absolute http(s) URL".to_string())?;
+        if !matches!(parsed.scheme(), "http" | "https") {
             return Err("the URL must start with http:// or https://".into());
-        };
-        let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-        let host = authority.rsplit('@').next().unwrap_or(authority);
-        let host = if let Some(inner) = host.strip_prefix('[') {
-            inner.split(']').next().unwrap_or(inner)
-        } else {
-            host.split(':').next().unwrap_or(host)
-        };
-        if host.is_empty() {
+        }
+        if parsed.host_str().is_none() {
             return Err("the URL has no host".into());
         }
-        let lower = host.to_lowercase();
-        if lower == "localhost" || lower.ends_with(".localhost") {
-            return Err("the URL points at localhost".into());
-        }
-        if lower == "::1" || lower.starts_with("fc") || lower.starts_with("fd") {
-            return Err("the URL points at a private address".into());
-        }
-        if lower.starts_with("127.") || lower == "0.0.0.0" {
-            return Err("the URL points at a loopback address".into());
-        }
-        if lower.starts_with("10.")
-            || lower.starts_with("192.168.")
-            || lower.starts_with("169.254.")
-        {
-            return Err("the URL points at a private address".into());
-        }
-        if let Some(rest) = lower.strip_prefix("172.") {
-            if let Some(second) = rest
-                .split('.')
-                .next()
-                .and_then(|value| value.parse::<u8>().ok())
-            {
-                if (16..=31).contains(&second) {
-                    return Err("the URL points at a private address".into());
-                }
-            }
+        if let Some(error) = crate::url_policy::evaluate_url_safety(parsed.as_str(), false) {
+            return Err(error.message);
         }
         Ok(())
     }
+}
+
+fn default_headers() -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        reqwest::header::ACCEPT_LANGUAGE,
+        reqwest::header::HeaderValue::from_static("en-US,en;q=0.9"),
+    );
+    headers
 }
 
 /// Percent-encode a query value.
@@ -651,9 +718,54 @@ mod tests {
             "http://169.254.169.254/latest/meta-data/",
             "http://[::1]/",
             "http://172.16.0.1/",
+            "http://127.1/",
+            "http://0x7f000001/",
+            "http://2130706433/",
+            "https://user:secret@example.com/",
         ] {
             assert!(guard::check_url(url).is_err(), "{url} must be refused");
         }
+    }
+
+    #[test]
+    fn dns_resolution_keeps_only_public_addresses() {
+        let addresses: [SocketAddr; 8] = [
+            "8.8.8.8:0".parse().unwrap(),
+            "127.0.0.1:0".parse().unwrap(),
+            "169.254.10.1:0".parse().unwrap(),
+            "192.0.2.1:0".parse().unwrap(),
+            "[::1]:0".parse().unwrap(),
+            "[fe80::1]:0".parse().unwrap(),
+            "[2001:db8::1]:0".parse().unwrap(),
+            "[2606:4700:4700::1111]:0".parse().unwrap(),
+        ];
+        let filtered = filter_public_addresses(addresses);
+
+        assert_eq!(filtered.len(), 2);
+        assert!(filtered
+            .iter()
+            .any(|address| address.ip().to_string() == "8.8.8.8"));
+        assert!(filtered
+            .iter()
+            .any(|address| address.ip().to_string() == "2606:4700:4700::1111"));
+    }
+
+    #[test]
+    fn dns_resolution_fails_closed_when_no_public_address_exists() {
+        let addresses: [SocketAddr; 2] =
+            ["127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap()];
+        assert!(filter_public_addresses(addresses).is_empty());
+    }
+
+    #[tokio::test]
+    async fn form_posts_refuse_private_destinations_before_connecting() {
+        let client = WebClient::new().expect("client construction should succeed");
+        let error = client
+            .post_form("http://127.1/", &[])
+            .await
+            .expect_err("private destinations must be blocked before a request");
+
+        assert!(matches!(error, WebError::Guard(_)));
     }
 
     #[test]

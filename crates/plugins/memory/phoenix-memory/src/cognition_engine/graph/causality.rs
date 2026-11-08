@@ -10,7 +10,9 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use surrealdb::types::SurrealValue;
 
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{CognitionResult, EntityRecord, FactKind, FactRecord, OwnerScope};
+use crate::cognition_engine::types::{
+    CognitionResult, EntityRecord, FactKind, FactRecord, OwnerScope,
+};
 
 /// How deep a causal walk may go. Real causal chains in an agent's world are
 /// shallow — a migration caused an outage caused a rollback — and a cap keeps a
@@ -102,7 +104,9 @@ pub async fn effects_of(
             ],
         )
         .await
-        .map_err(|error| crate::cognition_engine::types::CognitionError::Storage(error.to_string()))?;
+        .map_err(|error| {
+            crate::cognition_engine::types::CognitionError::Storage(error.to_string())
+        })?;
     Ok(rows
         .into_iter()
         .map(|row| FactRecord {
@@ -132,7 +136,10 @@ async fn entity(
     let _ = (repo, owner);
     EntityRecord {
         record_id: record_id.to_string(),
-        name: names.get(record_id).cloned().unwrap_or_else(|| record_id.to_string()),
+        name: names
+            .get(record_id)
+            .cloned()
+            .unwrap_or_else(|| record_id.to_string()),
         name_normalized: String::new(),
         entity_type: crate::cognition_engine::types::EntityType::Other,
         summary: None,
@@ -238,8 +245,13 @@ async fn load_names(
             ],
         )
         .await
-        .map_err(|error| crate::cognition_engine::types::CognitionError::Storage(error.to_string()))?;
-    Ok(rows.into_iter().map(|row| (row.record_id, row.name)).collect())
+        .map_err(|error| {
+            crate::cognition_engine::types::CognitionError::Storage(error.to_string())
+        })?;
+    Ok(rows
+        .into_iter()
+        .map(|row| (row.record_id, row.name))
+        .collect())
 }
 
 /// Render chains as one line each.
@@ -297,7 +309,10 @@ mod tests {
             ],
             links: vec![fact("Migration", "Outage"), fact("Outage", "Rollback")],
         };
-        assert_eq!(chain.render(), "Migration --causes--> Outage --causes--> Rollback");
+        assert_eq!(
+            chain.render(),
+            "Migration --causes--> Outage --causes--> Rollback"
+        );
     }
 
     #[test]

@@ -163,11 +163,12 @@ impl GuardPlugin {
     pub fn new(config: GuardConfig) -> Self {
         let mut manifest = PluginManifest::new(Self::ID, "0.1.0");
         manifest.category = Some(PluginCategory::new("governance", "guard"));
-        manifest.capabilities.extend([
-            "guard.repeat_tool".to_string(),
-            "guard.timeout".to_string(),
-        ]);
-        manifest.requested_permissions.insert("services.register".into());
+        manifest
+            .capabilities
+            .extend(["guard.repeat_tool".to_string(), "guard.timeout".to_string()]);
+        manifest
+            .requested_permissions
+            .insert("services.register".into());
         Self { manifest, config }
     }
 }
@@ -221,9 +222,18 @@ mod tests {
     #[test]
     fn changed_arguments_do_not_count_as_repeats() {
         let policy = GuardPolicy::new(GuardConfig::default());
-        assert_eq!(policy.observe("read", &json!({"path": "a"})), GuardDecision::Allow);
-        assert_eq!(policy.observe("read", &json!({"path": "b"})), GuardDecision::Allow);
-        assert_eq!(policy.observe("read", &json!({"path": "c"})), GuardDecision::Allow);
+        assert_eq!(
+            policy.observe("read", &json!({"path": "a"})),
+            GuardDecision::Allow
+        );
+        assert_eq!(
+            policy.observe("read", &json!({"path": "b"})),
+            GuardDecision::Allow
+        );
+        assert_eq!(
+            policy.observe("read", &json!({"path": "c"})),
+            GuardDecision::Allow
+        );
     }
 
     #[test]

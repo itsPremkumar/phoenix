@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::cognition_engine::repo::CognitionRepo;
-use crate::cognition_engine::types::{CommunityRecord, CognitionResult, GraphSnapshot, OwnerScope};
+use crate::cognition_engine::types::{CognitionResult, CommunityRecord, GraphSnapshot, OwnerScope};
 
 /// The knobs of one detection run.
 #[derive(Debug, Clone)]
@@ -48,10 +48,7 @@ impl Default for CommunityConfig {
 /// stops when a full pass changes nothing or at `max_iterations`. Returns the
 /// communities with at least `min_size` members, members sorted lexicographically,
 /// the largest communities first.
-pub fn label_propagation(
-    snapshot: &GraphSnapshot,
-    config: &CommunityConfig,
-) -> Vec<Vec<String>> {
+pub fn label_propagation(snapshot: &GraphSnapshot, config: &CommunityConfig) -> Vec<Vec<String>> {
     if snapshot.nodes.is_empty() {
         return Vec::new();
     }
@@ -64,10 +61,8 @@ pub fn label_propagation(
     // The undirected view: association, like acquaintance, is mutual.
     let mut adjacency: Vec<Vec<usize>> = vec![Vec::new(); snapshot.nodes.len()];
     for edge in &snapshot.edges {
-        let (Some(&from), Some(&to)) = (
-            index.get(edge.from.as_str()),
-            index.get(edge.to.as_str()),
-        ) else {
+        let (Some(&from), Some(&to)) = (index.get(edge.from.as_str()), index.get(edge.to.as_str()))
+        else {
             continue;
         };
         if from == to {
@@ -77,11 +72,7 @@ pub fn label_propagation(
         adjacency[to].push(from);
     }
 
-    let mut labels: Vec<String> = snapshot
-        .nodes
-        .iter()
-        .map(|node| node.id.clone())
-        .collect();
+    let mut labels: Vec<String> = snapshot.nodes.iter().map(|node| node.id.clone()).collect();
     for _ in 0..config.max_iterations {
         let mut changed = false;
         for node in 0..snapshot.nodes.len() {
@@ -175,12 +166,7 @@ pub async fn detect_and_store(
                 label = names.get(member.as_str()).map(|name| (*name).to_string());
             }
         }
-        let label = label.unwrap_or_else(|| {
-            members
-                .first()
-                .cloned()
-                .unwrap_or_default()
-        });
+        let label = label.unwrap_or_else(|| members.first().cloned().unwrap_or_default());
         let member_set: HashSet<&str> = members.iter().map(|member| member.as_str()).collect();
         let internal_edges = snapshot
             .edges

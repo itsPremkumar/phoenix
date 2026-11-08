@@ -182,10 +182,7 @@ impl CostLedger {
     /// `superagent_shadow_audit` pagination convention).
     pub async fn daily_totals(&self, day: &str) -> Result<DailyCostTotals, String> {
         let (start, end) = Self::day_bounds(day)?;
-        let records = self
-            .repo
-            .cost_records_between(&start, &end, 10_000)
-            .await?;
+        let records = self.repo.cost_records_between(&start, &end, 10_000).await?;
         let mut totals = DailyCostTotals {
             day: day.to_string(),
             records: records.len(),
@@ -263,10 +260,10 @@ impl crate::engine::eval::ModelCallObserver for CostLedgerObserver {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::eval::{EvalEngine, LlmAssessor, ModelAssessorFn};
-    use crate::gate::{Admission, AdmissionRow, Basis};
     use crate::domain::model::Trigger;
     use crate::domain::policy::{AcceptMode, Policy};
+    use crate::engine::eval::{EvalEngine, LlmAssessor, ModelAssessorFn};
+    use crate::gate::{Admission, AdmissionRow, Basis};
     use phoenix_storage_surrealdb::SurrealEngine;
     use std::collections::BTreeSet;
     use std::sync::Arc;
@@ -303,7 +300,10 @@ mod tests {
             .record(sample("t1", CostRole::Worker, "assignment-1", 500))
             .await
             .expect("record");
-        assert_eq!(first.id, CostLedger::record_id("t1", CostRole::Worker, "assignment-1"));
+        assert_eq!(
+            first.id,
+            CostLedger::record_id("t1", CostRole::Worker, "assignment-1")
+        );
         assert!(!first.at.is_empty(), "the ledger stamps a timestamp");
 
         // The same logical call again: the deterministic id collides, the
@@ -313,7 +313,11 @@ mod tests {
             .await
             .expect("re-record is a no-op");
         let rows = ledger.costs_for_ticket("t1").await.expect("rows");
-        assert_eq!(rows.len(), 1, "re-recording the same call must not duplicate");
+        assert_eq!(
+            rows.len(),
+            1,
+            "re-recording the same call must not duplicate"
+        );
         assert_eq!(rows[0].cost_micros, 500);
 
         // A different role or request is a different row.
@@ -365,9 +369,8 @@ mod tests {
         let ledger = CostLedger::new(repo.clone());
 
         // A model-backed assessor: the engine observes one call per assessment.
-        let call: ModelAssessorFn = Arc::new(|_prompt| {
-            Box::pin(async { Ok("ci-fix".to_string()) })
-        });
+        let call: ModelAssessorFn =
+            Arc::new(|_prompt| Box::pin(async { Ok("ci-fix".to_string()) }));
         let engine = EvalEngine::new(Arc::new(LlmAssessor::new(call)))
             .with_model_call_observer(Arc::new(CostLedgerObserver::new(repo.clone())));
 
@@ -409,7 +412,10 @@ mod tests {
             )
             .await
             .expect("evaluates");
-        assert!(matches!(outcome, crate::engine::eval::EvalOutcome::Accept(_)));
+        assert!(matches!(
+            outcome,
+            crate::engine::eval::EvalOutcome::Accept(_)
+        ));
 
         // One turn-level cost row for the assessor call (usage seam: tokens
         // are zero until the model layer reports them).

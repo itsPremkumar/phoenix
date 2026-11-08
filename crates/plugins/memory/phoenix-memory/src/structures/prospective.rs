@@ -22,8 +22,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle_jobs::{
-    is_valid_at, job_request, storage_error, JobResult, MemoryRecord, Substrate,
-    SubstrateCategory, SubstratePillar, states,
+    is_valid_at, job_request, states, storage_error, JobResult, MemoryRecord, Substrate,
+    SubstrateCategory, SubstratePillar,
 };
 
 /// The `source_kind` stamp every intention carries.
@@ -160,7 +160,9 @@ impl ProspectiveMemory {
             TriggerWhen::Cron { cron, .. } => cron.trim().is_empty(),
             TriggerWhen::EventMatch { event_match, .. } => is_empty_object(event_match),
             TriggerWhen::Threshold { threshold, .. } => is_empty_object(threshold),
-            TriggerWhen::AfterMilestone { after_milestone, .. } => after_milestone.trim().is_empty(),
+            TriggerWhen::AfterMilestone {
+                after_milestone, ..
+            } => after_milestone.trim().is_empty(),
         };
         if empty_payload {
             return Err(storage_error(
@@ -250,8 +252,8 @@ fn is_actionable_intention(record: &MemoryRecord, now: &str) -> bool {
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
     use serde_json::json;
 
     fn setup() -> (Substrate, Arc<MockSubstrate>) {
@@ -340,7 +342,10 @@ mod tests {
         assert!(matches!(parsed_at, TriggerWhen::At { .. }));
         let parsed_milestone: TriggerWhen =
             serde_json::from_value(json!({"after_milestone": "m1"})).unwrap();
-        assert!(matches!(parsed_milestone, TriggerWhen::AfterMilestone { .. }));
+        assert!(matches!(
+            parsed_milestone,
+            TriggerWhen::AfterMilestone { .. }
+        ));
     }
 
     #[tokio::test]
@@ -429,7 +434,10 @@ mod tests {
         prospective.complete(&id).await.unwrap();
         {
             let state = mock.lock();
-            assert!(state.calls.iter().any(|call| *call == format!("intention_done:{id}")));
+            assert!(state
+                .calls
+                .iter()
+                .any(|call| *call == format!("intention_done:{id}")));
             assert_eq!(state.state_of(&id).as_deref(), Some("done"));
         }
 

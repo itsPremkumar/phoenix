@@ -196,11 +196,7 @@ impl CompanyWorkspace {
                 .cloned()
                 .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?,
             rooms: state.rooms.get(company_id).cloned().unwrap_or_default(),
-            policy: state
-                .policies
-                .get(company_id)
-                .cloned()
-                .unwrap_or_default(),
+            policy: state.policies.get(company_id).cloned().unwrap_or_default(),
             rules: state
                 .automation
                 .get(company_id)
@@ -301,11 +297,7 @@ impl CompanyWorkspace {
             return Ok(0);
         };
         let mut loaded = 0usize;
-        for id in raw
-            .lines()
-            .map(str::trim)
-            .filter(|line| !line.is_empty())
-        {
+        for id in raw.lines().map(str::trim).filter(|line| !line.is_empty()) {
             let Some(text) = store
                 .get(&format!("{SNAPSHOT_PREFIX}{id}"))
                 .await
@@ -384,11 +376,7 @@ fn snapshot_from_state(
             .cloned()
             .ok_or_else(|| WorkspaceError::UnknownCompany(company_id.to_string()))?,
         rooms: state.rooms.get(company_id).cloned().unwrap_or_default(),
-        policy: state
-            .policies
-            .get(company_id)
-            .cloned()
-            .unwrap_or_default(),
+        policy: state.policies.get(company_id).cloned().unwrap_or_default(),
         rules: state
             .automation
             .get(company_id)
@@ -399,7 +387,11 @@ fn snapshot_from_state(
     })
 }
 
-async fn put_with_retry(store: &Arc<dyn SnapshotStore>, key: &str, value: &str) -> Result<(), String> {
+async fn put_with_retry(
+    store: &Arc<dyn SnapshotStore>,
+    key: &str,
+    value: &str,
+) -> Result<(), String> {
     const RETRY_DELAYS_MS: [u64; 3] = [10, 25, 50];
     for attempt in 0..=RETRY_DELAYS_MS.len() {
         match store.put(key, value).await {

@@ -938,13 +938,26 @@ impl SessionManager {
     }
 
     pub fn snapshots(&self) -> Vec<SessionSnapshot> {
-        let sessions: Vec<_> = self.store.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
-            .sessions.values().cloned().collect();
-        let mut snapshots: Vec<_> = sessions.into_iter().map(|session| {
-            session.process.refresh_exit(&session.state);
-            let exit = session.state.exit_info();
-            SessionSnapshot { session_id: session.id, running: exit.is_none(), exit_code: exit.and_then(|exit| exit.code) }
-        }).collect();
+        let sessions: Vec<_> = self
+            .store
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .sessions
+            .values()
+            .cloned()
+            .collect();
+        let mut snapshots: Vec<_> = sessions
+            .into_iter()
+            .map(|session| {
+                session.process.refresh_exit(&session.state);
+                let exit = session.state.exit_info();
+                SessionSnapshot {
+                    session_id: session.id,
+                    running: exit.is_none(),
+                    exit_code: exit.and_then(|exit| exit.code),
+                }
+            })
+            .collect();
         snapshots.sort_by_key(|snapshot| snapshot.session_id);
         snapshots
     }
@@ -969,10 +982,10 @@ impl SessionManager {
     ) -> Result<PollOutput, ExecError> {
         let session = self.spawn(request).await?;
         let yield_ms = clamp_initial_exec_yield(yield_time_ms);
-        let yield_ms = self.foreground_limit_ms.map_or(yield_ms, |limit| yield_ms.min(limit));
-        session
-            .poll("", yield_ms)
-            .await
+        let yield_ms = self
+            .foreground_limit_ms
+            .map_or(yield_ms, |limit| yield_ms.min(limit));
+        session.poll("", yield_ms).await
     }
 
     /// Start a managed command and return its session ID without waiting for initial output.
@@ -1000,10 +1013,10 @@ impl SessionManager {
     ) -> Result<PollOutput, ExecError> {
         let session = self.session(session_id)?;
         let yield_ms = clamp_write_yield(yield_time_ms, input.is_empty(), self.max_empty_yield_ms);
-        let yield_ms = self.foreground_limit_ms.map_or(yield_ms, |limit| yield_ms.min(limit));
-        session
-            .poll(input, yield_ms)
-            .await
+        let yield_ms = self
+            .foreground_limit_ms
+            .map_or(yield_ms, |limit| yield_ms.min(limit));
+        session.poll(input, yield_ms).await
     }
 
     /// Resize a PTY session's terminal. Pipe sessions return [`ExecError::NotTty`].
@@ -1289,7 +1302,10 @@ mod tests {
         let manager = SessionManager::with_foreground_budget(25);
         let process = manager.start_command(sleeper_request(20)).await.unwrap();
         let started = Instant::now();
-        let poll = manager.write_stdin(process.session_id, "", 30_000).await.unwrap();
+        let poll = manager
+            .write_stdin(process.session_id, "", 30_000)
+            .await
+            .unwrap();
         assert!(poll.running);
         assert!(started.elapsed() < Duration::from_secs(1));
         assert_eq!(clamp_write_yield(0, true, 30_000), MIN_EMPTY_YIELD_TIME_MS);
@@ -1299,9 +1315,15 @@ mod tests {
     #[tokio::test]
     async fn snapshots_observe_process_state_without_taking_output() {
         let manager = SessionManager::with_foreground_budget(100);
-        let process = manager.start_command(echo_request("snapshot-preserves-output", false)).await.unwrap();
+        let process = manager
+            .start_command(echo_request("snapshot-preserves-output", false))
+            .await
+            .unwrap();
         assert_eq!(manager.snapshots()[0].session_id, process.session_id);
-        let output = manager.write_stdin(process.session_id, "", 5_000).await.unwrap();
+        let output = manager
+            .write_stdin(process.session_id, "", 5_000)
+            .await
+            .unwrap();
         assert!(String::from_utf8_lossy(&output.output).contains("snapshot-preserves-output"));
         assert_eq!(manager.snapshots()[0].exit_code, Some(0));
     }
@@ -1314,7 +1336,10 @@ mod tests {
         let second_process = second.start_command(sleeper_request(20)).await.unwrap();
         first.terminate_all().await;
         assert!(first.is_empty());
-        assert!(second.snapshots().iter().any(|snapshot| snapshot.session_id == second_process.session_id && snapshot.running));
+        assert!(second
+            .snapshots()
+            .iter()
+            .any(|snapshot| snapshot.session_id == second_process.session_id && snapshot.running));
         assert!(second.terminate(second_process.session_id).await);
         assert!(!first.terminate(first_process.session_id).await);
     }

@@ -55,7 +55,15 @@ pub async fn run(
     let mut subjects: Vec<String> = Vec::new();
     if config.knowledge_graph {
         for (record_id, text) in episode_texts {
-            match crate::cognition_engine::graph::ingest_text(repo, owner, text, Some(record_id.clone()), llm).await {
+            match crate::cognition_engine::graph::ingest_text(
+                repo,
+                owner,
+                text,
+                Some(record_id.clone()),
+                llm,
+            )
+            .await
+            {
                 Ok(records) => {
                     report.facts_extracted += records.len();
                     for record in &records {
@@ -82,7 +90,11 @@ pub async fn run(
             .iter()
             .map(|(record_id, text)| format!("{record_id}:{}", truncate_for_rollup(text, 240)))
             .collect();
-        match crate::cognition_engine::reflection::maybe_reflect(repo, owner, config, &summaries, llm).await {
+        match crate::cognition_engine::reflection::maybe_reflect(
+            repo, owner, config, &summaries, llm,
+        )
+        .await
+        {
             Ok(Some(_)) => {
                 report.reflections += 1;
                 report.notes.push("grew one reflection".into());
@@ -94,14 +106,22 @@ pub async fn run(
 
     // 3. Communities: one label-propagation run over the current graph.
     if config.communities {
-        match crate::cognition_engine::communities::detect_and_store(repo, owner, &Default::default()).await {
+        match crate::cognition_engine::communities::detect_and_store(
+            repo,
+            owner,
+            &Default::default(),
+        )
+        .await
+        {
             Ok(communities) => {
                 report.communities = communities.len();
                 report
                     .notes
                     .push(format!("stored {} communities", communities.len()));
             }
-            Err(error) => report.notes.push(format!("community detection failed: {error}")),
+            Err(error) => report
+                .notes
+                .push(format!("community detection failed: {error}")),
         }
     }
 
@@ -122,7 +142,9 @@ pub async fn run(
                     sweep.scanned, sweep.faded, sweep.dormant, sweep.touched
                 ));
             }
-            Err(error) => report.notes.push(format!("forgetting sweep failed: {error}")),
+            Err(error) => report
+                .notes
+                .push(format!("forgetting sweep failed: {error}")),
         }
     }
 
@@ -130,11 +152,19 @@ pub async fn run(
     if config.profiles {
         let mut updated = 0;
         for subject in subjects.iter().take(MAX_PROFILE_SUBJECTS) {
-            match crate::cognition_engine::profiles::summarize(repo, owner, subject, ProfileKind::User, llm).await {
+            match crate::cognition_engine::profiles::summarize(
+                repo,
+                owner,
+                subject,
+                ProfileKind::User,
+                llm,
+            )
+            .await
+            {
                 Ok(_) => updated += 1,
-                Err(error) => report
-                    .notes
-                    .push(format!("profile distillation failed for {subject}: {error}")),
+                Err(error) => report.notes.push(format!(
+                    "profile distillation failed for {subject}: {error}"
+                )),
             }
         }
         report.profiles_updated = updated;
@@ -164,14 +194,20 @@ pub async fn run(
                         .push(format!("skills: {promoted} promoted, {retired} retired"));
                 }
             }
-            Err(error) => report.notes.push(format!("skill maintenance failed: {error}")),
+            Err(error) => report
+                .notes
+                .push(format!("skill maintenance failed: {error}")),
         }
     }
 
     // 7. The hierarchy: roll the newest episodes into one L1 window node.
     if config.hierarchy && !episode_texts.is_empty() {
         let sources: Vec<(String, String)> = episode_texts.to_vec();
-        match crate::cognition_engine::hierarchy::rollup_window(repo, owner, &sources, None, None, llm).await {
+        match crate::cognition_engine::hierarchy::rollup_window(
+            repo, owner, &sources, None, None, llm,
+        )
+        .await
+        {
             Ok(node) => {
                 report.hierarchy_nodes = 1;
                 report.notes.push(format!(
@@ -180,7 +216,9 @@ pub async fn run(
                     node.record_id
                 ));
             }
-            Err(error) => report.notes.push(format!("hierarchy rollup failed: {error}")),
+            Err(error) => report
+                .notes
+                .push(format!("hierarchy rollup failed: {error}")),
         }
     }
 

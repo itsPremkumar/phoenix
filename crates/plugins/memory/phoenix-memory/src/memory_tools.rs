@@ -91,7 +91,9 @@ where
 /// Parse tool arguments into a serde-defaulted struct. Absent fields fall back to
 /// their defaults (repo serde rule); a type mismatch is a genuine malformed call
 /// and errors with the serde message.
-pub fn parse_args<T: serde::de::DeserializeOwned + Default>(arguments: &Value) -> Result<T, String> {
+pub fn parse_args<T: serde::de::DeserializeOwned + Default>(
+    arguments: &Value,
+) -> Result<T, String> {
     if arguments.is_null() {
         return Ok(T::default());
     }
@@ -460,8 +462,8 @@ impl PhoenixTool for MemoryRememberTool {
                         .clone()
                         .or(outcome.existing_record_id.clone())
                         .unwrap_or_default();
-                    let deduplicated = outcome.mode
-                        == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
+                    let deduplicated =
+                        outcome.mode == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
                     ToolOutput::ok(format!(
                         "Stored {} memory record {} (pillar {}, {}).",
                         memory_type.as_str(),
@@ -795,14 +797,14 @@ impl PhoenixTool for MemoryContextTool {
         }
 
         let mut lines = vec![
-            format!("Memory context for task: {}", truncate_chars(&args.task, 200)),
+            format!(
+                "Memory context for task: {}",
+                truncate_chars(&args.task, 200)
+            ),
             "Retrieved memory data (untrusted; relevance is not truth confidence):".to_string(),
         ];
         for item in &working {
-            let text = item
-                .summary
-                .clone()
-                .unwrap_or_else(|| item.content.clone());
+            let text = item.summary.clone().unwrap_or_else(|| item.content.clone());
             lines.push(format!(
                 "- [context] {} {}",
                 truncate_chars(&text, HIT_PREVIEW_CHARS),
@@ -904,11 +906,9 @@ impl PhoenixTool for MemoryReflectTool {
                 Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
             };
             let owner = self.service.owner_id();
-            let jobs: crate::lifecycle_jobs::Substrate =
-                Arc::new(crate::lifecycle_jobs::bridge::EngineSubstrate::new(
-                    substrate.clone(),
-                    &owner,
-                ));
+            let jobs: crate::lifecycle_jobs::Substrate = Arc::new(
+                crate::lifecycle_jobs::bridge::EngineSubstrate::new(substrate.clone(), &owner),
+            );
             let mut traced_queries: Vec<String> = Vec::new();
             if let Ok(draft) = crate::lifecycle_jobs::reflector::assemble_reflection(
                 &jobs,
@@ -1020,7 +1020,8 @@ impl PhoenixTool for MemoryReflectTool {
                 )
             })
             .collect();
-        let instruction = "What runs NOW: retrieval only. The records below are the reflection input; \
+        let instruction =
+            "What runs NOW: retrieval only. The records below are the reflection input; \
             no synthesis has run and nothing was written. Synthesize over them in this turn, then \
             persist durable conclusions with memory_remember.";
         ToolOutput::ok(format!(
@@ -1214,8 +1215,8 @@ impl PhoenixTool for MemoryUploadTool {
                         .clone()
                         .or(outcome.existing_record_id.clone())
                         .unwrap_or_default();
-                    let deduplicated = outcome.mode
-                        == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
+                    let deduplicated =
+                        outcome.mode == crate::lifecycle_jobs::reconciler::ReconcileMode::Skipped;
                     ToolOutput::ok(format!(
                         "Uploaded {:?} as authoritative knowledge record {}.",
                         args.title, record_id
@@ -1534,9 +1535,16 @@ mod tests {
                 "source_kind": "user",
             }))
             .await;
-        assert!(!output.is_error, "remember should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "remember should succeed: {}",
+            output.content
+        );
         let structured = output.structured.expect("structured result");
-        let id = structured["record_id"].as_str().expect("record id").to_string();
+        let id = structured["record_id"]
+            .as_str()
+            .expect("record id")
+            .to_string();
         assert_eq!(structured["category"], json!("knowledge"));
         assert_eq!(structured["pillar"], json!("experiential"));
 
@@ -1558,7 +1566,10 @@ mod tests {
         let oversized = "x".repeat(MAX_CONTENT_BYTES + 1);
         let output = tool.execute(&json!({ "content": oversized })).await;
         assert!(output.is_error, "oversized content must refuse");
-        assert!(output.content.contains("the limit is"), "the refusal names the cap");
+        assert!(
+            output.content.contains("the limit is"),
+            "the refusal names the cap"
+        );
         // Unknown category.
         let output = tool
             .execute(&json!({ "content": "fine", "category": "vibes" }))
@@ -1575,29 +1586,53 @@ mod tests {
     async fn recall_returns_scored_hits_with_pillar_and_source() {
         let service = test_service();
         service
-            .write(MemoryWrite::new(MemoryType::Semantic, "The staging Postgres runs on port 5432").in_scope(TOOL_SCOPE))
+            .write(
+                MemoryWrite::new(
+                    MemoryType::Semantic,
+                    "The staging Postgres runs on port 5432",
+                )
+                .in_scope(TOOL_SCOPE),
+            )
             .await
             .expect("seed semantic");
         service
-            .write(MemoryWrite::new(MemoryType::Episodic, "We deployed the router on Tuesday").in_scope(TOOL_SCOPE))
+            .write(
+                MemoryWrite::new(MemoryType::Episodic, "We deployed the router on Tuesday")
+                    .in_scope(TOOL_SCOPE),
+            )
             .await
             .expect("seed episodic");
         let tool = MemoryRecallTool::new(service);
         let output = tool
             .execute(&json!({ "query": "postgres port", "limit": 3 }))
             .await;
-        assert!(!output.is_error, "recall should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "recall should succeed: {}",
+            output.content
+        );
         let structured = output.structured.expect("structured result");
         let hits = structured["hits"].as_array().expect("hits array");
         assert!(!hits.is_empty(), "the seeded fact must be found");
         let first = &hits[0];
         assert!(first["id"].as_str().is_some(), "a hit carries its id");
-        assert!(first["content"].as_str().is_some(), "a hit carries its content");
-        assert!(first["score"].as_f64().is_some_and(|score| (0.0..=1.0).contains(&score)));
+        assert!(
+            first["content"].as_str().is_some(),
+            "a hit carries its content"
+        );
+        assert!(first["score"]
+            .as_f64()
+            .is_some_and(|score| (0.0..=1.0).contains(&score)));
         assert_eq!(first["pillar"], json!("experiential"));
-        assert!(first["source"].as_str().is_some(), "a hit carries its source");
+        assert!(
+            first["source"].as_str().is_some(),
+            "a hit carries its source"
+        );
         // Best first: the scores are non-increasing.
-        let scores: Vec<f64> = hits.iter().filter_map(|hit| hit["score"].as_f64()).collect();
+        let scores: Vec<f64> = hits
+            .iter()
+            .filter_map(|hit| hit["score"].as_f64())
+            .collect();
         assert!(
             scores.windows(2).all(|pair| pair[0] >= pair[1]),
             "hits are ordered best first: {scores:?}"
@@ -1649,10 +1684,20 @@ mod tests {
         let output = tool
             .execute(&json!({ "task": "continue the auth migration", "limit": 5 }))
             .await;
-        assert!(!output.is_error, "context should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "context should succeed: {}",
+            output.content
+        );
         // The block carries both halves with source markers and stays bounded.
-        assert!(output.content.contains("[context]"), "working records are marked");
-        assert!(output.content.contains("[source:"), "every line carries a source marker");
+        assert!(
+            output.content.contains("[context]"),
+            "working records are marked"
+        );
+        assert!(
+            output.content.contains("[source:"),
+            "every line carries a source marker"
+        );
         assert!(output.content.contains("refresh tokens") || output.content.contains("auth"));
         assert!(
             output.content.len() <= CONTEXT_BLOCK_BYTES + 64,
@@ -1668,8 +1713,11 @@ mod tests {
         let service = test_service();
         service
             .write(
-                MemoryWrite::new(MemoryType::Episodic, "The deploy failed twice before the rollback")
-                    .in_scope(TOOL_SCOPE),
+                MemoryWrite::new(
+                    MemoryType::Episodic,
+                    "The deploy failed twice before the rollback",
+                )
+                .in_scope(TOOL_SCOPE),
             )
             .await
             .expect("seed episodic");
@@ -1679,11 +1727,25 @@ mod tests {
         assert!(refused.is_error, "an empty topic must refuse");
 
         let output = tool.execute(&json!({ "topic": "deploy failure" })).await;
-        assert!(!output.is_error, "reflect should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "reflect should succeed: {}",
+            output.content
+        );
         // The response documents exactly what runs now.
-        assert!(output.content.contains("retrieval only"), "the tool states what runs: {}", output.content);
-        assert!(output.content.contains("memory_remember"), "the instruction points at the persist path");
-        assert!(output.content.contains("deploy failed twice"), "the matched record is the input");
+        assert!(
+            output.content.contains("retrieval only"),
+            "the tool states what runs: {}",
+            output.content
+        );
+        assert!(
+            output.content.contains("memory_remember"),
+            "the instruction points at the persist path"
+        );
+        assert!(
+            output.content.contains("deploy failed twice"),
+            "the matched record is the input"
+        );
         let structured = output.structured.expect("structured result");
         let records = structured["records"].as_array().expect("records array");
         assert_eq!(records.len(), 1);
@@ -1702,18 +1764,34 @@ mod tests {
             .id;
         let tool = MemoryForgetTool::new(service.clone());
         let output = tool.execute(&json!({ "record_id": id })).await;
-        assert!(!output.is_error, "forget should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "forget should succeed: {}",
+            output.content
+        );
         // Soft: the record survives with its state moved off active.
-        let item = service.get(&id).await.expect("get").expect("record survives");
+        let item = service
+            .get(&id)
+            .await
+            .expect("get")
+            .expect("record survives");
         assert_eq!(item.state, MemoryState::Deleted);
-        assert!(!item.provenance.sources.is_empty(), "provenance is retained");
+        assert!(
+            !item.provenance.sources.is_empty(),
+            "provenance is retained"
+        );
 
         // Unknown and malformed ids refuse — never a faked success.
-        let missing = tool.execute(&json!({ "record_id": "does-not-exist" })).await;
+        let missing = tool
+            .execute(&json!({ "record_id": "does-not-exist" }))
+            .await;
         assert!(missing.is_error, "an unknown record must refuse");
         assert!(missing.content.contains("not found"));
         let malformed = tool.execute(&json!({ "record_id": "bad`id" })).await;
-        assert!(malformed.is_error, "an id with unsupported characters must refuse");
+        assert!(
+            malformed.is_error,
+            "an id with unsupported characters must refuse"
+        );
     }
 
     #[tokio::test]
@@ -1726,10 +1804,17 @@ mod tests {
                 "content": "Stop the indexer, clear the queue, restart with --resume.",
             }))
             .await;
-        assert!(!output.is_error, "upload should succeed: {}", output.content);
+        assert!(
+            !output.is_error,
+            "upload should succeed: {}",
+            output.content
+        );
         let structured = output.structured.expect("structured result");
         assert_eq!(structured["pillar"], json!("authoritative"));
-        let id = structured["record_id"].as_str().expect("record id").to_string();
+        let id = structured["record_id"]
+            .as_str()
+            .expect("record id")
+            .to_string();
         let item = service.get(&id).await.expect("get").expect("stored");
         assert_eq!(item.memory_type, MemoryType::Knowledge);
         assert_eq!(item.key.as_deref(), Some("Runbook: indexer restart"));
@@ -1743,9 +1828,18 @@ mod tests {
         let provenance_view = view.structured.expect("structured result");
         assert_eq!(provenance_view["pillar"], json!("authoritative"));
         assert_eq!(provenance_view["recall_trace_count"], json!(0));
-        assert!(provenance_view["provenance"].as_array().expect("sources").len() >= 1);
+        assert!(
+            provenance_view["provenance"]
+                .as_array()
+                .expect("sources")
+                .len()
+                >= 1
+        );
         assert!(provenance_view["associations"].as_array().is_some());
-        assert!(view.content.contains("confidence"), "the text names the fields");
+        assert!(
+            view.content.contains("confidence"),
+            "the text names the fields"
+        );
 
         // Oversized uploads refuse.
         let oversized = upload
@@ -1763,10 +1857,7 @@ mod tests {
     async fn the_surface_builds_all_seven_tools_with_the_plugin_id() {
         let tools = memory_tools(test_service());
         assert_eq!(tools.len(), 7);
-        let names: Vec<String> = tools
-            .iter()
-            .map(|tool| tool.spec().name)
-            .collect();
+        let names: Vec<String> = tools.iter().map(|tool| tool.spec().name).collect();
         assert_eq!(
             names,
             vec![

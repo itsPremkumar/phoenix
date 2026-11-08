@@ -431,9 +431,15 @@ mod tests {
     fn drop_reasons_are_restricted_to_provably_gone_channels() {
         assert!(is_valid_drop_reason("channel_gone"));
         assert!(is_valid_drop_reason("channel_ignored"));
-        assert!(!is_valid_drop_reason("source_off"), "source off means wait, never drop");
+        assert!(
+            !is_valid_drop_reason("source_off"),
+            "source off means wait, never drop"
+        );
         assert!(!is_valid_drop_reason(""));
-        assert!(!is_valid_drop_reason("CHANNEL_GONE"), "reasons are exact lowercase");
+        assert!(
+            !is_valid_drop_reason("CHANNEL_GONE"),
+            "reasons are exact lowercase"
+        );
     }
 
     #[test]
@@ -507,7 +513,10 @@ mod tests {
             .await
             .expect("second send");
         assert!(!second.created);
-        assert_eq!(second.receipt.seq, 1, "the stored seq wins over a late draft");
+        assert_eq!(
+            second.receipt.seq, 1,
+            "the stored seq wins over a late draft"
+        );
         assert_eq!(second.receipt, first.receipt);
 
         // Exactly one delivery effect exists for the receipt, keyed by its id.
@@ -560,8 +569,15 @@ mod tests {
             .claim(OUTBOX_EFFECT_KIND, 1, now_ms())
             .await
             .expect("claim rearmed effect");
-        assert_eq!(rearmed.len(), 1, "the resend must make the effect due again");
-        assert_eq!(rearmed[0].seq, effect.seq, "coalescing preserves the queue position");
+        assert_eq!(
+            rearmed.len(),
+            1,
+            "the resend must make the effect due again"
+        );
+        assert_eq!(
+            rearmed[0].seq, effect.seq,
+            "coalescing preserves the queue position"
+        );
     }
 
     #[tokio::test]
@@ -605,15 +621,25 @@ mod tests {
             .drop("r1", "source_off")
             .await
             .expect_err("a source being off must not justify a drop");
-        assert!(error.contains("drop reason"), "error names the rule: {error}");
+        assert!(
+            error.contains("drop reason"),
+            "error names the rule: {error}"
+        );
 
         assert!(outbox.drop("r1", "channel_gone").await.expect("drop"));
-        let receipt = outbox.get_receipt("r1").await.expect("read").expect("exists");
+        let receipt = outbox
+            .get_receipt("r1")
+            .await
+            .expect("read")
+            .expect("exists");
         assert_eq!(receipt.status, ReceiptStatus::Dropped);
         assert_eq!(receipt.drop_reason.as_deref(), Some("channel_gone"));
 
         // Already dropped: not pending anymore.
-        assert!(!outbox.drop("r1", "channel_ignored").await.expect("second drop"));
+        assert!(!outbox
+            .drop("r1", "channel_ignored")
+            .await
+            .expect("second drop"));
     }
 
     #[tokio::test]
@@ -622,10 +648,17 @@ mod tests {
         outbox.send(&draft("r1", 1)).await.expect("send");
 
         assert!(outbox.withdraw("r1").await.expect("withdraw"));
-        let receipt = outbox.get_receipt("r1").await.expect("read").expect("exists");
+        let receipt = outbox
+            .get_receipt("r1")
+            .await
+            .expect("read")
+            .expect("exists");
         assert_eq!(receipt.status, ReceiptStatus::Withdrawn);
         assert!(!outbox.withdraw("r1").await.expect("second withdraw"));
-        assert!(!outbox.mark_sent("r1").await.expect("mark sent"), "a withdrawn receipt is never sent");
+        assert!(
+            !outbox.mark_sent("r1").await.expect("mark sent"),
+            "a withdrawn receipt is never sent"
+        );
     }
 
     #[tokio::test]
@@ -645,9 +678,16 @@ mod tests {
         // Three failed sends make "a" stuck: it stops blocking "b" and is
         // surfaced as a health problem instead.
         for _ in 0..OUTBOX_STUCK_ATTEMPTS {
-            outbox.record_send_failure("a").await.expect("record failure");
+            outbox
+                .record_send_failure("a")
+                .await
+                .expect("record failure");
         }
-        let stuck_a = outbox.get_receipt("a").await.expect("read").expect("exists");
+        let stuck_a = outbox
+            .get_receipt("a")
+            .await
+            .expect("read")
+            .expect("exists");
         assert_eq!(stuck_a.attempts, OUTBOX_STUCK_ATTEMPTS);
 
         let head = outbox
@@ -666,7 +706,10 @@ mod tests {
 
         // Once "b" is stuck too, nothing is sendable.
         for _ in 0..OUTBOX_STUCK_ATTEMPTS {
-            outbox.record_send_failure("b").await.expect("record failure");
+            outbox
+                .record_send_failure("b")
+                .await
+                .expect("record failure");
         }
         assert!(
             outbox
@@ -680,7 +723,11 @@ mod tests {
             .stuck_receipts("t1", "github:issue/7")
             .await
             .expect("stuck receipts");
-        assert_eq!(stuck.len(), 2, "both stuck receipts are surfaced, oldest first");
+        assert_eq!(
+            stuck.len(),
+            2,
+            "both stuck receipts are surfaced, oldest first"
+        );
         assert_eq!(stuck[0].id, "a");
         assert_eq!(stuck[1].id, "b");
     }
@@ -690,8 +737,14 @@ mod tests {
         let outbox = test_outbox().await;
         outbox.send(&draft("r1", 1)).await.expect("send");
 
-        assert_eq!(outbox.record_send_failure("r1").await.expect("failure"), Some(1));
-        assert_eq!(outbox.record_send_failure("r1").await.expect("failure"), Some(2));
+        assert_eq!(
+            outbox.record_send_failure("r1").await.expect("failure"),
+            Some(1)
+        );
+        assert_eq!(
+            outbox.record_send_failure("r1").await.expect("failure"),
+            Some(2)
+        );
 
         assert!(outbox.mark_sent("r1").await.expect("mark sent"));
         assert_eq!(
@@ -702,7 +755,11 @@ mod tests {
 
         // The receipt keeps its total attempt count (the worker's diagnostics
         // and the stuck rule both read it) and its terminal status.
-        let receipt = outbox.get_receipt("r1").await.expect("read").expect("exists");
+        let receipt = outbox
+            .get_receipt("r1")
+            .await
+            .expect("read")
+            .expect("exists");
         assert_eq!(receipt.attempts, 2);
         assert_eq!(receipt.status, ReceiptStatus::Sent);
         assert_eq!(receipt.drop_reason, None);

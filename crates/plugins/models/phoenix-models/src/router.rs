@@ -118,8 +118,12 @@ impl ModelRouter {
     ) -> PResult<crate::types::ChatResponse> {
         if let Some(scope) = &self.scoped_budget {
             let mut request = request.clone();
-            if let Some(primary) = primary_model { request.model = primary.into(); }
-            return self.complete_with(&request, Some(scope.run_id.clone())).await;
+            if let Some(primary) = primary_model {
+                request.model = primary.into();
+            }
+            return self
+                .complete_with(&request, Some(scope.run_id.clone()))
+                .await;
         }
         let mut failed: Vec<String> = Vec::new();
         for route in self.auxiliary.chain_without(primary_model, &failed) {
@@ -530,7 +534,14 @@ impl ModelRouter {
                 Ok((response, trace))
             }
             Err(first_error) => {
-                if self.scoped_budget.is_some() && matches!(first_error, PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)) { return Err(first_error); }
+                if self.scoped_budget.is_some()
+                    && matches!(
+                        first_error,
+                        PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)
+                    )
+                {
+                    return Err(first_error);
+                }
                 let Some(desc) = self.registry.get(&model_id) else {
                     return Err(first_error);
                 };
@@ -654,11 +665,16 @@ impl ModelRouter {
                         None,
                     )
                     .await;
-                    if self.scoped_budget.is_some() && !scoped_budget::cost_is_free(&desc)
-                        && response.usage.input_tokens == 0 && response.usage.output_tokens == 0 {
+                    if self.scoped_budget.is_some()
+                        && !scoped_budget::cost_is_free(&desc)
+                        && response.usage.input_tokens == 0
+                        && response.usage.output_tokens == 0
+                    {
                         return Err(PhoenixError::BudgetExhausted("priced provider omitted measured token usage; further capped execution is refused".into()));
                     }
-                    for reservation in reservations { reservation.settle(&response.usage)?; }
+                    for reservation in reservations {
+                        reservation.settle(&response.usage)?;
+                    }
                     if let Some(b) = breaker {
                         b.record_success();
                     }
@@ -782,7 +798,14 @@ impl ModelRouter {
                 Ok((stream, trace))
             }
             Err(first_error) => {
-                if self.scoped_budget.is_some() && matches!(first_error, PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)) { return Err(first_error); }
+                if self.scoped_budget.is_some()
+                    && matches!(
+                        first_error,
+                        PhoenixError::BudgetExhausted(_) | PhoenixError::PermissionDenied(_)
+                    )
+                {
+                    return Err(first_error);
+                }
                 let Some(desc) = self.registry.get(&model_id) else {
                     return Err(first_error);
                 };
@@ -1026,7 +1049,12 @@ impl ModelRouter {
 
     /// Embedding vectors for the given texts using the named model id.
     pub async fn embeddings(&self, model_id: &str, texts: &[String]) -> PResult<Vec<Vec<f32>>> {
-        if self.scoped_budget.is_some() { return Err(PhoenixError::PermissionDenied("embeddings require their own accounted host capability, not a scoped chat budget".into())); }
+        if self.scoped_budget.is_some() {
+            return Err(PhoenixError::PermissionDenied(
+                "embeddings require their own accounted host capability, not a scoped chat budget"
+                    .into(),
+            ));
+        }
         let desc = self
             .registry
             .get(model_id)

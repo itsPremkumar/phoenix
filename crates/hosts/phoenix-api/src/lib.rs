@@ -2763,10 +2763,7 @@ async fn run_evals(State(state): State<AppState>) -> Json<Value> {
     }
     .ok();
     Json(phoenix_evals::live_report(
-        &catalogue,
-        &visible,
-        &deferred,
-        usage,
+        &catalogue, &visible, &deferred, usage,
     ))
 }
 
@@ -3112,7 +3109,10 @@ async fn list_usage(
                 .is_some_and(|run_id| ids.iter().any(|id| id == run_id)),
         })
         .collect();
-    Json(phoenix_models::usage_response_json(run_filter, totals, records)).into_response()
+    Json(phoenix_models::usage_response_json(
+        run_filter, totals, records,
+    ))
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -3135,9 +3135,7 @@ async fn list_routing_decisions(
         .clone()
         .unwrap_or_else(|| std::sync::Arc::new(state.store.clone()));
     match repository.list_routing_decisions(limit).await {
-        Ok(decisions) => {
-            Json(phoenix_workforce::routing_decisions_json(decisions)).into_response()
-        }
+        Ok(decisions) => Json(phoenix_workforce::routing_decisions_json(decisions)).into_response(),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, error.public_message()),
     }
 }

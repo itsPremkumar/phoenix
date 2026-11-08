@@ -333,7 +333,8 @@ impl AutomationService {
             Some(next) => job.state.next_run_at = Some(next.to_rfc3339()),
             None => {
                 job.enabled = false;
-                job.state.auto_disabled = Some(crate::automations::job::AutoDisableReason::ScheduleErrors);
+                job.state.auto_disabled =
+                    Some(crate::automations::job::AutoDisableReason::ScheduleErrors);
                 job.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             }
         }
@@ -671,7 +672,8 @@ impl AutomationService {
             && updated.enabled
         {
             updated.enabled = false;
-            updated.state.auto_disabled = Some(crate::automations::job::AutoDisableReason::ConsecutiveFailures);
+            updated.state.auto_disabled =
+                Some(crate::automations::job::AutoDisableReason::ConsecutiveFailures);
             updated.state.auto_disabled_at = Some(Utc::now().to_rfc3339());
             updated.state.next_run_at = None;
         } else if updated.enabled {
@@ -993,14 +995,12 @@ pub fn row_to_job(row: &AutomationRow) -> Result<AutomationJob> {
         delivery_url: row.delivery_url.clone(),
         owner_id: row.owner_id.clone(),
         state,
-        pacing: row
-            .pacing_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<crate::automations::job::PacingBounds>(json).ok()),
-        spec: row
-            .spec_json
-            .as_deref()
-            .and_then(|json| serde_json::from_str::<crate::automations::spec::ExecutionSpec>(json).ok()),
+        pacing: row.pacing_json.as_deref().and_then(|json| {
+            serde_json::from_str::<crate::automations::job::PacingBounds>(json).ok()
+        }),
+        spec: row.spec_json.as_deref().and_then(|json| {
+            serde_json::from_str::<crate::automations::spec::ExecutionSpec>(json).ok()
+        }),
         created_at: row.created_at.clone(),
         updated_at: row.updated_at.clone(),
     })

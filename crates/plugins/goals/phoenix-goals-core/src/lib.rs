@@ -26,9 +26,7 @@ mod tests {
     use phoenix_storage_surrealdb::SurrealRepositories;
 
     async fn in_memory_service() -> Arc<RepositoryGoalsService> {
-        let repositories = SurrealRepositories::open_in_memory("local")
-            .await
-            .unwrap();
+        let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
         let repositories = repositories.scoped_to("local");
         RepositoryGoalsService::new(
             "local",
@@ -46,10 +44,7 @@ mod tests {
         let config = BTreeMap::from([(
             GoalsPlugin::ID.to_string(),
             PluginActivation {
-                grants: BTreeSet::from([
-                    "services.register".into(),
-                    "routes.register".into(),
-                ]),
+                grants: BTreeSet::from(["services.register".into(), "routes.register".into()]),
                 ..Default::default()
             },
         )]);

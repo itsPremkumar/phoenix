@@ -2180,7 +2180,6 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         Ok(true)
     }
 
-
     async fn remember_substrate_record(
         &self,
         request: &crate::memory_substrate::RememberRequest,

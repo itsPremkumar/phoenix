@@ -23,8 +23,8 @@
 use serde::{Deserialize, Serialize};
 
 use crate::lifecycle_jobs::{
-    is_valid_at, job_request, now_rfc3339, storage_error, FactRow, FactSelector, JobResult,
-    MemoryRecord, Substrate, SubstrateCategory, SubstratePillar, states,
+    is_valid_at, job_request, now_rfc3339, states, storage_error, FactRow, FactSelector, JobResult,
+    MemoryRecord, Substrate, SubstrateCategory, SubstratePillar,
 };
 
 /// The `source_kind` stamp every temporal fact carries.
@@ -74,7 +74,11 @@ impl TemporalGraph {
         at: &str,
         confidence: Option<f64>,
     ) -> JobResult<String> {
-        for (value, label) in [(about, "about"), (predicate, "predicate"), (object, "object")] {
+        for (value, label) in [
+            (about, "about"),
+            (predicate, "predicate"),
+            (object, "object"),
+        ] {
             if value.trim().is_empty() {
                 return Err(storage_error(format!(
                     "temporal: the fact {label} must not be empty"
@@ -159,22 +163,19 @@ impl TemporalGraph {
             .map_err(|error| storage_error(format!("temporal: as-of scan: {error}")))?;
         Ok(all
             .into_iter()
-            .filter(|fact| {
-                fact.state == states::ACTIVE || fact.state == states::SUPERSEDED
-            })
-            .filter(|fact| {
-                is_valid_at(
-                    fact.valid_from.as_deref(),
-                    fact.valid_until.as_deref(),
-                    at,
-                )
-            })
+            .filter(|fact| fact.state == states::ACTIVE || fact.state == states::SUPERSEDED)
+            .filter(|fact| is_valid_at(fact.valid_from.as_deref(), fact.valid_until.as_deref(), at))
             .collect())
     }
 
     /// The currently-open facts about `about` (the graph's live view), with
     /// their full tri-temporal stamps.
-    pub async fn open_facts(&self, owner: &str, workspace: &str, about: &str) -> JobResult<Vec<FactRow>> {
+    pub async fn open_facts(
+        &self,
+        owner: &str,
+        workspace: &str,
+        about: &str,
+    ) -> JobResult<Vec<FactRow>> {
         let all = self
             .substrate
             .facts(&FactSelector {
@@ -212,8 +213,10 @@ impl TemporalGraph {
         confidence: Option<f64>,
     ) -> JobResult<String> {
         // assert_fact's supersession chain IS the replacement path.
-        self.assert_fact(owner, workspace, about, predicate, new_object, at, confidence)
-            .await
+        self.assert_fact(
+            owner, workspace, about, predicate, new_object, at, confidence,
+        )
+        .await
     }
 
     /// The instant "now" as the graph's callers usually need it.
@@ -226,8 +229,8 @@ impl TemporalGraph {
 mod tests {
     use std::sync::Arc;
 
-    use crate::lifecycle_jobs::mock::MockSubstrate;
     use super::*;
+    use crate::lifecycle_jobs::mock::MockSubstrate;
 
     fn setup() -> (Substrate, Arc<MockSubstrate>) {
         let mock = Arc::new(MockSubstrate::new());
@@ -303,9 +306,15 @@ mod tests {
         assert!(retracted);
 
         // Before the retraction instant the fact was true; after it, not.
-        let at_t1 = graph.facts_as_of("owner-a", "ws", "atlas", T1).await.unwrap();
+        let at_t1 = graph
+            .facts_as_of("owner-a", "ws", "atlas", T1)
+            .await
+            .unwrap();
         assert_eq!(at_t1.len(), 1);
-        let at_t2 = graph.facts_as_of("owner-a", "ws", "atlas", T2).await.unwrap();
+        let at_t2 = graph
+            .facts_as_of("owner-a", "ws", "atlas", T2)
+            .await
+            .unwrap();
         assert!(at_t2.is_empty());
 
         // But the row survives for audit.

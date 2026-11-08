@@ -29,8 +29,8 @@ pub mod plugins;
 pub mod policy;
 pub mod project_scope;
 pub mod prompts;
-pub mod receipts;
 pub mod realtime;
+pub mod receipts;
 pub mod replay;
 pub mod retrospective;
 pub mod router;
@@ -604,8 +604,9 @@ impl PreparedInstance {
         let cancel_watcher = cancel.clone();
         context
             .spawn_task(async move {
-                let mut interval =
-                    tokio::time::interval(std::time::Duration::from_secs(coord.pass_interval_secs()));
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(
+                    coord.pass_interval_secs(),
+                ));
                 loop {
                     tokio::select! {
                         _ = cancel.cancelled() => {

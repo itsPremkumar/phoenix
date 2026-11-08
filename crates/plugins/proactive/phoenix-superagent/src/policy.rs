@@ -1311,7 +1311,11 @@ mod tests {
         // rule deserialized from a partial object carries `Observe` (an enum
         // itself has no "missing field" representation).
         let back: Rule = serde_json::from_value(serde_json::json!({"id": "r1"})).unwrap();
-        assert_eq!(back.mode, AcceptMode::Observe, "the plan's dark-rollout default");
+        assert_eq!(
+            back.mode,
+            AcceptMode::Observe,
+            "the plan's dark-rollout default"
+        );
     }
 
     #[test]

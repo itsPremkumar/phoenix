@@ -502,7 +502,10 @@ fn blend(q: &RecallQuery, envelope: RecallEnvelope, limit: usize) -> Vec<RecallH
                 record_id: record.record_id.clone(),
                 text: record.content.clone(),
                 score,
-                source: record.source_kind.clone().unwrap_or_else(|| "unknown".into()),
+                source: record
+                    .source_kind
+                    .clone()
+                    .unwrap_or_else(|| "unknown".into()),
                 at: record.created_at.to_string(),
                 graph_context,
             })
