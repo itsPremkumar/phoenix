@@ -127,6 +127,10 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
   };
 
   const onNavigate = async () => {
+    if (props.browserActive !== true) {
+      setError("Browser control is unavailable. Enable tools.browser and the browser toolset, then restart the Gateway.");
+      return;
+    }
     if (!props.threadId) {
       setError("Open or start a chat first — the browser belongs to a conversation.");
       return;
@@ -297,19 +301,30 @@ export function SystemSection(props: { threadId: string | null; browserActive: b
           {/* Tri-state: a failed `/features` read is `null`, which must not be
           reported as "the browser capability is off" — the server never said
           that. */}
-      {props.browserActive === null ? (
-        <Badge tone="amber" title="The Gateway did not report this capability.">
-          browser capability not reported
-        </Badge>
-      ) : (
-        !props.browserActive && <Badge tone="amber">needs browser capability</Badge>
-      )}
+          {props.browserActive === null ? (
+            <Badge tone="amber" title="The Gateway did not report this capability.">
+              browser capability not reported
+            </Badge>
+          ) : (
+            !props.browserActive && <Badge tone="amber">needs browser capability</Badge>
+          )}
         </div>
         <p className="text-[11px] text-muted-foreground">Point the agent's browser tab at a page. Full remote control streams over websocket (see server docs).</p>
+        {props.browserActive === false && (
+          <p className="text-[11px] text-muted-foreground">
+            Enable <code className="font-mono">tools.browser = true</code> and include the browser toolset in the Gateway configuration, then restart the Gateway.
+          </p>
+        )}
         <Field label="Open URL in agent browser">
           <div className="flex gap-2">
             <input value={browserUrl} onChange={(e) => setBrowserUrl(e.target.value)} onKeyDown={(e) => e.key === "Enter" && onNavigate()} placeholder="https://example.com" className={`${inputCls} font-mono`} />
-            <Btn onClick={onNavigate} disabled={!browserUrl.trim()}>Open</Btn>
+            <Btn
+              onClick={onNavigate}
+              disabled={!browserUrl.trim() || !props.threadId || props.browserActive !== true}
+              title={props.browserActive === true ? undefined : "Browser control is unavailable in the active Gateway configuration."}
+            >
+              Open
+            </Btn>
           </div>
         </Field>
         {browserOut && <pre className="text-[11px] font-mono whitespace-pre-wrap max-h-48 overflow-y-auto rounded-xl bg-muted/40 p-3">{browserOut}</pre>}
