@@ -115,16 +115,6 @@ pub const EXTENDED_TOOL_INVENTORY: &[(&str, &[&str])] = &[
         ],
     ),
     (
-        "channels",
-        &[
-            "telegram_send",
-            "discord_send",
-            "slack_send",
-            "whatsapp_send",
-            "trello_send",
-        ],
-    ),
-    (
         "voice",
         &["transcribe_audio", "synthesize_speech"],
     ),
@@ -198,8 +188,8 @@ pub fn tool_access_prompt(headless: bool) -> String {
          read/write/patch, shell, find/grep, search, memory, plan, skills, the code index, the \
          capability report and the directive-file loader). You do NOT see every tool by \
          default. For anything else — the agent workspace tools, scheduled jobs, checkpoints, \
-         mixtures, deep research, image generation, document work, browsing, channel \
-         delivery, voice — call `tool_search` FIRST with a short description of what you \
+         mixtures, deep research, image generation, document work, browsing, \
+         voice — call `tool_search` FIRST with a short description of what you \
          need. It returns the tool's schema and makes it callable for the rest of the \
          session. NEVER say you can't do something before searching for the tool.\n",
     );
@@ -305,11 +295,6 @@ fn is_known_tool(name: &str) -> bool {
                 | "web_scrape"
                 | "transcribe_audio"
                 | "synthesize_speech"
-                | "telegram_send"
-                | "discord_send"
-                | "slack_send"
-                | "whatsapp_send"
-                | "trello_send"
                 | "delegate_to_"
                 | "transfer_to_"
                 | "spawn_subagent_to_"

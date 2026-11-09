@@ -611,6 +611,41 @@ impl ToolPolicyConfig {
     }
 }
 
+/// The opt-in web and browser tool specs the operator's policy enables.
+///
+/// Both families reach the network, so they are only advertised when the
+/// configuration enables them. Extracted from [`ToolRegistry::with_policy`] so the
+/// hosted-registry constructor ([`ToolRegistry::plugin_host`], the one the server
+/// composition uses) advertises the same opt-in capabilities: its execution
+/// machinery (the shared `LiveWeb` stack and the browser session config) is built
+/// from the same policy either way, so a spec advertised here is executable there.
+fn opt_in_web_and_browser_specs(config: &ToolPolicyConfig) -> Vec<ToolSpec> {
+    let mut specs = Vec::new();
+    if config.web_enabled() {
+        specs.push(crate::web::search_spec());
+        // The page reader is advertised with the search tool, because a search that
+        // cannot be followed is a list of titles.
+        specs.push(crate::web::extract_spec());
+        // The catalogue of free sources needs no network, but it is only useful to
+        // a run that has the web tools in the first place.
+        specs.push(crate::web::sources_spec());
+    }
+    if config.web.enabled && config.web.crawl_enabled {
+        specs.push(crate::web::crawl_spec());
+    }
+    if config.web.enabled && config.web.archive_enabled {
+        specs.push(crate::web::archive_spec());
+    }
+    if config.web.enabled && config.web.render_enabled {
+        specs.push(crate::web::browse_spec());
+    }
+    // The browser launches a process and reaches the network, so it is opt-in.
+    if config.browser_enabled {
+        specs.extend(browser::specs());
+    }
+    specs
+}
+
 /// Build the live web stack the web tools share.
 ///
 /// The stack is built once and shared, so the per-host politeness budget it keeps is
@@ -1321,8 +1356,12 @@ impl ToolRegistry {
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
-            artifact_repository: None,
-            file_intent_repository: None,
+            artifact_repository: config.store.as_ref().map(|store| {
+                store.clone() as Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>
+            }),
+            file_intent_repository: config.store.as_ref().map(|store| {
+                store.clone() as Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>
+            }),
             shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
                 Arc::new((**store).clone())
@@ -1360,7 +1399,11 @@ impl ToolRegistry {
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
             code_mode: config.code_mode.clone(),
-            specs: Vec::new(),
+            // The hosted registry owns no workspace built-ins (the jail-backed file
+            // and shell tools arrive as plugin tools), but the opt-in web and browser
+            // families are policy-driven specs whose execution machinery this
+            // constructor already builds from the same policy.
+            specs: opt_in_web_and_browser_specs(config),
             plugins: std::collections::HashMap::new(),
             toolsets: build_toolsets(config),
             tool_search: config.tool_search.clone(),
@@ -1581,24 +1624,7 @@ impl ToolRegistry {
         // The web tools are opt-in: they reach the network, so they are never advertised
         // unless the operator enabled them. The stack behind them is keyless, so
         // enabling it costs nothing and needs no account.
-        if config.web_enabled() {
-            specs.push(crate::web::search_spec());
-            // The page reader is advertised with the search tool, because a search that
-            // cannot be followed is a list of titles.
-            specs.push(crate::web::extract_spec());
-            // The catalogue of free sources needs no network, but it is only useful to
-            // a run that has the web tools in the first place.
-            specs.push(crate::web::sources_spec());
-        }
-        if config.web.enabled && config.web.crawl_enabled {
-            specs.push(crate::web::crawl_spec());
-        }
-        if config.web.enabled && config.web.archive_enabled {
-            specs.push(crate::web::archive_spec());
-        }
-        if config.web.enabled && config.web.render_enabled {
-            specs.push(crate::web::browse_spec());
-        }
+        specs.extend(opt_in_web_and_browser_specs(config));
         // The image generation tool is opt-in: it reaches a provider and costs money.
         if config.image_generation_enabled {
             specs.push(
@@ -1620,10 +1646,6 @@ impl ToolRegistry {
         }
         if config.stt_enabled {
             specs.push(audio::stt_spec());
-        }
-        // The browser launches a process and reaches the network, so it is opt-in.
-        if config.browser_enabled {
-            specs.extend(browser::specs());
         }
         // Desktop control moves the operator's real pointer, so it is opt-in
         // and privileged, and its actions resolve against a fresh observation.
@@ -1809,8 +1831,12 @@ impl ToolRegistry {
             claims: config.claims.clone(),
             gate: config.gate.clone(),
             store: config.store.clone(),
-            artifact_repository: None,
-            file_intent_repository: None,
+            artifact_repository: config.store.as_ref().map(|store| {
+                store.clone() as Arc<dyn phoenix_storage_surrealdb::ArtifactRepository>
+            }),
+            file_intent_repository: config.store.as_ref().map(|store| {
+                store.clone() as Arc<dyn phoenix_storage_surrealdb::FileIntentRepository>
+            }),
             shell_write_intents: std::sync::Arc::default(),
             session_search_repository: config.store.as_ref().map(|store| {
                 Arc::new((**store).clone())
@@ -5448,10 +5474,7 @@ impl ToolRegistry {
         };
         // The record is withdrawn, not erased: it stops being retrieved and its
         // provenance survives, so the forgetting is auditable.
-        match memory
-            .invalidate(&id, phoenix_memory::MemoryState::Deleted)
-            .await
-        {
+        match memory.forget_substrate_or_invalidate(&id).await {
             Ok(true) => ToolOutput::ok(format!("forgot memory {id}")),
             Ok(false) => ToolOutput::error(format!("memory {id} was not found")),
             Err(error) => ToolOutput::error(format!("cannot forget the memory: {error}")),
@@ -8821,7 +8844,7 @@ mod tests {
             phoenix_storage_surrealdb::Store::new(&dir.path().join("plugin-memory.db")).unwrap(),
         );
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
-        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             memory: Some(memory.clone()),
             ..Default::default()
@@ -8854,7 +8877,7 @@ mod tests {
             phoenix_storage_surrealdb::Store::new(&dir.path().join("disabled-memory.db")).unwrap(),
         );
         let memory = std::sync::Arc::new(phoenix_memory::MemoryService::new(store));
-        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             memory: Some(memory),
             ..Default::default()
@@ -11422,9 +11445,13 @@ mod tests {
     #[tokio::test]
     async fn an_external_plugin_tool_is_called_through_the_host() {
         let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(
+            phoenix_storage_surrealdb::Store::new(&dir.path().join("plugin-effects.db")).unwrap(),
+        );
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
             max_auto_risk: Some(RiskLevel::Privileged),
+            store: Some(store),
             external_plugins: Some(fake_plugin_host()),
             ..Default::default()
         })

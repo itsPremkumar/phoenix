@@ -1153,12 +1153,10 @@ impl PhoenixTool for MemoryReflectTool {
 /// The record is *withdrawn*, not erased: its state moves off `active` and its
 /// provenance and existence survive, exactly the substrate's `forget` semantics.
 ///
-/// **Documented drift:** the local lifecycle names this state `deleted`
-/// ([`MemoryState::Deleted`], "withdrawn at the operator's request") while the
-/// substrate spells the same act `forgotten`; when the substrate's `forget` wire
-/// path lands on the handle the tools hold, this tool re-points to it verbatim.
-/// A missing or already-withdrawn id is an explicit error — never a faked
-/// success.
+/// Every backing store reports the same lifecycle state `forgotten`: substrate
+/// hosts forget through the substrate's guarded soft-forget, and compatibility
+/// hosts land on the same state through the service's fallback patch. A missing
+/// or already-withdrawn id is an explicit error — never a faked success.
 #[derive(Clone)]
 pub struct MemoryForgetTool {
     service: MemoryService,
@@ -1205,12 +1203,7 @@ impl PhoenixTool for MemoryForgetTool {
             Ok(record_id) => record_id,
             Err(error) => return ToolOutput::error(error),
         };
-        let has_substrate = self.service.substrate().is_some();
-        let target_state = if has_substrate {
-            MemoryState::Forgotten
-        } else {
-            MemoryState::Deleted
-        };
+        let target_state = MemoryState::Forgotten;
         match self.service.forget_substrate_or_invalidate(record_id).await {
             Ok(true) => ToolOutput::ok(format!(
                 "Memory record {record_id} withdrawn (soft-forget: out of retrieval, provenance retained)."

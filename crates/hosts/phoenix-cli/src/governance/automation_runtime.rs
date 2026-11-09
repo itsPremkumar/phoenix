@@ -213,7 +213,7 @@ impl AutomationExecutor for RuntimeExecutor {
 }
 
 /// A thread identifier derived from a name, so the same automation always finds its thread.
-fn deterministic_thread_id(name: &str) -> ThreadId {
+pub(crate) fn deterministic_thread_id(name: &str) -> ThreadId {
     let mut hash: u64 = 1469598103934665603;
     for byte in name.as_bytes() {
         hash ^= u64::from(*byte);

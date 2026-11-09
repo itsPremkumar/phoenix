@@ -243,7 +243,9 @@ fn default_summarize_turns() -> usize {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct InvalidateRecord {
-    /// `superseded`, `refuted`, `expired` or `deleted`.
+    /// `superseded`, `refuted`, `expired` or `forgotten`. The legacy
+    /// `deleted` spelling of the same withdrawal act is accepted as an
+    /// alias and lands in the canonical `forgotten` state.
     pub state: String,
 }
 
@@ -420,7 +422,11 @@ async fn forget_record(
     }
 }
 
-/// Mark one record as superseded, refuted, expired or deleted.
+/// Mark one record as superseded, refuted, expired or forgotten.
+///
+/// The legacy `deleted` request value is an alias for the same withdrawal act;
+/// the canonical `memory_item` schema has no `deleted` state, so it lands as
+/// `forgotten` and the response reports that effective state.
 async fn invalidate_record(
     ScopedAppState(state): ScopedAppState,
     Path(record_id): Path<String>,
@@ -431,12 +437,22 @@ async fn invalidate_record(
         None => {
             return api_error(
                 StatusCode::BAD_REQUEST,
-                "`state` must be one of active, superseded, refuted, expired or deleted",
+                "`state` must be one of active, superseded, refuted, expired, forgotten or deleted",
             );
         }
     };
-    match state.memory.invalidate(&record_id, target).await {
-        Ok(true) => Json(json!({"invalidated": record_id, "state": body.state})).into_response(),
+    // Withdrawal is one canonical act: the legacy `deleted` spelling writes the
+    // schema-valid `forgotten` state, and the response reports what was stored.
+    let effective = match target {
+        phoenix_memory::MemoryState::Deleted => phoenix_memory::MemoryState::Forgotten,
+        other => other,
+    };
+    match state.memory.invalidate(&record_id, effective).await {
+        Ok(true) => Json(json!({
+            "invalidated": record_id,
+            "state": effective.as_str(),
+        }))
+        .into_response(),
         Ok(false) => api_error(StatusCode::NOT_FOUND, "memory not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.public_message()),
     }

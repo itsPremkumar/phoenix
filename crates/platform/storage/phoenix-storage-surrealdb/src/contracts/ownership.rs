@@ -6,6 +6,14 @@ use phoenix_identity::UserId;
 
 pub const LEGACY_OWNER: &str = "__legacy__";
 
+/// The ownership scope the local operator works under when no account exists
+/// (authentication disabled). The agent family's owner-scope mapping writes this
+/// value on behalf of a principal that cannot own resources, and [`Ownership`]
+/// checks must recognize the same equivalence on the read side: a resource
+/// recorded under this scope belongs to the machine's local operator and to
+/// nobody else, because only a local (non-user) principal ever maps to it.
+pub const LOCAL_OWNER_SCOPE: &str = "local-user";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OwnedResource {
     Threads,

@@ -785,6 +785,51 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         cancellation.clone(),
     );
     tracing::info!("startup checkpoint 3: automation scheduler spawned");
+    // Durable `[scheduler]` jobs need a ticking worker: the API and the UI can create and
+    // list them, but without this loop a created job would sit inert forever. The worker
+    // shares the API's scheduled-job repository, so a job the API created is dispatched
+    // exactly like one created before startup.
+    let scheduled_jobs_worker = {
+        let EngineRepos::Surreal(surreal_repos) = &repos;
+        let scheduler_config = phoenix_scheduler::SchedulerConfig {
+            max_parallel_jobs: config.scheduler.max_parallel_jobs.max(1),
+            catch_up_missed: config.scheduler.catch_up_missed,
+            catch_up_grace_seconds: config.scheduler.catch_up_grace_seconds,
+            inactivity_timeout_seconds: config.scheduler.inactivity_timeout_seconds,
+            tick_seconds: config.scheduler.tick_seconds.max(5),
+        };
+        let scheduler = phoenix_scheduler::Scheduler::with_repository(
+            surreal_repos.scheduled_jobs.clone(),
+            scheduler_config,
+        );
+        let agent = build_background_agent(
+            &config,
+            &store,
+            memory_repository.clone(),
+            repos.goals(),
+            repos.runs(),
+            repos.tasks(),
+            repos.tool_ledger(),
+            repos.audit(),
+            models.clone(),
+            &tools,
+        );
+        let workspace = config
+            .security
+            .workspace_roots
+            .first()
+            .map(|root| root.display().to_string());
+        spawn_scheduled_jobs_worker(
+            scheduler,
+            agent,
+            store.clone(),
+            workspace,
+            config.scheduler.inactivity_timeout_seconds,
+            config.scheduler.tick_seconds.max(5),
+            cancellation.clone(),
+        )
+    };
+    tracing::info!("startup checkpoint 4: scheduled-jobs worker spawned");
     let subagent_worker = if config.orchestrator.enable_subagents {
         let mut scheduler = phoenix_orchestrator::TaskScheduler::with_repository(
             task_repository.clone(),
@@ -1163,6 +1208,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
             tracing::error!(%error, "automation scheduler task panicked");
         }
     }
+    if let Some(worker) = scheduled_jobs_worker {
+        if let Err(error) = worker.await {
+            tracing::error!(%error, "scheduled-jobs worker task panicked");
+        }
+    }
     if let Some(worker) = task_lease_recovery_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "task lease recovery worker panicked");
@@ -1235,6 +1285,42 @@ pub fn build_automation_service_with_repositories(
 }
 
 #[allow(clippy::too_many_arguments)]
+/// Build the background-work agent over the server's repositories.
+///
+/// The automation executor and the scheduled-jobs worker share one construction: a real
+/// [`phoenix_agent::AgentRunner`] with the same durable repositories the chat surface uses,
+/// so unattended turns are persisted, budgeted and audited exactly like attended ones.
+fn build_background_agent(
+    config: &Config,
+    store: &phoenix_storage_surrealdb::Store,
+    memory_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository>,
+    goal_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::GoalRepository>,
+    run_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::RunRepository>,
+    task_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::TaskRepository>,
+    tool_ledger_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::ToolLedgerRepository>,
+    audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
+    models: phoenix_models::ModelRouter,
+    tools: &phoenix_tools::ToolRegistry,
+) -> phoenix_agent::AgentRunner {
+    let mut agent =
+        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
+            .with_memory_repository(memory_repository)
+            .with_goal_repository(goal_repository)
+            .with_run_repository(run_repository)
+            .with_task_repository(task_repository)
+            .with_tool_ledger_repository(tool_ledger_repository);
+    // Standard server composition injects the selected audit backend through the lifecycle
+    // host. Retain this repository adapter for compatibility callers that build the agent
+    // without a plugin-composed audit recorder.
+    if tools
+        .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
+        .is_none()
+    {
+        agent = agent.with_audit_repository(audit_repository);
+    }
+    agent
+}
+
 fn build_automation_executor_with_repositories(
     config: &Config,
     store: phoenix_storage_surrealdb::Store,
@@ -1247,22 +1333,18 @@ fn build_automation_executor_with_repositories(
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
 ) -> std::sync::Arc<dyn phoenix_automations::AutomationExecutor> {
-    let mut agent =
-        phoenix_agent::AgentRunner::new(store.clone(), config.clone(), models, tools.clone())
-            .with_memory_repository(memory_repository)
-            .with_goal_repository(goal_repository)
-            .with_run_repository(run_repository)
-            .with_task_repository(task_repository)
-            .with_tool_ledger_repository(tool_ledger_repository);
-    // Standard server composition injects the selected audit backend through the lifecycle
-    // host. Retain this repository adapter for compatibility callers that build the automation
-    // executor without a plugin-composed audit recorder.
-    if tools
-        .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
-        .is_none()
-    {
-        agent = agent.with_audit_repository(audit_repository);
-    }
+    let agent = build_background_agent(
+        config,
+        &store,
+        memory_repository,
+        goal_repository,
+        run_repository,
+        task_repository,
+        tool_ledger_repository,
+        audit_repository,
+        models,
+        &tools,
+    );
     let workspace = config
         .security
         .workspace_roots
@@ -1364,6 +1446,179 @@ fn spawn_automation_scheduler(
             })
         },
     ))
+}
+
+/// The bounded output a scheduled job records on its run history.
+const SCHEDULED_JOB_DETAIL_BYTES: usize = 2_000;
+
+/// Spawn the durable scheduled-jobs worker.
+///
+/// The `[scheduler]` jobs are durable rows with fenced, at-most-once occurrences:
+/// `claim_due` advances the job and stamps the occurrence before the worker sees it, so a
+/// second tick never dispatches the same instant twice, and an occurrence that came due
+/// while the service was down is reported by the claim rather than backfilled. Each claimed
+/// prompt runs as a real agent turn through the same [`phoenix_agent::AgentRunner`] the
+/// chat surface uses — persisted, budgeted and audited — in a thread derived from the job
+/// id, so runs never contaminate each other and the history still accumulates per job.
+/// The outcome, with bounded output text, is recorded on the job's run history.
+fn spawn_scheduled_jobs_worker(
+    scheduler: phoenix_scheduler::Scheduler,
+    agent: phoenix_agent::AgentRunner,
+    store: phoenix_storage_surrealdb::Store,
+    workspace: Option<String>,
+    timeout_seconds: i64,
+    tick_seconds: u64,
+    shutdown: tokio_util::sync::CancellationToken,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let tick_seconds = tick_seconds.clamp(1, 3600);
+    // Zero means no limit in the config; an unattended turn still needs a bound, so an
+    // unset timeout falls back to the automation executor's cap.
+    let timeout = if timeout_seconds > 0 {
+        Duration::from_secs(timeout_seconds as u64)
+    } else {
+        Duration::from_secs(1800)
+    };
+    Some(spawn_supervised(
+        "scheduled-jobs-worker",
+        shutdown.clone(),
+        move || {
+            let scheduler = scheduler.clone();
+            let agent = agent.clone();
+            let store = store.clone();
+            let workspace = workspace.clone();
+            let shutdown = shutdown.clone();
+            Box::pin(async move {
+                let tick = Duration::from_secs(tick_seconds);
+                let mut ticker = tokio::time::interval(tick);
+                ticker.tick().await;
+                loop {
+                    tokio::select! {
+                        _ = shutdown.cancelled() => break,
+                        _ = ticker.tick() => {
+                            let claimed = match scheduler.claim_due(chrono::Utc::now()).await {
+                                Ok(claimed) => claimed,
+                                Err(error) => {
+                                    tracing::warn!(%error, "the scheduled-jobs worker could not claim due jobs");
+                                    continue;
+                                }
+                            };
+                            for occurrence in claimed {
+                                let job = occurrence.job;
+                                let prompt = match scheduler.build_prompt(&job).await {
+                                    Ok(prompt) => prompt,
+                                    Err(error) => {
+                                        let detail =
+                                            format!("could not build the job prompt: {error}");
+                                        tracing::warn!(job = %job.id, %error, "scheduled job prompt build failed");
+                                        let _ = scheduler
+                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
+                                            .await;
+                                        continue;
+                                    }
+                                };
+                                // The per-job thread keeps one job's history in one place.
+                                let thread_id = crate::automation_runtime::deterministic_thread_id(
+                                    &format!("scheduled-job: {}", job.id),
+                                );
+                                if let Err(error) = ensure_scheduled_thread(
+                                    &store,
+                                    thread_id,
+                                    &job.name,
+                                    workspace.as_deref(),
+                                )
+                                .await
+                                {
+                                    tracing::warn!(job = %job.id, %error, "scheduled job thread could not be created");
+                                    let _ = scheduler
+                                        .finish(&job.id, &occurrence.instant, "failed", None, Some(error.as_str()))
+                                        .await;
+                                    continue;
+                                }
+                                let turn = tokio::time::timeout(
+                                    timeout,
+                                    agent.execute_turn(thread_id, &prompt),
+                                )
+                                .await;
+                                match turn {
+                                    Ok(Ok(row)) => {
+                                        let text = serde_json::from_str::<serde_json::Value>(&row.parts)
+                                            .ok()
+                                            .and_then(|value| {
+                                                value.as_array().and_then(|parts| parts.first().cloned())
+                                                    .and_then(|part| {
+                                                        part.get("text")
+                                                            .and_then(serde_json::Value::as_str)
+                                                            .map(str::to_string)
+                                                    })
+                                            })
+                                            .unwrap_or_else(|| row.parts.clone());
+                                        let detail = bounded_text(&text, SCHEDULED_JOB_DETAIL_BYTES);
+                                        tracing::info!(job = %job.id, "a scheduled job ran");
+                                        let _ = scheduler
+                                            .finish(&job.id, &occurrence.instant, "succeeded", None, Some(detail.as_str()))
+                                            .await;
+                                    }
+                                    Ok(Err(error)) => {
+                                        let detail = format!("the agent turn failed: {error}");
+                                        tracing::warn!(job = %job.id, %error, "scheduled job agent turn failed");
+                                        let _ = scheduler
+                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
+                                            .await;
+                                    }
+                                    Err(_) => {
+                                        let detail = format!(
+                                            "the scheduled job turn timed out after {} seconds",
+                                            timeout.as_secs()
+                                        );
+                                        tracing::warn!(job = %job.id, "scheduled job turn timed out");
+                                        let _ = scheduler
+                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
+                                            .await;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            })
+        },
+    ))
+}
+
+/// Create the per-job thread a scheduled prompt runs in, when it does not exist yet.
+async fn ensure_scheduled_thread(
+    store: &phoenix_storage_surrealdb::Store,
+    thread_id: phoenix_core::ThreadId,
+    job_name: &str,
+    workspace: Option<&str>,
+) -> Result<(), String> {
+    let existing = store
+        .get_thread(thread_id)
+        .await
+        .map_err(|error| error.to_string())?;
+    if existing.is_some() {
+        return Ok(());
+    }
+    store
+        .create_thread(
+            thread_id,
+            Some(&format!("scheduled job: {job_name}")),
+            workspace,
+        )
+        .await
+        .map_err(|error| error.to_string())
+}
+
+/// Clamp text to a byte budget on a UTF-8 character boundary.
+fn bounded_text(text: &str, budget: usize) -> String {
+    if text.len() <= budget {
+        return text.to_string();
+    }
+    let mut end = budget;
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &text[..end])
 }
 
 fn deterministic_worker_thread_id(seed: &str) -> phoenix_core::ThreadId {
@@ -2340,5 +2595,117 @@ async fn build_graph_engine(
             }))
         })
         .map_err(|error| error.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod scheduled_jobs_worker_tests {
+    use super::*;
+
+    /// The worker's whole loop, without a model: a due job is claimed at most once, its
+    /// per-job thread exists, the turn attempt happens, and the run history records one
+    /// terminal outcome. The turn itself fails here (no model is configured in the test
+    /// config), which is the honest terminal state an unconfigured provider must produce.
+    #[tokio::test]
+    async fn a_due_scheduled_job_is_claimed_attempted_and_finished() {
+        let owner = "scheduled-worker-test";
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+            .await
+            .expect("SurrealDB test repositories");
+        let store = repositories.store_for_owner(owner);
+        let config = phoenix_config::Config::default();
+        let models = phoenix_models::build_router(&config, None, None).expect("model router");
+        let tools = phoenix_tools::ToolRegistry::new(&[], false, &[]).expect("tool registry");
+        let agent = build_background_agent(
+            &config,
+            &store,
+            repositories.memory.clone(),
+            repositories.goals.clone(),
+            repositories.runs.clone(),
+            repositories.tasks.clone(),
+            repositories.tool_ledger.clone(),
+            repositories.audit.clone(),
+            models,
+            &tools,
+        );
+        let scheduler_config = phoenix_scheduler::SchedulerConfig {
+            tick_seconds: 5,
+            ..Default::default()
+        };
+        let scheduler = phoenix_scheduler::Scheduler::with_repository(
+            repositories.scheduled_jobs.clone(),
+            scheduler_config,
+        );
+        let request = phoenix_scheduler::JobRequest {
+            name: "worker-loop-test".to_string(),
+            prompt: "report one line of status".to_string(),
+            // A one-shot a few seconds out: the first tick after that instant claims it,
+            // a claimed one-shot is completed, and exactly one occurrence ever fires.
+            schedule: (chrono::Utc::now() + chrono::Duration::seconds(5))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+        };
+        let job = scheduler.create_job(&request, Some(owner)).await.expect("job");
+
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let worker = spawn_scheduled_jobs_worker(
+            scheduler.clone(),
+            agent,
+            store.clone(),
+            None,
+            30,
+            1,
+            shutdown.clone(),
+        )
+        .expect("worker handle");
+
+        // Wait for the worker's first tick to claim, attempt and finish the occurrence.
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
+        let runs = loop {
+            let runs = scheduler.list_runs(&job.id, 5).await.expect("run history");
+            if runs.iter().any(|run| {
+                run.status == "succeeded" || run.status == "failed"
+            }) {
+                break runs;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the worker never finished the claimed occurrence; runs: {runs:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        };
+        shutdown.cancel();
+        let _ = worker.await;
+
+        // Exactly one terminal occurrence: the claim is at-most-once.
+        let terminal: Vec<_> = runs
+            .iter()
+            .filter(|run| run.status == "succeeded" || run.status == "failed")
+            .collect();
+        assert_eq!(terminal.len(), 1, "one claimed occurrence, one terminal run");
+        assert!(
+            terminal[0].detail.is_some(),
+            "the outcome text is recorded on the run history"
+        );
+        // The per-job thread exists, so a real turn could run and a later occurrence
+        // would find its history.
+        let thread_id = crate::automation_runtime::deterministic_thread_id(&format!(
+            "scheduled-job: {}",
+            job.id
+        ));
+        assert!(
+            store.get_thread(thread_id).await.expect("thread").is_some(),
+            "the per-job thread was created"
+        );
+        // The job advanced past the claimed instant instead of staying due.
+        let updated = scheduler.get_job(&job.id).await.expect("job").expect("job");
+        assert_ne!(
+            updated.last_status.as_deref(),
+            None,
+            "the job records its last run status"
+        );
     }
 }

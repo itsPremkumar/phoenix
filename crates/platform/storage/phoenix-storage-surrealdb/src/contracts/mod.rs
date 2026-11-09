@@ -199,7 +199,9 @@ pub use self::operations::{
     BenchmarkResultRow, CredentialRequestRow, NotificationPreferenceRow, NotificationRow,
 };
 pub use self::operations_repository::OperationsRepository;
-pub use self::ownership::{OwnedResource, Ownership, OwnershipRepository, LEGACY_OWNER};
+pub use self::ownership::{
+    OwnedResource, Ownership, OwnershipRepository, LEGACY_OWNER, LOCAL_OWNER_SCOPE,
+};
 pub use self::peer_repository::PeerRepository;
 pub use self::peers::{PeerIdentityRow, PeerInviteRow, PeerPairingRow, PeerReceiptRow};
 pub use self::proactive::*;

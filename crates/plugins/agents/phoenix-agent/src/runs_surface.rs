@@ -43,7 +43,10 @@ pub fn owner_scope_for_principal(principal: &Principal) -> String {
     if principal.can_own_resources() {
         principal.id.to_string()
     } else {
-        "local-user".to_string()
+        // The shared local-operator scope constant: the ownership checks recognize
+        // this same value on the read side, so the write scope and the check scope
+        // cannot drift apart.
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()
     }
 }
 

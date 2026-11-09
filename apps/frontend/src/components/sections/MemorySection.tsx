@@ -149,6 +149,11 @@ function MemoryRuntimeCard({ status, error }: { status: MemoryStatus | null; err
           Memory status is unavailable: {error}. Retrieval settings, scope and tier counts are
           unknown — not zero and not healthy.
         </p>
+        <p className="text-xs text-muted-foreground">
+          To enable it, set <code className="text-foreground">[memory] retrieval_enabled = true</code>{" "}
+          in <code className="text-foreground">phoenix.toml</code>, keep the <code className="text-foreground">memory</code>{" "}
+          feature reported available by <code className="text-foreground">/api/features</code>, and restart the Gateway.
+        </p>
       </div>
     );
   }

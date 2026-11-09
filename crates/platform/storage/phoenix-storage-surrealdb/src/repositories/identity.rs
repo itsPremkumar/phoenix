@@ -2,7 +2,7 @@
 
 use crate::{
     IdentityRepository, OwnedResource, Ownership, OwnershipRepository, PersonalAccessTokenRow,
-    PersonalAccessTokenSummary, SessionRow, UserRow, LEGACY_OWNER,
+    PersonalAccessTokenSummary, SessionRow, UserRow, LEGACY_OWNER, LOCAL_OWNER_SCOPE,
 };
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
@@ -510,6 +510,17 @@ impl OwnershipRepository for SurrealIdentityRepository {
             Some(owner) if principal.can_own_resources() && owner == principal.id.to_string() => {
                 Ok(Ownership::Owned)
             }
+            // The local operator (authentication disabled, no accounts) records
+            // ownership under the shared local scope rather than a principal id:
+            // `resolve_owner` writes `owner_scope_for_principal`'s value for a
+            // principal that cannot own resources. Only a local principal ever maps
+            // to that scope, so a resource recorded there belongs to the machine's
+            // operator and to no other account. Without this arm, the default
+            // local-first install answered 403 on its own threads'
+            // ownership-gated routes (browser navigation among them).
+            Some(owner) if !principal.can_own_resources() && owner == LOCAL_OWNER_SCOPE => {
+                Ok(Ownership::Owned)
+            }
             Some(_) => Ok(Ownership::Foreign),
         }
     }
@@ -629,5 +640,124 @@ fn surreal_owner_table(resource: OwnedResource) -> &'static str {
         OwnedResource::Approvals => "approval",
         OwnedResource::Automations => "automation",
         OwnedResource::Projects => "project",
+    }
+}
+
+#[cfg(test)]
+mod ownership_check_tests {
+    use super::*;
+    use crate::LOCAL_OWNER_SCOPE;
+    use phoenix_identity::{Principal, Role, UserId};
+    use std::collections::BTreeSet;
+    use std::sync::Arc;
+
+    async fn repositories() -> Arc<crate::SurrealRepositories> {
+        Arc::new(
+            crate::SurrealRepositories::open_in_memory("ownership-check-test")
+                .await
+                .expect("SurrealDB test repositories"),
+        )
+    }
+
+    fn user(email: &str) -> Principal {
+        let mut roles = BTreeSet::new();
+        roles.insert(Role::Operator);
+        Principal::user(UserId::from_uuid(uuid::Uuid::new_v4()), email, roles)
+    }
+
+    /// Derive the record id a label maps to, so setup and assertions use one key.
+    fn thread_record_id(label: &str) -> String {
+        // The same FNV-1a derivation the automation runtime uses for named threads;
+        // the uuid crate's v5 feature is not enabled here.
+        let mut hash: u64 = 1469598103934665603;
+        for byte in label.as_bytes() {
+            hash ^= u64::from(*byte);
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        let bytes = hash.to_be_bytes();
+        let mut raw = [0u8; 16];
+        raw[..8].copy_from_slice(&bytes);
+        raw[6] = (raw[6] & 0x0f) | 0x50;
+        raw[8] = (raw[8] & 0x3f) | 0x80;
+        phoenix_core::ThreadId::from_uuid(uuid::Uuid::from_bytes(raw)).to_string()
+    }
+
+    async fn thread_with_owner(
+        repos: &crate::SurrealRepositories,
+        label: &str,
+        owner: &str,
+    ) {
+        let id = thread_record_id(label).parse().expect("derived thread id");
+        repos
+            .conversations
+            .create_thread(id, Some("ownership test"), None)
+            .await
+            .expect("thread row");
+        let recorded = repos
+            .ownership
+            .set_resource_owner(OwnedResource::Threads, &thread_record_id(label), owner)
+            .await
+            .expect("owner recorded");
+        assert!(recorded, "the thread row exists, so the owner can be set");
+    }
+
+    /// The default local-first install: authentication disabled, no accounts, so the
+    /// operator's resources are recorded under the shared local scope. The operator
+    /// must read that scope back as their own; the ownership-gated routes (browser
+    /// navigation among them) answered 403 on their own threads before this
+    /// equivalence existed.
+    #[tokio::test]
+    async fn the_local_operator_owns_resources_recorded_in_the_local_scope() {
+        let repos = repositories().await;
+        let record = thread_record_id("thr_owner_local");
+        thread_with_owner(&repos, "thr_owner_local", LOCAL_OWNER_SCOPE).await;
+        for principal in [Principal::local_operator(), Principal::anonymous()] {
+            assert_eq!(
+                repos
+                    .ownership
+                    .check_ownership(OwnedResource::Threads, &record, &principal)
+                    .await
+                    .expect("ownership"),
+                Ownership::Owned
+            );
+        }
+    }
+
+    /// Isolation preserved: a signed-in user is foreign to the local operator's
+    /// workspace, owns their own record, and stays foreign to another user.
+    #[tokio::test]
+    async fn user_accounts_stay_isolated_from_the_local_scope_and_each_other() {
+        let repos = repositories().await;
+        let user_a = user("a@example.test");
+        let user_b = user("b@example.test");
+        let local_record = thread_record_id("thr_owner_local2");
+        thread_with_owner(&repos, "thr_owner_local2", LOCAL_OWNER_SCOPE).await;
+        let owned_record = thread_record_id("thr_owner_user_a");
+        thread_with_owner(&repos, "thr_owner_user_a", &user_a.id.to_string()).await;
+
+        assert_eq!(
+            repos
+                .ownership
+                .check_ownership(OwnedResource::Threads, &local_record, &user_a)
+                .await
+                .expect("ownership"),
+            Ownership::Foreign
+        );
+        assert_eq!(
+            repos
+                .ownership
+                .check_ownership(OwnedResource::Threads, &owned_record, &user_a)
+                .await
+                .expect("ownership"),
+            Ownership::Owned
+        );
+        assert_eq!(
+            repos
+                .ownership
+                .check_ownership(OwnedResource::Threads, &owned_record, &user_b)
+                .await
+                .expect("ownership"),
+            Ownership::Foreign
+        );
     }
 }

@@ -395,11 +395,24 @@ impl MemoryService {
 
     /// Soft-forget a record (`state = 'forgotten'`) in the canonical substrate or
     /// compatibility repository. Records remain available for audit and export.
+    ///
+    /// Substrate hosts forget through the substrate's guarded soft-forget, which
+    /// refuses already-forgotten records. Compatibility backends patch through the
+    /// legacy state writer, so this method mirrors the same guard itself: an
+    /// unknown or already-withdrawn id reports `false` instead of a second
+    /// success.
     pub async fn forget_substrate_or_invalidate(&self, id: &str) -> Result<bool> {
         if let Some(forgotten) = self.store.forget_substrate_record(id).await? {
             return Ok(forgotten);
         }
-        self.invalidate(id, MemoryState::Forgotten).await
+        // Compatibility fallback: only a live withdrawal counts. A record that is
+        // missing or already `forgotten` must not report a fresh success.
+        match self.get(id).await? {
+            Some(item) if item.state != MemoryState::Forgotten => {
+                self.invalidate(id, MemoryState::Forgotten).await
+            }
+            _ => Ok(false),
+        }
     }
 
     /// Replace the active working-context snapshot for one thread. The storage
