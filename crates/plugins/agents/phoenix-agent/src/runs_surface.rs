@@ -1390,17 +1390,12 @@ mod tests {
     #[tokio::test]
     async fn transient_event_read_failure_closes_with_retry_instead_of_run_error() {
         let runs = MockRunRepository::default();
-        runs.set_run(run_row("run_stream_retry", "running"));
+        let run_id = RunId::new();
+        runs.set_run(run_row(&run_id.to_string(), "running"));
         runs.fail_next_event_read();
         let repository: Arc<dyn RunRepository> = Arc::new(runs);
 
-        let response = run_events_stream_response(
-            repository,
-            RunId::from_str("run_stream_retry").unwrap(),
-            None,
-            None,
-        )
-        .await;
+        let response = run_events_stream_response(repository, run_id, None, None).await;
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), 4096).await.unwrap();
         let body = String::from_utf8(body.to_vec()).unwrap();
