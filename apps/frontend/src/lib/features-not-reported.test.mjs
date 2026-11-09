@@ -167,6 +167,9 @@ test("web research exposes search-only mode and reports disabled search honestly
   const disabled = find(await off(), "webResearch");
   assert.equal(disabled.ok, false);
   assert.match(disabled.detail, /web_search\.enabled=false/);
+  assert.match(disabled.detail, /tools\.web = true/);
+  assert.match(disabled.detail, /tools\.enabled_toolsets/);
+  assert.match(disabled.detail, /restart the Gateway/);
 });
 
 test("the probe fact is no longer coerced with Boolean(...)", () => {

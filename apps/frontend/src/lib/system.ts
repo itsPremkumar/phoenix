@@ -128,7 +128,8 @@ export async function probeAll(): Promise<Probe[]> {
       if (!feats) throw notReported("web_search.enabled and web_read.enabled");
       if (feats.webSearch === null || feats.webRead === null)
         throw notReported("web_search.enabled and web_read.enabled");
-      if (!feats.webSearch) throw new Error("web_search.enabled=false — no live web search tool on this Gateway");
+      if (!feats.webSearch)
+        throw new Error("web_search.enabled=false — set `tools.web = true`; if toolsets are restricted, include `web` in `tools.enabled_toolsets`; then restart the Gateway");
       return feats.webRead;
     }, (canRead) => canRead ? "search and page reading enabled" : "search enabled; page reading disabled"),
     runProbe("database", "History & usage", "SQL-backed runs, tokens, cost", async () => fetchConsoleStats(), (s) => `${s.runs} runs • ${s.threads} chats`),
