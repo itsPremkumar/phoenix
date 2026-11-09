@@ -252,15 +252,23 @@ pub fn report(config: &Config) -> Vec<Feature> {
     });
 
     // The web search and the image generation.
+    // `tools.web` is the current live web stack and also registers `web_search`;
+    // keep the feature report aligned with the tool policy's legacy-compatible
+    // `web.enabled || web_search` rule.
+    let web_search_enabled = config.tools.web_search || config.tools.web;
     features.push(Feature {
         name: "web_search",
-        state: if config.tools.web_search {
+        state: if web_search_enabled {
             FeatureState::Enabled
         } else {
             FeatureState::Available
         },
-        control: "tools.web_search",
-        note: format!("the {} backend", config.tools.web_search_backend),
+        control: "tools.web_search or tools.web",
+        note: if config.tools.web {
+            format!("the live web stack ({} mode)", config.tools.web_search_mode)
+        } else {
+            format!("the {} backend", config.tools.web_search_backend)
+        },
     });
     features.push(Feature {
         name: "image_generation",
@@ -499,6 +507,15 @@ mod tests {
         assert!(report(&config)
             .iter()
             .any(|feature| feature.name == "web_search" && feature.state == FeatureState::Enabled));
+        config.tools.web_search = false;
+        config.tools.web = true;
+        let web_feature = report(&config)
+            .into_iter()
+            .find(|feature| feature.name == "web_search")
+            .expect("web search feature is reported");
+        assert_eq!(web_feature.state, FeatureState::Enabled);
+        assert_eq!(web_feature.control, "tools.web_search or tools.web");
+        assert!(web_feature.note.contains("live web stack"));
         config.tools.image_generation = true;
         assert!(
             report(&config)
