@@ -359,10 +359,9 @@ fn test_tier2_tool_recall_empty_query() {
         let recall = MemoryRecallTool::new(service.clone());
 
         let out = recall.execute(&json!({ "query": "", "limit": 10 })).await;
-        // Empty query should return clean empty hits without panic
-        assert!(!out.is_error);
-        let s = out.structured.unwrap();
-        assert!(s["hits"].as_array().is_some());
+        // Empty queries are rejected at the tool boundary without panic.
+        assert!(out.is_error);
+        assert!(out.content.contains("query is required"));
     });
 }
 

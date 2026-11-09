@@ -628,10 +628,45 @@ impl PhoenixTool for MemoryRecallTool {
         let limit = clamp_limit(args.limit, DEFAULT_RECALL_LIMIT, MAX_RECALL_LIMIT);
         let query = Self::base_query(&args.query, limit, strategy);
         let recaller = MemoryServiceRecaller::new(self.service.clone());
-        let hits = match recaller.recall(&query).await {
+        let mut hits = match recaller.recall(&query).await {
             Ok(hits) => hits,
             Err(error) => return ToolOutput::error(format!("memory recall failed: {error}")),
         };
+        if hits.is_empty() {
+            // BM25 may return no result when every query term is not present in
+            // the same record (including ordinary inflection differences).
+            // Retry individual terms through the same scoped substrate strategy,
+            // then merge unique records up to the caller's limit.
+            let mut seen = std::collections::HashSet::new();
+            for term in args
+                .query
+                .split(|character: char| !character.is_alphanumeric())
+                .filter(|term| term.chars().count() >= 2)
+            {
+                let mut term_query = query.clone();
+                term_query.query_text = term.to_string();
+                term_query.query_vector.clear();
+                match recaller.recall(&term_query).await {
+                    Ok(term_hits) => {
+                        for hit in term_hits {
+                            if seen.insert(hit.record_id.clone()) {
+                                hits.push(hit);
+                                if hits.len() >= limit {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        return ToolOutput::error(format!("memory recall failed: {error}"))
+                    }
+                }
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+            hits.sort_by(|left, right| right.score.total_cmp(&left.score));
+        }
         if hits.is_empty() {
             return ToolOutput::ok(format!(
                 "No memories matched {:?}. Record what you learn with memory_remember.",
