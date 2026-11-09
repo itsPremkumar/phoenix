@@ -3,14 +3,11 @@
     Run the Phoenix runtime and the operator UI together.
 
 .DESCRIPTION
-    Starts the Rust runtime (the API) and the Next.js operator UI that talks
-    to it, and keeps them together: stopping this script stops both.
+    Starts the Rust runtime when needed and the Vite operator UI that talks
+    to it. A healthy existing local runtime is reused and left running.
 
-    The UI never addresses the runtime directly. Every `/api/*` request the
-    browser makes is answered by the relay in
-    `apps/frontend/src/app/api/[...path]/route.ts`, which forwards it to the
-    runtime and translates the contracts that differ. The relay reads
-    PHOENIX_API_URL, so the two are wired together by that one variable.
+    Vite proxies `/api/*` requests to PHOENIX_API_URL, as configured in
+    `apps/frontend/vite.config.ts`.
 
 .PARAMETER PhoenixUrl
     The runtime's base address. The default matches phoenix.toml's listener.
@@ -32,10 +29,32 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
 $frontend = Join-Path $repoRoot "apps/frontend"
 $binary = Join-Path $repoRoot "target/debug/phoenix.exe"
 if (-not (Test-Path $binary)) { $binary = Join-Path $repoRoot "target/debug/phoenix" }
+
+if ($Port -lt 1 -or $Port -gt 65535) {
+    throw "Port must be between 1 and 65535."
+}
+if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
+    throw "pnpm is required to run the frontend; install the version declared in apps/frontend/package.json."
+}
+if (-not (Test-Path (Join-Path $frontend "node_modules/.bin/vite.cmd"))) {
+    throw "Frontend dependencies are missing; run pnpm install in apps/frontend first."
+}
+
+$apiUri = [Uri]$PhoenixUrl
+$localHosts = @("localhost", "127.0.0.1", "::1")
+$isLocalApi = $localHosts -contains $apiUri.Host
+$apiPort = if ($apiUri.IsDefaultPort) { if ($apiUri.Scheme -eq "https") { 443 } else { 80 } } else { $apiUri.Port }
+
+function Get-ListenerProcessId([int]$port) {
+    $connection = Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($connection) { return [int]$connection.OwningProcess }
+    return $null
+}
 
 function Write-Step([string]$message) {
     Write-Host "==> $message" -ForegroundColor Cyan
@@ -54,38 +73,50 @@ if (-not (Test-Path $binary)) {
 
 $runtime = $null
 try {
-    Write-Step "Starting the Phoenix runtime"
-    $runtime = Start-Process -FilePath $binary `
-        -ArgumentList @("serve") `
-        -WorkingDirectory $repoRoot `
-        -PassThru `
-        -RedirectStandardOutput (Join-Path $env:TEMP "phoenix-serve.out.log") `
-        -RedirectStandardError (Join-Path $env:TEMP "phoenix-serve.err.log")
-
-    # The runtime answers /api/health once it is listening. Waiting for the
-    # answer is what makes the UI's first request land on a live server
-    # instead of on a connection that is still being accepted.
     $ready = $false
-    for ($attempt = 0; $attempt -lt 60; $attempt++) {
-        Start-Sleep -Milliseconds 500
-        if ($runtime.HasExited) { throw "The Phoenix runtime exited with code $($runtime.ExitCode). See $env:TEMP/phoenix-serve.err.log" }
+    if ($isLocalApi -and (Get-ListenerProcessId $apiPort)) {
         try {
             $health = Invoke-RestMethod -Uri "$PhoenixUrl/api/health" -TimeoutSec 2
             $ready = $true
-            Write-Step "The runtime is live: $($health.status) $($health.version)"
-            break
         } catch {
-            # Not listening yet.
+            throw "A process is listening on local API port $apiPort but did not return a healthy Phoenix response."
+        }
+    }
+
+    if (-not $ready) {
+        Write-Step "Starting the Phoenix runtime"
+        $runtime = Start-Process -FilePath $binary `
+            -ArgumentList @("serve") `
+            -WorkingDirectory $repoRoot `
+            -PassThru `
+            -WindowStyle Hidden `
+            -RedirectStandardOutput (Join-Path $env:TEMP "phoenix-serve.out.log") `
+            -RedirectStandardError (Join-Path $env:TEMP "phoenix-serve.err.log")
+
+        # The runtime answers /api/health once it is listening. Waiting for the
+        # answer is what makes the UI's first request land on a live server
+        # instead of on a connection that is still being accepted.
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+            Start-Sleep -Milliseconds 500
+            if ($runtime.HasExited) { throw "The Phoenix runtime exited with code $($runtime.ExitCode). See $env:TEMP/phoenix-serve.err.log" }
+            try {
+                $health = Invoke-RestMethod -Uri "$PhoenixUrl/api/health" -TimeoutSec 2
+                $ready = $true
+                break
+            } catch {
+                # Not listening yet.
+            }
         }
     }
     if (-not $ready) { throw "The Phoenix runtime did not answer $PhoenixUrl/api/health in 30 seconds." }
+    Write-Step "The runtime is live: $($health.status) $($health.version)"
 
     # ── The UI ─────────────────────────────────────────────────────────────
     Write-Step "Starting the operator UI on http://127.0.0.1:$Port"
     $env:PHOENIX_API_URL = $PhoenixUrl
     Push-Location $frontend
     try {
-        node node_modules/next/dist/bin/next dev -p $Port
+        pnpm exec vite --host 127.0.0.1 --port $Port --strictPort
     } finally {
         Pop-Location
     }

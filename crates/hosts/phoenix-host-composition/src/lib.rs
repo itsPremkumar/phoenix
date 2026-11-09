@@ -1822,7 +1822,7 @@ mod tests {
         let store = phoenix_storage_surrealdb::Store::new(&directory.path().join("composition.db"))
             .unwrap();
         let config = phoenix_config::Config::default();
-        let (_tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
+        let (tools, host, statuses) = build_tooling(&config, store, false).await.unwrap();
 
         // The audit recorder is required by the agent runtime and mounted by the composition
         // itself; the scheduler backs the cron job tool. Both must be live services of this
@@ -1843,5 +1843,20 @@ mod tests {
             .find(|status| status.id == phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)
             .expect("the mandatory audit plugin is part of every composition");
         assert_eq!(audit.state, phoenix_plugins::PluginState::Active);
+
+        let workspace = statuses
+            .iter()
+            .filter(|status| status.id == phoenix_company_workspace::WorkspacePlugin::ID)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            workspace.len(),
+            1,
+            "workspace has one canonical plugin owner"
+        );
+        assert_eq!(workspace[0].state, phoenix_plugins::PluginState::Active);
+        assert!(tools
+            .specs()
+            .iter()
+            .any(|tool| { tool.name == phoenix_company_workspace::WORKSPACE_TOOL }));
     }
 }

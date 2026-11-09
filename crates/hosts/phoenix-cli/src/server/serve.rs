@@ -602,21 +602,6 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         &["services.register", "routes.register"],
     )
     .await?;
-    // The multi-company workspace owns `/api/plugins/phoenix.company.workspace/v1`
-    // and the `workspace` tool. It is mounted here, next to the canonical
-    // company/kanban/projects/messages plugins it composes, so a `phoenix serve`
-    // process exposes the same company surface the composition root does instead
-    // of leaving the UI's workspace panel with a 404.
-    setup::mount_additional_plugin(
-        &mut plugin_host,
-        &mut plugin_statuses,
-        &config,
-        Arc::new(phoenix_company_workspace::WorkspacePlugin::with_store(
-            store.clone(),
-        )),
-        &["services.register", "routes.register", "tools.register"],
-    )
-    .await?;
     let tool_names = tools
         .specs()
         .into_iter()
