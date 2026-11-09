@@ -733,4 +733,39 @@ mod tests {
         assert!(output.content.contains("arXiv"));
         assert!(!output.content.contains("Wiby"));
     }
+
+    /// Explicit live acceptance check for the real tool adapter. Kept out of
+    /// ordinary CI because it depends on public Internet availability and the
+    /// upstream encyclopedia's response policy.
+    #[tokio::test]
+    #[ignore = "requires outbound Internet; run explicitly for live web acceptance"]
+    async fn live_search_tool_returns_structured_citable_results() {
+        let web = live_web(&WebStackConfig::default().to_web_options())
+            .expect("the configured live web client should initialize");
+        let output = search_tool(
+            &web,
+            &json!({
+                "query": "Rust programming language",
+                "provider": "wikipedia",
+                "limit": 3,
+                "mode": "fast"
+            }),
+        )
+        .await;
+
+        assert!(!output.is_error, "{}", output.content);
+        let structured = output.structured.expect("search results are structured");
+        let results = structured["results"]
+            .as_array()
+            .expect("results is an array");
+        assert!(!results.is_empty(), "the live search returned no citations");
+        for result in results {
+            assert!(result["title"].as_str().is_some_and(|title| !title.is_empty()));
+            assert!(result["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("https://en.wikipedia.org/wiki/")));
+            assert_eq!(result["provider"], "wikipedia");
+        }
+        assert!(output.content.contains("(via wikipedia)"));
+    }
 }
