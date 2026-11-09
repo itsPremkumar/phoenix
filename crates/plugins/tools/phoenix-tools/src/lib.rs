@@ -10796,6 +10796,50 @@ mod tests {
             .all(|spec| spec.name != "web_search"));
     }
 
+    /// Live host-level acceptance check. It exercises configuration, toolset
+    /// filtering, the registry handler, explicit approval, and the shared web
+    /// client against a public source. It stays ignored in ordinary CI because
+    /// public Internet availability is outside the test's control.
+    #[tokio::test]
+    #[ignore = "requires outbound Internet; run explicitly for live host-tool acceptance"]
+    async fn approved_registered_web_search_returns_structured_citations() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            enabled_toolsets: Some(vec!["web".into()]),
+            web: crate::web::WebStackConfig {
+                enabled: true,
+                search_providers: vec!["wikipedia".into()],
+                search_mode: "fast".into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .visible_specs()
+            .iter()
+            .any(|spec| spec.name == "web_search"));
+
+        let output = registry
+            .execute_approved(
+                "web_search",
+                &json!({"query":"Rust programming language","limit":3,"mode":"fast"}),
+            )
+            .await;
+        assert!(!output.is_error, "{}", output.content);
+        let results = structured(&output)["results"]
+            .as_array()
+            .expect("registered search returns structured citations");
+        assert!(!results.is_empty(), "the live search returned no citations");
+        for result in results {
+            assert!(result["url"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("https://en.wikipedia.org/wiki/")));
+            assert_eq!(result["provider"], "wikipedia");
+        }
+    }
+
     #[tokio::test]
     async fn deep_research_without_a_model_router_is_refused() {
         let dir = tempfile::tempdir().unwrap();
@@ -11157,7 +11201,10 @@ mod tests {
     #[tokio::test]
     async fn session_search_finds_a_past_message() {
         let dir = tempfile::tempdir().unwrap();
-        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local")
+            .await
+            .unwrap();
+        let store = repositories.store_for_owner("local");
         let thread = phoenix_core::ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         store

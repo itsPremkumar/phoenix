@@ -1683,7 +1683,6 @@ impl MemorySubstrate {
         body.insert("spatial", Value::None);
         body.insert("trigger_when", Value::None);
         body.insert("steps", Value::None);
-        body.insert("fail_count", value(row.failure_count));
         body.insert("level", Option::<i64>::None);
         body.insert("covers", Option::<String>::None);
         body.insert("embedding", Value::None);
