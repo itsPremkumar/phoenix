@@ -244,6 +244,7 @@ impl MemoryService {
         request.content = screened.content.clone();
         request.memory_type = Some(memory_type.as_str().to_string());
         request.source_span = explicit_span.or(Some(screened.content));
+        request.scope = screened.scope.clone();
         request.summary = screened.summary;
         request.tags = screened.tags;
         request.source_kind = screened.source_kind;
@@ -392,14 +393,13 @@ impl MemoryService {
         Ok(ReconcileOutcome::committed(Some(id)))
     }
 
-    /// Soft-forget a record in the canonical substrate (`state = 'forgotten'`,
-    /// `valid_until = time::now()`) when backed by SurrealDB, or mark it
-    /// `deleted` on compatibility stores.
+    /// Soft-forget a record (`state = 'forgotten'`) in the canonical substrate or
+    /// compatibility repository. Records remain available for audit and export.
     pub async fn forget_substrate_or_invalidate(&self, id: &str) -> Result<bool> {
         if let Some(forgotten) = self.store.forget_substrate_record(id).await? {
             return Ok(forgotten);
         }
-        self.invalidate(id, MemoryState::Deleted).await
+        self.invalidate(id, MemoryState::Forgotten).await
     }
 
     /// Replace the active working-context snapshot for one thread. The storage
@@ -664,7 +664,15 @@ impl MemoryService {
         let max_items = max_items.clamp(1, MAX_TREE_ITEMS);
         let rows = self
             .store
-            .search_memory("", scope, max_items.min(500))
+            .list_memory_records(
+                &phoenix_storage_surrealdb::MemoryRecordFilter {
+                    scope: scope.map(str::to_string),
+                    state: Some(MemoryState::Active.as_str().to_string()),
+                    live_only: true,
+                    ..phoenix_storage_surrealdb::MemoryRecordFilter::default()
+                },
+                max_items.min(500),
+            )
             .await?;
         let items: Vec<MemoryItem> = rows
             .into_iter()
@@ -1335,8 +1343,12 @@ impl MemoryService {
             }
         }
 
-        let index_body = index_body(&row);
-        self.store.insert_memory_record(&row, &index_body).await?;
+        if self.store.memory_substrate().is_some() {
+            self.store.insert_canonical_memory_row(&row).await?;
+        } else {
+            let index_body = index_body(&row);
+            self.store.insert_memory_record(&row, &index_body).await?;
+        }
 
         // The vector half of hybrid retrieval is best-effort: a record without an
         // embedding is still fully retrievable by keyword.
@@ -1709,6 +1721,9 @@ impl MemoryService {
 
     /// Fetch a memory by id.
     pub async fn get(&self, id: &str) -> Result<Option<MemoryItem>> {
+        if let Some(record) = self.store.get_substrate_record(id).await? {
+            return substrate_record_to_item(record).map(Some);
+        }
         self.store
             .get_memory(id)
             .await?
@@ -1727,6 +1742,16 @@ impl MemoryService {
     /// administrative reads available to explicitly privileged maintenance workflows
     /// while normal user-facing lists cannot bypass disabled memory categories.
     pub async fn list_all(&self, scope: &str, limit: usize) -> Result<Vec<MemoryItem>> {
+        if let Some(records) = self
+            .store
+            .list_substrate_records(Some(scope), Some(MemoryState::Active.as_str()), limit)
+            .await?
+        {
+            return records
+                .into_iter()
+                .map(substrate_record_to_item)
+                .collect::<Result<Vec<_>>>();
+        }
         let excluded_kinds = MemoryType::ALL
             .iter()
             .copied()
@@ -2450,6 +2475,67 @@ pub fn try_row_to_item(row: MemoryRow) -> Result<MemoryItem> {
         expires_at: row.expires_at,
         content_hash: row.content_hash,
         embedded: row.embedding.is_some(),
+    })
+}
+
+fn substrate_record_to_item(
+    record: phoenix_storage_surrealdb::memory_substrate::MemoryRecord,
+) -> Result<MemoryItem> {
+    let memory_type = MemoryType::parse(&record.memory_type).ok_or_else(|| {
+        PhoenixError::Invalid(format!(
+            "memory record `{}` has unknown type `{}`",
+            record.id, record.memory_type
+        ))
+    })?;
+    let state = MemoryState::parse(&record.state).ok_or_else(|| {
+        PhoenixError::Invalid(format!(
+            "memory record `{}` has unknown state `{}`",
+            record.id, record.state
+        ))
+    })?;
+    let provenance = if record.provenance.is_empty() {
+        record
+            .source_kind
+            .as_deref()
+            .map(ProvenanceSource::new)
+            .map(Provenance::single)
+            .unwrap_or_default()
+    } else {
+        Provenance::from_json(&serde_json::json!({ "sources": record.provenance }).to_string())
+    };
+    Ok(MemoryItem {
+        id: record.id,
+        kind: MemoryKind::parse(&record.memory_type),
+        memory_type,
+        scope: record.scope,
+        workspace: record.workspace,
+        agent_id: None,
+        key: record.key.or(record.about),
+        content: record.content,
+        summary: record.summary,
+        tags: record.tags,
+        source_kind: record.source_kind,
+        source_ref: record.source_ref,
+        confidence: unit_interval(record.confidence),
+        salience: unit_interval(record.salience),
+        importance: unit_interval(record.salience),
+        uncertainty: unit_interval(1.0 - record.confidence),
+        affect: Affect::default(),
+        state,
+        provenance,
+        valid_from: record.valid_from,
+        valid_to: record.valid_until.clone(),
+        observed_at: record.asserted_at,
+        accessed_at: None,
+        access_count: 0,
+        success_count: record.success_count,
+        failure_count: record.fail_count,
+        last_reinforced_at: None,
+        created_at: record.created_at.clone().unwrap_or_default(),
+        updated_at: record.created_at.clone().unwrap_or_default(),
+        expires_at: record.valid_until,
+        content_hash: None,
+        embedded: record.embedding.is_some(),
     })
 }
 

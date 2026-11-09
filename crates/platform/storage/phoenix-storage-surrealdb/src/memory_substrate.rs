@@ -223,6 +223,10 @@ pub struct MemoryRecord {
     /// The workspace tenancy stamp; `None` keeps the record unfiltered.
     #[serde(default)]
     pub workspace: Option<String>,
+    #[serde(default)]
+    pub scope: String,
+    #[serde(default)]
+    pub key: Option<String>,
     /// The project tenancy stamp; `None` keeps the record unfiltered.
     #[serde(default)]
     pub project: Option<String>,
@@ -258,6 +262,8 @@ pub struct MemoryRecord {
     /// The specific thing it came from.
     #[serde(default)]
     pub source_ref: Option<String>,
+    #[serde(default)]
+    pub provenance: Vec<serde_json::Value>,
     /// The verbatim episodic span.
     #[serde(default)]
     pub source_span: Option<String>,
@@ -347,6 +353,8 @@ impl Default for MemoryRecord {
             memory_type: String::new(),
             owner: String::new(),
             workspace: None,
+            scope: "global".to_string(),
+            key: None,
             project: None,
             content: String::new(),
             summary: None,
@@ -358,6 +366,9 @@ impl Default for MemoryRecord {
             salience: default_salience(),
             source_kind: None,
             source_ref: None,
+            provenance: Vec::new(),
+            state: default_state(),
+            created_at: None,
             source_span: None,
             tags: Vec::new(),
             predicate: None,
@@ -366,7 +377,6 @@ impl Default for MemoryRecord {
             valid_from: None,
             valid_until: None,
             supersedes: None,
-            state: default_state(),
             trigger_when: None,
             steps: None,
             success_count: 0,
@@ -375,7 +385,6 @@ impl Default for MemoryRecord {
             covers: None,
             spatial: None,
             embedding: None,
-            created_at: None,
         }
     }
 }
@@ -395,6 +404,9 @@ pub struct RememberRequest {
     /// The fact or experience, verbatim. Required (non-blank).
     #[serde(default)]
     pub content: String,
+    /// Legacy Phoenix scope, independent of workspace tenancy.
+    #[serde(default)]
+    pub scope: Option<String>,
     /// Optional fine-grained type from Phoenix's memory taxonomy. Older callers
     /// omit it and retain category-derived behavior.
     #[serde(default)]
@@ -489,6 +501,7 @@ impl Default for RememberRequest {
     fn default() -> Self {
         Self {
             content: String::new(),
+            scope: None,
             memory_type: None,
             pillar: default_pillar(),
             category: default_category(),
@@ -870,6 +883,9 @@ pub struct RecallQuery {
     /// The workspace whose records may be returned. Empty means unfiltered.
     #[serde(default)]
     pub workspace: String,
+    /// Optional legacy Phoenix scope. When absent, workspace is also used as scope.
+    #[serde(default)]
+    pub scope: Option<String>,
     /// The project whose records may be returned. Empty means unfiltered.
     #[serde(default)]
     pub project: String,
@@ -921,6 +937,7 @@ impl Default for RecallQuery {
         Self {
             owner: String::new(),
             workspace: String::new(),
+            scope: None,
             project: String::new(),
             query_text: String::new(),
             query_vector: Vec::new(),
@@ -1267,12 +1284,12 @@ fn record_body(
     body.insert("record_id", value(record_id));
     body.insert("memory_type", value(memory_type));
     body.insert("kind", value(kind));
-    body.insert("scope", value("global"));
+    body.insert("scope", value(req.scope.as_deref().unwrap_or("global")));
     body.insert("owner_id", value(req.owner.as_str()));
     body.insert("workspace", req.workspace.clone());
     body.insert("project", req.project.clone());
     body.insert("agent_id", optional(agent_id));
-    body.insert("key", Option::<String>::None);
+    body.insert("key", req.about.clone());
     body.insert("content", value(req.content.as_str()));
     body.insert("summary", optional(req.summary.as_deref()));
     body.insert("tags", value(req.tags.clone()));
@@ -1286,7 +1303,19 @@ fn record_body(
     body.insert("uncertainty", value((1.0 - req.confidence).clamp(0.0, 1.0)));
     body.insert("affect", affect);
     body.insert("state", value(state));
-    body.insert("provenance", value(Vec::<String>::new()));
+    let provenance: Vec<serde_json::Value> = req
+        .source_kind
+        .as_ref()
+        .map(|kind| {
+            vec![serde_json::json!({
+                "kind": kind,
+                "reference": req.source_ref,
+                "observed_at": req.asserted_at,
+                "note": serde_json::Value::Null,
+            })]
+        })
+        .unwrap_or_default();
+    body.insert("provenance", value(provenance));
     body.insert("valid_from", valid_from);
     body.insert("valid_to", Option::<Datetime>::None);
     body.insert("observed_at", Some(timestamp));
@@ -1397,10 +1426,10 @@ async fn write_record(
 /// becomes serde JSON) and then through `MemoryRecord`'s serde defaults, so
 /// pre-substrate rows decode with their columns defaulted instead of failing.
 const RECORD_PROJECTION: &str = "record_id AS id, owner_id AS owner, workspace, project, \
-     memory_type, content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
-     source_ref, source_span, tags, predicate, object, spatial, asserted_at, valid_from, \
+     memory_type, kind, scope, key, content, summary, pillar, category, about, confidence, trust, salience, source_kind, \
+     source_ref, provenance, source_span, tags, predicate, object, spatial, asserted_at, valid_from, \
      valid_until, supersedes, state, trigger_when, steps, success_count, \
-     failure_count AS fail_count, level, covers, embedding, created_at";
+     failure_count AS fail_count, level, covers, embedding, created_at, updated_at, expires_at";
 
 /// The projection the parametric registry read helpers decode onto
 /// [`ParametricRegistryRow`].
@@ -1514,11 +1543,156 @@ impl MemorySubstrate {
             category,
             &req.pillar,
             state,
-            default_memory_type(category),
+            req.memory_type
+                .as_deref()
+                .unwrap_or_else(|| default_memory_type(category)),
             None,
             None,
         )
         .await
+    }
+
+    /// Write a compatibility Phoenix row's canonical category and pillar while
+    /// retaining its stable id, scope, key, provenance and confidence fields.
+    pub async fn remember_compat_row(
+        &self,
+        owner: &str,
+        row: &crate::MemoryRow,
+    ) -> SurrealResult<()> {
+        if owner.trim().is_empty() || row.id.trim().is_empty() || row.content.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "compatibility memory write requires owner, id, and content".into(),
+            ));
+        }
+        let memory_type = row.kind.as_str();
+        let category = match memory_type {
+            "working" | "short_term" | "sensory" => "context",
+            "episodic" | "conversational" | "temporal" | "event" => "episodic",
+            "procedural" => "procedural",
+            "prospective" | "goal" | "task" => "instructions",
+            "summary" => "summary",
+            _ => "knowledge",
+        };
+        let pillar = if row
+            .tags
+            .split(',')
+            .any(|tag| tag.trim() == "pillar:authoritative")
+        {
+            "authoritative"
+        } else {
+            "experiential"
+        };
+        let provenance: Vec<serde_json::Value> = match row.provenance.as_deref() {
+            Some(raw) => serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .and_then(|value| value.get("sources").cloned().or(Some(value)))
+                .and_then(|value| serde_json::from_value(value).ok())
+                .unwrap_or_default(),
+            None => row
+                .source_kind
+                .as_ref()
+                .map(|kind| vec![serde_json::json!({"kind":kind})])
+                .unwrap_or_default(),
+        };
+        let mut body = Object::new();
+        body.insert("record_id", value(row.id.as_str()));
+        body.insert("memory_type", value(memory_type));
+        body.insert("kind", value(memory_type));
+        body.insert("scope", value(row.scope.as_str()));
+        body.insert("owner_id", value(owner));
+        body.insert("workspace", row.workspace.clone());
+        body.insert("project", Option::<String>::None);
+        body.insert("agent_id", optional(row.agent_id.as_deref()));
+        body.insert("key", row.memory_key.clone());
+        body.insert("content", value(row.content.as_str()));
+        body.insert("summary", row.summary.clone());
+        body.insert(
+            "tags",
+            value(
+                row.tags
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect::<Vec<_>>(),
+            ),
+        );
+        body.insert("source_kind", row.source_kind.clone());
+        body.insert("source_ref", row.source_ref.clone());
+        body.insert("confidence", value(row.confidence));
+        body.insert("salience", value(row.salience));
+        body.insert("importance", value(row.importance));
+        body.insert("uncertainty", value(row.uncertainty));
+        let mut affect = Object::new();
+        affect.insert("valence", row.affect_valence);
+        affect.insert("arousal", row.affect_arousal);
+        affect.insert("label", "neutral");
+        body.insert("affect", affect);
+        body.insert("state", value(row.state.as_deref().unwrap_or("active")));
+        body.insert("provenance", value(provenance));
+        body.insert(
+            "valid_from",
+            row.valid_from.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert(
+            "valid_to",
+            row.valid_to.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert(
+            "observed_at",
+            row.observed_at.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert(
+            "accessed_at",
+            row.accessed_at.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert("access_count", value(row.access_count));
+        body.insert("success_count", value(row.success_count));
+        body.insert("failure_count", value(row.failure_count));
+        body.insert(
+            "last_reinforced_at",
+            row.last_reinforced_at
+                .as_deref()
+                .map(parse_datetime)
+                .transpose()?,
+        );
+        body.insert("created_at", value(parse_datetime(&row.created_at)?));
+        body.insert("updated_at", value(parse_datetime(&row.updated_at)?));
+        body.insert(
+            "expires_at",
+            row.expires_at.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert("content_hash", row.content_hash.clone());
+        body.insert("superseded_by", row.superseded_by.clone());
+        body.insert("metadata", Option::<Object>::None);
+        body.insert("pillar", value(pillar));
+        body.insert("category", value(category));
+        body.insert("trust", value(row.confidence));
+        body.insert(
+            "asserted_at",
+            row.observed_at.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert(
+            "valid_until",
+            row.valid_to.as_deref().map(parse_datetime).transpose()?,
+        );
+        body.insert("supersedes", Option::<RecordId>::None);
+        body.insert("source_span", value(row.content.as_str()));
+        body.insert("predicate", Option::<String>::None);
+        body.insert("object", Option::<String>::None);
+        body.insert("spatial", Value::None);
+        body.insert("trigger_when", Value::None);
+        body.insert("steps", Value::None);
+        body.insert("fail_count", value(row.failure_count));
+        body.insert("level", Option::<i64>::None);
+        body.insert("covers", Option::<String>::None);
+        body.insert("embedding", Value::None);
+        self.engine
+            .execute_with(
+                "UPSERT $id CONTENT $record;",
+                vec![("id", value(memory_id(&row.id))), ("record", value(body))],
+            )
+            .await
     }
 
     /// Replace the active working-context snapshot for one owner and thread.
@@ -2567,8 +2741,13 @@ impl MemorySubstrate {
         } else {
             "state = 'active' AND (category IS NONE OR category != 'uncertainty')"
         };
+        let scope_filter = if query.scope.as_deref().is_some_and(|v| !v.trim().is_empty()) {
+            "AND scope = $scope"
+        } else {
+            ""
+        };
         let filters = format!(
-            "owner_id = $owner AND {state_filter} \
+            "owner_id = $owner AND {state_filter} {scope_filter} \
              AND ($workspace = NONE OR workspace = $workspace) \
              AND ($project = NONE OR project = $project) \
              AND ($category = NONE OR category = $category) \
@@ -2660,6 +2839,10 @@ impl MemorySubstrate {
                 &statement,
                 vec![
                     ("owner", value(query.owner.as_str())),
+                    (
+                        "scope",
+                        optional(query.scope.as_deref().filter(|v| !v.trim().is_empty())),
+                    ),
                     ("workspace", optional(non_empty(&query.workspace))),
                     ("project", optional(non_empty(&query.project))),
                     (
@@ -3110,6 +3293,11 @@ impl MemorySubstrate {
         owner: &str,
         record_id: &str,
     ) -> SurrealResult<Option<MemoryRecord>> {
+        if owner.trim().is_empty() || record_id.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "memory read requires a non-blank owner and record id".into(),
+            ));
+        }
         let statement = format!("SELECT {RECORD_PROJECTION} FROM $id WHERE owner_id = $owner;");
         let probed: Vec<serde_json::Value> = self
             .engine
@@ -3175,6 +3363,11 @@ impl MemorySubstrate {
         about: Option<&str>,
         limit: usize,
     ) -> SurrealResult<Vec<MemoryRecord>> {
+        if owner.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "memory read requires a non-blank owner".into(),
+            ));
+        }
         let mut filters = String::from("owner_id = $owner");
         if !workspace.trim().is_empty() {
             filters.push_str(" AND workspace = $workspace");
@@ -3212,6 +3405,56 @@ impl MemorySubstrate {
                     ("state", value(state.unwrap_or(""))),
                     ("about", value(about.unwrap_or(""))),
                     ("limit", value(limit.clamp(1, SCAN_LIMIT as usize) as i64)),
+                ],
+            )
+            .await?;
+        probed.into_iter().map(decode_record).collect()
+    }
+
+    /// List canonical records for a service read using optional workspace and state filters.
+    pub async fn list_records_for_service(
+        &self,
+        owner: &str,
+        workspace: Option<&str>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> SurrealResult<Vec<MemoryRecord>> {
+        if owner.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "memory read requires a non-blank owner".into(),
+            ));
+        }
+        if owner.trim().is_empty() {
+            return Err(SurrealError::Record(
+                "memory read requires a non-blank owner".into(),
+            ));
+        }
+        let mut filters = String::from("owner_id = $owner");
+        if workspace.is_some_and(|value| !value.trim().is_empty()) {
+            filters.push_str(" AND workspace = $workspace");
+        }
+        if state.is_some_and(|value| !value.trim().is_empty()) {
+            filters.push_str(" AND state = $state");
+        }
+        let statement = format!(
+            "SELECT {RECORD_PROJECTION} FROM memory_item WHERE {filters} \
+             ORDER BY updated_at DESC LIMIT $limit;"
+        );
+        let probed: Vec<serde_json::Value> = self
+            .engine
+            .query_with(
+                &statement,
+                vec![
+                    ("owner", value(owner)),
+                    (
+                        "workspace",
+                        optional(workspace.filter(|value| !value.trim().is_empty())),
+                    ),
+                    (
+                        "state",
+                        optional(state.filter(|value| !value.trim().is_empty())),
+                    ),
+                    ("limit", value(limit.clamp(1, 2_000) as i64)),
                 ],
             )
             .await?;

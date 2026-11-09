@@ -41,6 +41,9 @@ macro_rules! memory_contract {
                     "this memory repository does not provide the canonical substrate writer".into(),
                 ))
             }
+            async fn insert_canonical_memory_row(&self, row: &MemoryRow) -> Result<()> {
+                self.insert_memory_record(row, "").await
+            }
             /// Soft-forget one record in the canonical substrate (`state =
             /// 'forgotten'`, `valid_until = time::now()`) under this
             /// repository's bound owner. Returns `Ok(None)` when the backend
@@ -77,6 +80,12 @@ macro_rules! memory_contract {
             ) -> Result<Option<Vec<crate::memory_substrate::RecallHit>>> {
                 Ok(None)
             }
+            async fn get_substrate_record(
+                &self, record_id: &str,
+            ) -> Result<Option<crate::memory_substrate::MemoryRecord>> { Ok(None) }
+            async fn list_substrate_records(
+                &self, workspace: Option<&str>, state: Option<&str>, limit: usize,
+            ) -> Result<Option<Vec<crate::memory_substrate::MemoryRecord>>> { Ok(None) }
             fn has_native_memory_recall(&self) -> bool { false }
             async fn native_memory_recall(
                 &self, query: &str, scope: Option<&str>, embedding: Option<&[f32]>, candidate_limit: usize,

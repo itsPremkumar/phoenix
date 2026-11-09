@@ -943,6 +943,7 @@ pub mod bridge {
         fn to_engine(req: &RememberRequest) -> EngineRequest {
             EngineRequest {
                 owner: req.owner_id.clone(),
+                scope: None,
                 workspace: req.workspace.clone(),
                 project: req.project.clone(),
                 content: req.content.clone(),

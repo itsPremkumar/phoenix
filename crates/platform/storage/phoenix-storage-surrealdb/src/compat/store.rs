@@ -10800,6 +10800,83 @@ impl crate::MemoryRepository for Store {
         self.repositories.memory.memory_substrate()
     }
 
+    fn repository_owner_id(&self) -> Option<&str> {
+        self.repositories.memory.repository_owner_id()
+    }
+
+    async fn remember_substrate_record(
+        &self,
+        request: &crate::memory_substrate::RememberRequest,
+    ) -> phoenix_core::Result<String> {
+        self.repositories
+            .memory
+            .remember_substrate_record(request)
+            .await
+    }
+
+    async fn forget_substrate_record(&self, record_id: &str) -> phoenix_core::Result<Option<bool>> {
+        self.repositories
+            .memory
+            .forget_substrate_record(record_id)
+            .await
+    }
+
+    async fn trace_substrate_recall(
+        &self,
+        record_id: &str,
+        session: Option<&str>,
+        query: &str,
+        rank: usize,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .memory
+            .trace_substrate_recall(record_id, session, query, rank)
+            .await
+    }
+
+    async fn replace_working_context_record(
+        &self,
+        thread_id: &str,
+        request: &crate::memory_substrate::RememberRequest,
+    ) -> phoenix_core::Result<String> {
+        self.repositories
+            .memory
+            .replace_working_context_record(thread_id, request)
+            .await
+    }
+
+    async fn recall_substrate_records(
+        &self,
+        query: &crate::memory_substrate::RecallQuery,
+    ) -> phoenix_core::Result<Option<Vec<crate::memory_substrate::RecallHit>>> {
+        self.repositories
+            .memory
+            .recall_substrate_records(query)
+            .await
+    }
+
+    async fn get_substrate_record(
+        &self,
+        record_id: &str,
+    ) -> phoenix_core::Result<Option<crate::memory_substrate::MemoryRecord>> {
+        self.repositories
+            .memory
+            .get_substrate_record(record_id)
+            .await
+    }
+
+    async fn list_substrate_records(
+        &self,
+        workspace: Option<&str>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<Option<Vec<crate::memory_substrate::MemoryRecord>>> {
+        self.repositories
+            .memory
+            .list_substrate_records(workspace, state, limit)
+            .await
+    }
+
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn MemoryRepository> {
         self.repositories.memory.scoped_to(owner_id)
     }
@@ -10811,6 +10888,15 @@ impl crate::MemoryRepository for Store {
         self.repositories
             .memory
             .insert_memory_record(row, index_body)
+            .await
+    }
+    async fn insert_canonical_memory_row(
+        &self,
+        row: &crate::MemoryRow,
+    ) -> phoenix_core::Result<()> {
+        self.repositories
+            .memory
+            .insert_canonical_memory_row(row)
             .await
     }
     async fn list_memory_records(

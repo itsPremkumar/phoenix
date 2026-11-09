@@ -905,6 +905,39 @@ impl PhoenixTool for MemoryReflectTool {
                 Ok(hits) => hits,
                 Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
             };
+            if hits.is_empty() {
+                // Full-text matching can miss inflection differences in a topic.
+                // Retry individual terms through the same owner/workspace-scoped
+                // substrate recall and merge distinct records up to the limit.
+                let mut seen = std::collections::HashSet::new();
+                for term in args
+                    .topic
+                    .split(|character: char| !character.is_alphanumeric())
+                    .filter(|term| term.chars().count() >= 2)
+                {
+                    let mut term_query = RecallQuery::new("", term);
+                    term_query.workspace = TOOL_SCOPE.to_string();
+                    term_query.limit = limit;
+                    match recaller.recall(&term_query).await {
+                        Ok(term_hits) => {
+                            for hit in term_hits {
+                                if seen.insert(hit.record_id.clone()) {
+                                    hits.push(hit);
+                                    if hits.len() >= limit {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                        Err(error) => {
+                            return ToolOutput::error(format!("memory reflect failed: {error}"))
+                        }
+                    }
+                    if hits.len() >= limit {
+                        break;
+                    }
+                }
+            }
             let owner = self.service.owner_id();
             let jobs: crate::lifecycle_jobs::Substrate = Arc::new(
                 crate::lifecycle_jobs::bridge::EngineSubstrate::new(substrate.clone(), &owner),
@@ -988,7 +1021,7 @@ impl PhoenixTool for MemoryReflectTool {
             }));
         }
 
-        let hits = match self
+        let mut hits = match self
             .service
             .search(&args.topic, Some(TOOL_SCOPE), limit)
             .await
@@ -996,6 +1029,37 @@ impl PhoenixTool for MemoryReflectTool {
             Ok(hits) => hits,
             Err(error) => return ToolOutput::error(format!("memory reflect failed: {error}")),
         };
+        if hits.is_empty() {
+            // Combined lexical queries can miss an experience when the topic uses
+            // a different inflection (for example, "failure" versus "failed").
+            // Broaden only an empty result to individual topic terms, still bounded
+            // by the requested limit and the tool's workspace scope.
+            let mut seen = std::collections::HashSet::new();
+            for term in args
+                .topic
+                .split(|character: char| !character.is_alphanumeric())
+                .filter(|term| term.chars().count() >= 2)
+            {
+                match self.service.search(term, Some(TOOL_SCOPE), limit).await {
+                    Ok(term_hits) => {
+                        for hit in term_hits {
+                            if seen.insert(hit.item.id.clone()) {
+                                hits.push(hit);
+                                if hits.len() >= limit {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    Err(error) => {
+                        return ToolOutput::error(format!("memory reflect failed: {error}"))
+                    }
+                }
+                if hits.len() >= limit {
+                    break;
+                }
+            }
+        }
         if hits.is_empty() {
             return ToolOutput::ok(format!(
                 "No stored memories matched topic {:?} — nothing to reflect on yet. Record observations with memory_remember first.",
@@ -1195,6 +1259,7 @@ impl PhoenixTool for MemoryUploadTool {
                 workspace: Some(TOOL_SCOPE.to_string()),
                 content: args.content.clone(),
                 summary: Some(args.title.clone()),
+                memory_type: Some(MemoryType::Knowledge.as_str().to_string()),
                 pillar: "authoritative".to_string(),
                 category: "knowledge".to_string(),
                 about: Some(args.title.clone()),
@@ -1513,19 +1578,18 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// One store per test: the compat SQLite `Store` behind a fresh
-    /// [`MemoryService`], exactly the wiring the crate's other tests use.
-    fn test_service() -> MemoryService {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("m.db");
-        let store =
-            Arc::new(crate::storage_backend::compat::store::Store::new(&path).expect("store"));
-        MemoryService::new(store)
+    /// One canonical in-memory SurrealDB owner store per tool test.
+    async fn test_service() -> MemoryService {
+        let owner = "memory-tools-test";
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+            .await
+            .expect("SurrealDB test repositories");
+        MemoryService::new(Arc::new(repositories.store_for_owner(owner)))
     }
 
     #[tokio::test]
     async fn remember_stores_record_and_returns_its_id() {
-        let service = test_service();
+        let service = test_service().await;
         let tool = MemoryRememberTool::new(service.clone());
         let output = tool
             .execute(&json!({
@@ -1554,11 +1618,28 @@ mod tests {
         assert_eq!(item.key.as_deref(), Some("postgres"));
         assert_eq!(item.source_kind.as_deref(), Some("user"));
         assert_eq!(item.provenance.sources.len(), 1);
+        let repository = service.store().clone();
+        let row = repository
+            .get_memory(&id)
+            .await
+            .expect("compat row")
+            .unwrap();
+        assert_eq!(row.kind, MemoryType::Semantic.as_str());
+        let filter = crate::storage_backend::MemoryRecordFilter {
+            scope: Some(TOOL_SCOPE.to_string()),
+            live_only: true,
+            ..Default::default()
+        };
+        let rows = repository
+            .list_memory_records(&filter, 10)
+            .await
+            .expect("rows");
+        assert!(rows.iter().any(|row| row.id == id));
     }
 
     #[tokio::test]
     async fn remember_refuses_empty_oversized_and_unknown_inputs() {
-        let tool = MemoryRememberTool::new(test_service());
+        let tool = MemoryRememberTool::new(test_service().await);
         // Empty content.
         let output = tool.execute(&json!({ "content": "   " })).await;
         assert!(output.is_error, "empty content must refuse");
@@ -1584,22 +1665,25 @@ mod tests {
 
     #[tokio::test]
     async fn recall_returns_scored_hits_with_pillar_and_source() {
-        let service = test_service();
+        let service = test_service().await;
         service
-            .write(
-                MemoryWrite::new(
-                    MemoryType::Semantic,
-                    "The staging Postgres runs on port 5432",
-                )
-                .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "The staging Postgres runs on port 5432".into(),
+                memory_type: Some("semantic".into()),
+                category: "knowledge".into(),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
             .expect("seed semantic");
         service
-            .write(
-                MemoryWrite::new(MemoryType::Episodic, "We deployed the router on Tuesday")
-                    .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "We deployed the router on Tuesday".into(),
+                memory_type: Some("episodic".into()),
+                category: "episodic".into(),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
             .expect("seed episodic");
         let tool = MemoryRecallTool::new(service);
@@ -1641,7 +1725,7 @@ mod tests {
 
     #[tokio::test]
     async fn recall_refuses_empty_query_and_caps_the_limit() {
-        let service = test_service();
+        let service = test_service().await;
         let tool = MemoryRecallTool::new(service.clone());
         let output = tool.execute(&json!({ "query": "  " })).await;
         assert!(output.is_error, "an empty query must refuse");
@@ -1665,19 +1749,25 @@ mod tests {
 
     #[tokio::test]
     async fn context_assembles_bounded_block_with_source_markers() {
-        let service = test_service();
+        let service = test_service().await;
         service
-            .write(
-                MemoryWrite::new(MemoryType::Working, "Currently migrating the auth service")
-                    .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "Currently migrating the auth service".into(),
+                memory_type: Some("working".into()),
+                category: "context".into(),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
             .expect("seed working");
         service
-            .write(
-                MemoryWrite::new(MemoryType::Semantic, "The auth service uses refresh tokens")
-                    .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "The auth service uses refresh tokens".into(),
+                memory_type: Some("semantic".into()),
+                category: "knowledge".into(),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
             .expect("seed semantic");
         let tool = MemoryContextTool::new(service);
@@ -1710,15 +1800,15 @@ mod tests {
 
     #[tokio::test]
     async fn reflect_returns_input_records_with_synthesis_instruction() {
-        let service = test_service();
+        let service = test_service().await;
         service
-            .write(
-                MemoryWrite::new(
-                    MemoryType::Episodic,
-                    "The deploy failed twice before the rollback",
-                )
-                .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "The deploy failed twice before the rollback".into(),
+                memory_type: Some("episodic".into()),
+                category: "episodic".into(),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
             .expect("seed episodic");
         let tool = MemoryReflectTool::new(service);
@@ -1753,15 +1843,18 @@ mod tests {
 
     #[tokio::test]
     async fn forget_soft_forgets_and_refuses_unknown_records() {
-        let service = test_service();
+        let service = test_service().await;
         let id = service
-            .write(
-                MemoryWrite::new(MemoryType::Note, "a note that will be withdrawn")
-                    .in_scope(TOOL_SCOPE),
-            )
+            .remember_substrate_record(crate::storage_backend::memory_substrate::RememberRequest {
+                content: "a note that will be withdrawn".into(),
+                memory_type: Some("note".into()),
+                category: "knowledge".into(),
+                source_kind: Some("user".into()),
+                workspace: Some(TOOL_SCOPE.into()),
+                ..Default::default()
+            })
             .await
-            .expect("seed")
-            .id;
+            .expect("seed");
         let tool = MemoryForgetTool::new(service.clone());
         let output = tool.execute(&json!({ "record_id": id })).await;
         assert!(
@@ -1775,7 +1868,7 @@ mod tests {
             .await
             .expect("get")
             .expect("record survives");
-        assert_eq!(item.state, MemoryState::Deleted);
+        assert_eq!(item.state, MemoryState::Forgotten);
         assert!(
             !item.provenance.sources.is_empty(),
             "provenance is retained"
@@ -1796,7 +1889,7 @@ mod tests {
 
     #[tokio::test]
     async fn upload_stores_authoritative_pillar_and_inspect_shows_provenance() {
-        let service = test_service();
+        let service = test_service().await;
         let upload = MemoryUploadTool::new(service.clone());
         let output = upload
             .execute(&json!({
@@ -1855,7 +1948,7 @@ mod tests {
 
     #[tokio::test]
     async fn the_surface_builds_all_seven_tools_with_the_plugin_id() {
-        let tools = memory_tools(test_service());
+        let tools = memory_tools(test_service().await);
         assert_eq!(tools.len(), 7);
         let names: Vec<String> = tools.iter().map(|tool| tool.spec().name).collect();
         assert_eq!(

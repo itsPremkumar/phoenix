@@ -770,6 +770,7 @@ fn query_to_memory_substrate(query: &RecallQuery, embedding: Vec<f32>) -> Substr
     SubstrateRecallQuery {
         owner: query.owner.clone(),
         workspace: query.workspace.clone(),
+        scope: (!query.workspace.trim().is_empty()).then(|| query.workspace.clone()),
         project: query.project.clone(),
         query_text: query.query_text.clone(),
         query_vector: embedding,

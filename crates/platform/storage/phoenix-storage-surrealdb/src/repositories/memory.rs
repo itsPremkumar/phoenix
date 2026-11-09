@@ -1994,8 +1994,13 @@ fn memory_record_from_row(owner_id: &str, row: &crate::MemoryRow) -> SurrealResu
 }
 
 fn memory_row_from_record(record: MemoryRecord) -> SurrealResult<crate::MemoryRow> {
-    let mut row =
-        crate::MemoryRow::new(record.record_id, record.kind, record.scope, record.content);
+    let kind = if crate::memory_substrate::MemoryRecord::default().memory_type == record.memory_type
+    {
+        record.kind.clone()
+    } else {
+        record.memory_type.clone()
+    };
+    let mut row = crate::MemoryRow::new(record.record_id, kind, record.scope, record.content);
     row.workspace = record.workspace;
     row.agent_id = record.agent_id;
     row.memory_key = record.key;
@@ -2228,6 +2233,29 @@ impl crate::MemoryRepository for SurrealMemoryStore {
             .map_err(Into::into)
     }
 
+    async fn get_substrate_record(
+        &self,
+        record_id: &str,
+    ) -> phoenix_core::Result<Option<crate::memory_substrate::MemoryRecord>> {
+        Ok(self
+            .substrate()
+            .get_record(self.repository_owner()?, record_id)
+            .await?)
+    }
+
+    async fn list_substrate_records(
+        &self,
+        workspace: Option<&str>,
+        state: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<Option<Vec<crate::memory_substrate::MemoryRecord>>> {
+        Ok(Some(
+            self.substrate()
+                .list_records_for_service(self.repository_owner()?, workspace, state, limit)
+                .await?,
+        ))
+    }
+
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::MemoryRepository> {
         let mut scoped = self.clone();
         scoped.repository_owner = Some(owner_id.to_string());
@@ -2239,8 +2267,30 @@ impl crate::MemoryRepository for SurrealMemoryStore {
         row: &crate::MemoryRow,
         _index_body: &str,
     ) -> phoenix_core::Result<()> {
-        self.write_phoenix_row(self.repository_owner()?, row)
+        self.substrate()
+            .remember_compat_row(self.repository_owner()?, row)
             .await?;
+        let vector = match (&row.embedding, row.embedding_dim) {
+            (Some(bytes), Some(dimension)) => Some(embedding_from_bytes(bytes, dimension)?),
+            (None, None) => None,
+            _ => {
+                return Err(phoenix_core::PhoenixError::Storage(format!(
+                    "memory {} has an incomplete embedding and dimension pair",
+                    row.id
+                )))
+            }
+        };
+        if let Some(vector) = vector {
+            self.set_embedding(
+                &row.id,
+                self.repository_owner()?,
+                &row.scope,
+                &vector,
+                row.embedding_model.as_deref(),
+                row.content_hash.as_deref(),
+            )
+            .await?;
+        }
         Ok(())
     }
 

@@ -103,7 +103,20 @@ pub fn run_checked(directory: &Path, arguments: &[&str]) -> LettaResult<String> 
 /// Whether a directory is a git repository.
 pub fn is_repository(directory: &Path) -> bool {
     match run(directory, &["rev-parse", "--is-inside-work-tree"]) {
-        Ok(output) => output.status == 0 && output.stdout.trim() == "true",
+        Ok(output) if output.status == 0 && output.stdout.trim() == "true" => {
+            let top_level = match run(directory, &["rev-parse", "--show-toplevel"]) {
+                Ok(output) if output.status == 0 => output.stdout,
+                _ => return false,
+            };
+            match (
+                std::fs::canonicalize(directory),
+                std::fs::canonicalize(top_level),
+            ) {
+                (Ok(directory), Ok(top_level)) => directory == top_level,
+                _ => false,
+            }
+        }
+        Ok(_) => false,
         Err(_) => false,
     }
 }
@@ -289,6 +302,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_nested_directory_is_not_mistaken_for_its_parent_repository() {
+        let directory = tempfile::tempdir().expect("a temporary directory");
+        let repository = directory.path().join("memory");
+        init(&repository).expect("the repository is created");
+        let nested = repository.join("nested");
+        std::fs::create_dir_all(&nested).expect("the nested directory is created");
+
+        assert!(is_repository(&repository));
+        assert!(!is_repository(&nested));
+    }
+
+    #[test]
     fn a_repository_is_created_with_a_commit() {
         let directory = tempfile::tempdir().expect("a temporary directory");
         let repository = directory.path().join("memory");
@@ -340,8 +365,13 @@ mod tests {
     #[test]
     fn a_failing_command_is_an_error() {
         let directory = tempfile::tempdir().expect("a temporary directory");
-        let error =
-            run_checked(directory.path(), &["rev-parse", "HEAD"]).expect_err("the command fails");
-        assert!(error.to_string().contains("git rev-parse HEAD"));
+        let error = run_checked(
+            directory.path(),
+            &["cat-file", "-e", "phoenix-nonexistent-test-object"],
+        )
+        .expect_err("the command fails");
+        assert!(error
+            .to_string()
+            .contains("git cat-file -e phoenix-nonexistent-test-object"));
     }
 }
