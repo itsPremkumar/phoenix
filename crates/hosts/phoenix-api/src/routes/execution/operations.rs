@@ -2188,9 +2188,12 @@ async fn features(State(state): State<AppState>) -> Response {
     // The batch worker is the subagent worker, and it runs when the
     // orchestrator's worker is enabled.
     let subagents = state.config.orchestrator.enable_subagents;
+    let browser_control_enabled = browser_control_enabled(&tools);
     let capabilities = phoenix_contracts::CapabilityReport {
         agents_api: phoenix_contracts::Capability { enabled: true },
-        browser_control: phoenix_contracts::Capability { enabled: false },
+        browser_control: phoenix_contracts::Capability {
+            enabled: browser_control_enabled,
+        },
         mcp_tasks: phoenix_contracts::Capability { enabled: mcp },
         subagent_batches: phoenix_contracts::SubagentBatches {
             worker_running: subagents,
@@ -2220,6 +2223,36 @@ async fn features(State(state): State<AppState>) -> Response {
         "subagent_batches": capabilities.subagent_batches,
     }))
     .into_response()
+}
+
+fn browser_control_enabled(tools: &[phoenix_core::ToolSpec]) -> bool {
+    tools
+        .iter()
+        .any(|spec| spec.name == phoenix_tools::browser::NAVIGATE_TOOL)
+}
+
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+    use phoenix_core::{RiskLevel, ToolSpec};
+
+    fn named_tool(name: &str) -> ToolSpec {
+        ToolSpec::new(
+            name,
+            "test tool",
+            json!({"type":"object"}),
+            RiskLevel::ReadOnly,
+        )
+    }
+
+    #[test]
+    fn browser_capability_is_derived_from_the_registered_navigation_tool() {
+        assert!(browser_control_enabled(&[named_tool(
+            phoenix_tools::browser::NAVIGATE_TOOL
+        )]));
+        assert!(!browser_control_enabled(&[named_tool("fs_read")]));
+        assert!(!browser_control_enabled(&[]));
+    }
 }
 
 /// One stored notification, as the contract reads it.
