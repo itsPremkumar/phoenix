@@ -101,6 +101,8 @@ export async function probeAll(): Promise<Probe[]> {
     .then((d) => ({
       agentsApi: flag(d.agents_api, ["enabled"]),
       browserControl: flag(d.browser_control, ["enabled"]),
+      webSearch: flag(d.web_search, ["enabled"]),
+      webRead: flag(d.web_read, ["enabled"]),
       mcpTasks: flag(d.mcp_tasks, ["enabled"]),
       subagentBatches: flag(d.subagent_batches, ["worker_running", "enabled"]),
     }))
@@ -122,6 +124,13 @@ export async function probeAll(): Promise<Probe[]> {
       if (!feats.browserControl) throw new Error("browser_control.enabled=false — no live browser routes on this Gateway");
       return true;
     }, () => "available"),
+    runProbe("webResearch", "Web research", "Agent searches and reads public web pages", async () => {
+      if (!feats) throw notReported("web_search.enabled and web_read.enabled");
+      if (feats.webSearch === null || feats.webRead === null)
+        throw notReported("web_search.enabled and web_read.enabled");
+      if (!feats.webSearch) throw new Error("web_search.enabled=false — no live web search tool on this Gateway");
+      return feats.webRead;
+    }, (canRead) => canRead ? "search and page reading enabled" : "search enabled; page reading disabled"),
     runProbe("database", "History & usage", "SQL-backed runs, tokens, cost", async () => fetchConsoleStats(), (s) => `${s.runs} runs • ${s.threads} chats`),
     runProbe("memory", "Memory", "Facts the agent remembers", async () => fetchMemory(), (m) => `${m.facts.length} ${m.facts.length === 1 ? "fact" : "facts"}`),
     runProbe("skills", "Skills", "Toggleable abilities", async () => listSkills(), (s) => `${s.length} ${s.length === 1 ? "skill" : "skills"}`),

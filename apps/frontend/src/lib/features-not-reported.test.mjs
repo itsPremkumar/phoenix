@@ -93,7 +93,7 @@ test("an unanswered GET /api/features is 'not reported', never a config diagnosi
   assert.equal(gateway.ok, false, "the Gateway row still fails honestly");
   assert.match(gateway.detail, /not reachable/i);
 
-  for (const key of ["agentsApi", "browser"]) {
+  for (const key of ["agentsApi", "browser", "webResearch"]) {
     const probe = find(probes, key);
     assert.equal(probe.ok, null, `${key}: an unanswered question has no measured verdict`);
     assert.match(probe.detail, /^not reported/, `${key}: the state leads the sentence`);
@@ -138,6 +138,35 @@ test("agents_api.enabled=true is a passing row", async () => {
   assert.equal(find(probes, "agentsApi").ok, true);
   assert.equal(find(probes, "agentsApi").detail, "enabled");
   assert.equal(find(probes, "browser").ok, true);
+});
+
+test("web research readiness reflects the live registered search and read tools", async () => {
+  const probeAll = await loadProbeAll(featuresHttp({
+    agents_api: { enabled: true },
+    web_search: { enabled: true },
+    web_read: { enabled: true },
+  }));
+  const web = find(await probeAll(), "webResearch");
+  assert.equal(web.ok, true);
+  assert.equal(web.detail, "search and page reading enabled");
+});
+
+test("web research exposes search-only mode and reports disabled search honestly", async () => {
+  const readOnly = await loadProbeAll(featuresHttp({
+    web_search: { enabled: true },
+    web_read: { enabled: false },
+  }));
+  const partial = find(await readOnly(), "webResearch");
+  assert.equal(partial.ok, true);
+  assert.equal(partial.detail, "search enabled; page reading disabled");
+
+  const off = await loadProbeAll(featuresHttp({
+    web_search: { enabled: false },
+    web_read: { enabled: false },
+  }));
+  const disabled = find(await off(), "webResearch");
+  assert.equal(disabled.ok, false);
+  assert.match(disabled.detail, /web_search\.enabled=false/);
 });
 
 test("the probe fact is no longer coerced with Boolean(...)", () => {

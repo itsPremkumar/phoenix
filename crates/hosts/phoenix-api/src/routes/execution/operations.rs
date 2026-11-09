@@ -2189,6 +2189,8 @@ async fn features(State(state): State<AppState>) -> Response {
     // orchestrator's worker is enabled.
     let subagents = state.config.orchestrator.enable_subagents;
     let browser_control_enabled = browser_control_enabled(&tools);
+    let web_search_enabled = tool_enabled(&tools, "web_search");
+    let web_read_enabled = tool_enabled(&tools, "web_extract");
     let capabilities = phoenix_contracts::CapabilityReport {
         agents_api: phoenix_contracts::Capability { enabled: true },
         browser_control: phoenix_contracts::Capability {
@@ -2221,14 +2223,18 @@ async fn features(State(state): State<AppState>) -> Response {
         "browser_control": capabilities.browser_control,
         "mcp_tasks": capabilities.mcp_tasks,
         "subagent_batches": capabilities.subagent_batches,
+        "web_search": {"enabled": web_search_enabled},
+        "web_read": {"enabled": web_read_enabled},
     }))
     .into_response()
 }
 
 fn browser_control_enabled(tools: &[phoenix_core::ToolSpec]) -> bool {
-    tools
-        .iter()
-        .any(|spec| spec.name == phoenix_tools::browser::NAVIGATE_TOOL)
+    tool_enabled(tools, phoenix_tools::browser::NAVIGATE_TOOL)
+}
+
+fn tool_enabled(tools: &[phoenix_core::ToolSpec], name: &str) -> bool {
+    tools.iter().any(|spec| spec.name == name)
 }
 
 #[cfg(test)]
@@ -2252,6 +2258,15 @@ mod feature_tests {
         )]));
         assert!(!browser_control_enabled(&[named_tool("fs_read")]));
         assert!(!browser_control_enabled(&[]));
+    }
+
+    #[test]
+    fn web_capabilities_are_measured_from_registered_tools() {
+        let tools = [named_tool("web_search"), named_tool("web_extract")];
+        assert!(tool_enabled(&tools, "web_search"));
+        assert!(tool_enabled(&tools, "web_extract"));
+        assert!(!tool_enabled(&tools, "web_crawl"));
+        assert!(!tool_enabled(&[], "web_search"));
     }
 }
 
