@@ -2980,8 +2980,8 @@ mod scheduled_jobs_worker_tests {
         let shutdown = tokio_util::sync::CancellationToken::new();
         let worker = spawn_scheduled_jobs_worker(
             scheduler.clone(),
-            agent,
-            store,
+            agent.clone(),
+            store.clone(),
             None,
             30,
             1,
@@ -3006,6 +3006,66 @@ mod scheduled_jobs_worker_tests {
             .as_deref()
             .is_some_and(|detail| detail.contains("cancelled during shutdown")));
         assert!(runs[0]
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| !run_id.is_empty()));
+
+        let timeout_request = phoenix_scheduler::JobRequest {
+            name: "timeout-cancellation-test".into(),
+            prompt: "wait for the provider response until timeout".into(),
+            schedule: (chrono::Utc::now() + chrono::Duration::seconds(3))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+        };
+        let timeout_job = scheduler
+            .create_job(&timeout_request, Some(owner))
+            .await
+            .expect("timeout job");
+        let timeout_shutdown = tokio_util::sync::CancellationToken::new();
+        let timeout_worker = spawn_scheduled_jobs_worker(
+            scheduler.clone(),
+            agent,
+            store,
+            None,
+            1,
+            1,
+            timeout_shutdown.clone(),
+        )
+        .expect("timeout worker");
+        tokio::time::timeout(std::time::Duration::from_secs(15), started.notified())
+            .await
+            .expect("timeout turn reached the stalled provider");
+
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let timeout_runs = loop {
+            let runs = scheduler
+                .list_runs(&timeout_job.id, 5)
+                .await
+                .expect("timeout run history");
+            if runs.iter().any(|run| run.status == "timed_out") {
+                break runs;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the stalled turn did not reach its configured timeout: {runs:?}"
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        };
+        timeout_shutdown.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(10), timeout_worker)
+            .await
+            .expect("timeout worker exits on shutdown")
+            .expect("timeout worker task joins");
+        assert_eq!(timeout_runs.len(), 1, "the timeout occurrence is unique");
+        assert_eq!(timeout_runs[0].status, "timed_out");
+        assert!(timeout_runs[0]
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("timed out after 1 seconds")));
+        assert!(timeout_runs[0]
             .run_id
             .as_deref()
             .is_some_and(|run_id| !run_id.is_empty()));
