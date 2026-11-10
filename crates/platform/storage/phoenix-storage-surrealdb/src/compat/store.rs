@@ -12878,6 +12878,16 @@ impl crate::ScheduledJobRepository for Store {
             .finish_scheduled_run(job_id, instant, status, run_id, detail)
             .await
     }
+    async fn interrupt_stale_scheduled_runs(
+        &self,
+        older_than: &str,
+        detail: &str,
+    ) -> phoenix_core::Result<usize> {
+        self.repositories
+            .scheduled_jobs
+            .interrupt_stale_scheduled_runs(older_than, detail)
+            .await
+    }
     async fn list_scheduled_runs(
         &self,
         job_id: &str,

@@ -1488,6 +1488,18 @@ fn spawn_scheduled_jobs_worker(
             let workspace = workspace.clone();
             let shutdown = shutdown.clone();
             Box::pin(async move {
+                let stale_after_seconds = timeout.as_secs().min((i64::MAX - 30) as u64) as i64 + 30;
+                let cutoff = (chrono::Utc::now() - chrono::Duration::seconds(stale_after_seconds))
+                    .to_rfc3339();
+                if let Err(error) = scheduler
+                    .interrupt_stale_runs(
+                        &cutoff,
+                        "worker stopped before recording an outcome; this occurrence was not replayed",
+                    )
+                    .await
+                {
+                    tracing::warn!(%error, "the scheduled-jobs worker could not reconcile stale occurrences");
+                }
                 let tick = Duration::from_secs(tick_seconds);
                 let mut ticker = tokio::time::interval(tick);
                 ticker.tick().await;
@@ -2712,6 +2724,34 @@ mod scheduled_jobs_worker_tests {
             repositories.scheduled_jobs.clone(),
             scheduler_config,
         );
+        let abandoned_instant = chrono::Utc::now() - chrono::Duration::hours(2);
+        let abandoned = phoenix_storage_surrealdb::scheduled::NewScheduledJob {
+            id: "worker-restart-abandoned".into(),
+            name: "abandoned occurrence".into(),
+            prompt: "this occurrence was claimed before restart".into(),
+            schedule: "one time after restart".into(),
+            schedule_kind: "once".into(),
+            schedule_interval_seconds: None,
+            schedule_instant: Some(abandoned_instant.to_rfc3339()),
+            schedule_cron: None,
+            next_run_at: abandoned_instant.to_rfc3339(),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+            owner_id: Some(owner.into()),
+        };
+        repositories
+            .scheduled_jobs
+            .create_scheduled_job(&abandoned)
+            .await
+            .expect("abandoned job");
+        repositories
+            .scheduled_jobs
+            .claim_due_occurrence(&abandoned.id, &abandoned_instant.to_rfc3339(), None)
+            .await
+            .expect("the old occurrence is claimable")
+            .expect("the old occurrence is claimed");
         let request = phoenix_scheduler::JobRequest {
             name: "worker-loop-test".to_string(),
             prompt: "report one line of status".to_string(),
@@ -2788,6 +2828,14 @@ mod scheduled_jobs_worker_tests {
                 .as_deref()
                 .is_some_and(|detail| detail.contains("scheduled worker completed")),
             "the successful provider response is retained"
+        );
+        let abandoned_runs = scheduler
+            .list_runs(&abandoned.id, 5)
+            .await
+            .expect("recovered run history");
+        assert_eq!(
+            abandoned_runs[0].status, "interrupted",
+            "worker startup makes an abandoned claim visible"
         );
         // The per-job thread exists, so a real turn could run and a later occurrence
         // would find its history.

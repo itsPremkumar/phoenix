@@ -199,6 +199,15 @@ impl Scheduler {
         self.repository.list_scheduled_runs(id, limit).await
     }
 
+    /// Reconcile running occurrences older than the worker lease. Such outcomes are
+    /// recorded as interrupted instead of replayed because their side effects may be
+    /// ambiguous after a process crash.
+    pub async fn interrupt_stale_runs(&self, older_than: &str, detail: &str) -> Result<usize> {
+        self.repository
+            .interrupt_stale_scheduled_runs(older_than, detail)
+            .await
+    }
+
     /// The jobs that are due at `now`.
     pub async fn due_jobs(&self, now: DateTime<Utc>) -> Result<Vec<ScheduledJob>> {
         let jobs = self.repository.list_scheduled_jobs().await?;

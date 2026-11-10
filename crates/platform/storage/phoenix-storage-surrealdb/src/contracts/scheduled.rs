@@ -118,5 +118,10 @@ pub trait ScheduledJobRepository: Send + Sync {
         run_id: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()>;
+    /// Mark occurrences that stayed running past the worker's execution lease as interrupted.
+    /// This is an at-most-once recovery path: it records an ambiguous outcome rather than
+    /// silently replaying work that may already have performed external side effects.
+    async fn interrupt_stale_scheduled_runs(&self, older_than: &str, detail: &str)
+        -> Result<usize>;
     async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>>;
 }

@@ -396,10 +396,11 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         self.engine
             .transaction(move |transaction| {
                 Box::pin(async move {
-                    transaction
+                    let mut response = transaction
                         .query(
                             "UPDATE $run SET finished_at = $now, status = $status, \
-                             run_id = $run_id, detail = $detail;",
+                             run_id = $run_id, detail = $detail \
+                             WHERE status = 'running' RETURN AFTER;",
                         )
                         .bind(("run", value(run_key)))
                         .bind(("now", value(now.clone())))
@@ -410,6 +411,14 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?
                         .check()
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let updated: Vec<ScheduledRunRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if updated.is_empty() {
+                        return Err(crate::SurrealError::Query(
+                            "scheduled occurrence is no longer running".into(),
+                        ));
+                    }
                     transaction
                         .query(
                             "UPDATE $job SET last_run_at = $now, last_status = $status, \
@@ -423,6 +432,91 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
                         .check()
                         .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
                     Ok(())
+                })
+            })
+            .await
+            .map_err(Self::error)
+    }
+
+    async fn interrupt_stale_scheduled_runs(
+        &self,
+        older_than: &str,
+        detail: &str,
+    ) -> Result<usize> {
+        let cutoff = Self::timestamp(older_than, "stale-run cutoff")?;
+        let stale = match &self.owner_id {
+            Some(owner_id) => {
+                self.engine
+                    .query_with::<ScheduledRunRecord>(
+                        "SELECT * FROM scheduled_run WHERE status = 'running' \
+                         AND started_at <= $cutoff AND job_id.owner_id = $owner;",
+                        vec![
+                            ("cutoff", value(cutoff.clone())),
+                            ("owner", value(owner_id.clone())),
+                        ],
+                    )
+                    .await
+            }
+            None => {
+                self.engine
+                    .query_with::<ScheduledRunRecord>(
+                        "SELECT * FROM scheduled_run WHERE status = 'running' \
+                         AND started_at <= $cutoff;",
+                        vec![("cutoff", value(cutoff.clone()))],
+                    )
+                    .await
+            }
+        }
+        .map_err(Self::error)?;
+        if stale.is_empty() {
+            return Ok(0);
+        }
+
+        let detail = detail.chars().take(2048).collect::<String>();
+        let now = Datetime::now();
+        self.engine
+            .transaction(move |transaction| {
+                let stale = stale.clone();
+                let cutoff = cutoff.clone();
+                let detail = detail.clone();
+                let now = now.clone();
+                Box::pin(async move {
+                    let mut interrupted = 0usize;
+                    for run in stale {
+                        let mut response = transaction
+                            .query(
+                                "UPDATE $id SET finished_at = $now, status = 'interrupted', \
+                                 detail = $detail WHERE status = 'running' AND started_at <= $cutoff \
+                                 RETURN AFTER;",
+                            )
+                            .bind(("id", value(run.id.clone())))
+                            .bind(("now", value(now.clone())))
+                            .bind(("detail", value(detail.clone())))
+                            .bind(("cutoff", value(cutoff.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        let updated: Vec<ScheduledRunRecord> = response
+                            .take(0)
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        if updated.is_empty() {
+                            continue;
+                        }
+                        transaction
+                            .query(
+                                "UPDATE $job SET last_run_at = $now, last_status = 'interrupted', \
+                                 updated_at = $now;",
+                            )
+                            .bind(("job", value(run.job_id)))
+                            .bind(("now", value(now.clone())))
+                            .await
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                            .check()
+                            .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                        interrupted += 1;
+                    }
+                    Ok(interrupted)
                 })
             })
             .await
@@ -536,6 +630,94 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(stored.last_status.as_deref(), Some("ok"));
+    }
+
+    #[tokio::test]
+    async fn stale_claims_are_interrupted_once_and_recovery_respects_owner_scope() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let stale_owner_a = job("job-stale-a", "every", "2026-01-01T09:00:00Z");
+        repository
+            .create_scheduled_job(&stale_owner_a)
+            .await
+            .unwrap();
+        let mut stale_owner_b = job("job-stale-b", "every", "2026-01-01T09:00:00Z");
+        stale_owner_b.owner_id = Some("owner-b".into());
+        repository
+            .create_scheduled_job(&stale_owner_b)
+            .await
+            .unwrap();
+        for due in [&stale_owner_a, &stale_owner_b] {
+            repository
+                .claim_due_occurrence(&due.id, "2026-01-01T09:00:00Z", None)
+                .await
+                .unwrap()
+                .expect("the due occurrence is claimed");
+        }
+
+        let owner_a_repository = repository.scoped_to("owner-a");
+        assert_eq!(
+            owner_a_repository
+                .interrupt_stale_scheduled_runs(
+                    "2026-01-01T09:30:00Z",
+                    "interrupted after restart",
+                )
+                .await
+                .unwrap(),
+            1
+        );
+        let owner_a_runs = owner_a_repository
+            .list_scheduled_runs(&stale_owner_a.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(owner_a_runs[0].status, "interrupted");
+        assert!(owner_a_runs[0].finished_at.is_some());
+        assert_eq!(
+            owner_a_runs[0].detail.as_deref(),
+            Some("interrupted after restart")
+        );
+        assert!(
+            repository
+                .finish_scheduled_run(
+                    &stale_owner_a.id,
+                    &owner_a_runs[0].scheduled_instant,
+                    "succeeded",
+                    Some("late-run"),
+                    Some("late worker result"),
+                )
+                .await
+                .is_err(),
+            "a late worker cannot overwrite the interrupted state"
+        );
+        assert_eq!(
+            owner_a_repository
+                .list_scheduled_runs(&stale_owner_a.id, 10)
+                .await
+                .unwrap()[0]
+                .status,
+            "interrupted"
+        );
+        assert_eq!(
+            repository
+                .scoped_to("owner-b")
+                .list_scheduled_runs(&stale_owner_b.id, 10)
+                .await
+                .unwrap()[0]
+                .status,
+            "running",
+            "owner A's recovery cannot mutate owner B's occurrence"
+        );
+        assert_eq!(
+            owner_a_repository
+                .interrupt_stale_scheduled_runs(
+                    "2026-01-01T09:30:00Z",
+                    "interrupted after restart",
+                )
+                .await
+                .unwrap(),
+            0,
+            "an interrupted occurrence is not recovered twice"
+        );
     }
 
     #[tokio::test]
