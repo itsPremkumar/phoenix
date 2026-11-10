@@ -312,7 +312,7 @@ impl AppState {
         }
     }
 
-    /// The scheduler, built over the shared store.
+    /// The scheduler, built over the injected durable repository when available.
     pub(crate) fn scheduler(&self) -> phoenix_scheduler::Scheduler {
         let config = phoenix_scheduler::SchedulerConfig {
             max_parallel_jobs: self.config.scheduler.max_parallel_jobs.max(1),
@@ -7173,6 +7173,59 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(valid.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn scheduled_job_http_routes_use_injected_repository_on_both_surfaces() {
+        use phoenix_storage_surrealdb::{
+            ScheduledJobRepository, SurrealEngine, SurrealScheduledJobRepository,
+        };
+
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = std::sync::Arc::new(SurrealScheduledJobRepository::new(engine));
+        let local_owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+
+        let create = |id: &str, name: &str| phoenix_storage_surrealdb::scheduled::NewScheduledJob {
+            id: id.to_owned(),
+            name: name.to_owned(),
+            prompt: format!("run {name}"),
+            schedule: "every 3600 seconds".into(),
+            schedule_kind: "every".into(),
+            schedule_interval_seconds: Some(3600),
+            schedule_instant: None,
+            schedule_cron: None,
+            next_run_at: chrono::Utc::now().to_rfc3339(),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+            owner_id: None,
+        };
+        repository
+            .scoped_to(local_owner)
+            .create_scheduled_job(&create("http-local", "local scheduled task"))
+            .await
+            .unwrap();
+        let mut extras = Extras::default();
+        extras.scheduled_job_repository = Some(repository);
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let config = Config::default();
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router_with_extras(store, config, models, tools, Vec::new(), extras);
+
+        for path in ["/api/scheduled-jobs", "/api/scheduled-tasks"] {
+            let response = app
+                .clone()
+                .oneshot(Request::get(path).body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+            let body = String::from_utf8(body.to_vec()).unwrap();
+            assert!(body.contains("local scheduled task"), "{path}: {body}");
+        }
     }
 
     #[tokio::test]
