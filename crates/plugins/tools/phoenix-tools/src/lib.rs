@@ -11351,6 +11351,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn cronjob_manage_scopes_jobs_to_the_authenticated_invocation_owner() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
+        let scheduler =
+            phoenix_scheduler::Scheduler::new(store, phoenix_scheduler::SchedulerConfig::default());
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            scheduler: Some(Arc::new(scheduler)),
+            ..Default::default()
+        })
+        .unwrap();
+
+        let mut create = ToolInvocation::new(
+            "owner-a-create",
+            "cronjob_manage",
+            json!({
+                "action": "add",
+                "name": "owner a report",
+                "prompt": "summarise the day",
+                "schedule": "every 2h",
+            }),
+        );
+        create.owner_id = Some("owner-a".into());
+        let created = registry.invoke(create).await.output();
+        assert!(!created.is_error, "{}", created.content);
+
+        let mut list_owner_b =
+            ToolInvocation::new("owner-b-list", "cronjob_manage", json!({"action": "list"}));
+        list_owner_b.owner_id = Some("owner-b".into());
+        let owner_b_jobs = registry.invoke(list_owner_b).await.output();
+        assert!(!owner_b_jobs.is_error, "{}", owner_b_jobs.content);
+        assert!(owner_b_jobs.content.contains("no scheduled jobs"));
+        assert!(!owner_b_jobs.content.contains("owner a report"));
+
+        let mut list_owner_a =
+            ToolInvocation::new("owner-a-list", "cronjob_manage", json!({"action": "list"}));
+        list_owner_a.owner_id = Some("owner-a".into());
+        let owner_a_jobs = registry.invoke(list_owner_a).await.output();
+        assert!(!owner_a_jobs.is_error, "{}", owner_a_jobs.content);
+        assert!(owner_a_jobs.content.contains("owner a report"));
+    }
+
+    #[tokio::test]
     async fn cronjob_manage_refuses_a_schedule_it_cannot_parse() {
         let dir = tempfile::tempdir().unwrap();
         let store = phoenix_storage_surrealdb::Store::new(&dir.path().join("phoenix.db")).unwrap();
