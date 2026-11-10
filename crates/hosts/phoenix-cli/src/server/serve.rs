@@ -1549,53 +1549,73 @@ fn spawn_scheduled_jobs_worker(
                                         .await;
                                     continue;
                                 }
-                                let turn = tokio::time::timeout(
-                                    timeout,
-                                    job_agent.execute_turn(thread_id, &prompt),
-                                )
-                                .await;
-                                match turn {
-                                    Ok(Ok(row)) => {
-                                        let text = serde_json::from_str::<serde_json::Value>(&row.parts)
-                                            .ok()
-                                            .and_then(|value| {
-                                                value.as_array().and_then(|parts| parts.first().cloned())
-                                                    .and_then(|part| {
-                                                        part.get("text")
-                                                            .and_then(serde_json::Value::as_str)
-                                                            .map(str::to_string)
-                                                    })
-                                            })
-                                            .unwrap_or_else(|| row.parts.clone());
-                                        let detail = bounded_text(&text, SCHEDULED_JOB_DETAIL_BYTES);
-                                        tracing::info!(job = %job.id, "a scheduled job ran");
-                                        let _ = scheduler
-                                            .finish(
-                                                &job.id,
-                                                &occurrence.instant,
-                                                "succeeded",
-                                                row.run_id.as_deref(),
-                                                Some(detail.as_str()),
-                                            )
-                                            .await;
+                                let turn_cancellation = tokio_util::sync::CancellationToken::new();
+                                let mut events = job_agent.execute_turn_stream_cancellable(
+                                    thread_id,
+                                    prompt,
+                                    turn_cancellation.clone(),
+                                );
+                                let deadline = tokio::time::Instant::now() + timeout;
+                                let mut run_id = None;
+                                let mut answer = String::new();
+                                let outcome = loop {
+                                    tokio::select! {
+                                        _ = shutdown.cancelled() => {
+                                            turn_cancellation.cancel();
+                                            break "interrupted";
+                                        }
+                                        _ = tokio::time::sleep_until(deadline) => {
+                                            turn_cancellation.cancel();
+                                            break "timed_out";
+                                        }
+                                        event = events.recv() => match event {
+                                            Some(phoenix_agent::AgentStreamEvent::Started { run_id: id }) => run_id = Some(id),
+                                            Some(phoenix_agent::AgentStreamEvent::TextDelta { text, .. }) => {
+                                                let remaining = SCHEDULED_JOB_DETAIL_BYTES.saturating_sub(answer.len());
+                                                if remaining > 0 { answer.push_str(&bounded_text(&text, remaining)); }
+                                            }
+                                            Some(phoenix_agent::AgentStreamEvent::Completed { run_id: id, .. }) => {
+                                                run_id = Some(id);
+                                                break "succeeded";
+                                            }
+                                            Some(phoenix_agent::AgentStreamEvent::Error { message, cancelled }) => {
+                                                if cancelled {
+                                                    answer = bounded_text(&message, SCHEDULED_JOB_DETAIL_BYTES);
+                                                    break "interrupted";
+                                                }
+                                                answer = bounded_text(&format!("the agent turn failed: {message}"), SCHEDULED_JOB_DETAIL_BYTES);
+                                                break "failed";
+                                            }
+                                            Some(_) => {}
+                                            None => {
+                                                answer = "the agent event stream ended without a terminal event".into();
+                                                break "failed";
+                                            }
+                                        }
                                     }
-                                    Ok(Err(error)) => {
-                                        let detail = format!("the agent turn failed: {error}");
-                                        tracing::warn!(job = %job.id, %error, "scheduled job agent turn failed");
-                                        let _ = scheduler
-                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
-                                            .await;
-                                    }
-                                    Err(_) => {
-                                        let detail = format!(
-                                            "the scheduled job turn timed out after {} seconds",
-                                            timeout.as_secs()
-                                        );
-                                        tracing::warn!(job = %job.id, "scheduled job turn timed out");
-                                        let _ = scheduler
-                                            .finish(&job.id, &occurrence.instant, "failed", None, Some(detail.as_str()))
-                                            .await;
-                                    }
+                                };
+                                let detail = match outcome {
+                                    "interrupted" => format!("scheduled turn was cancelled during shutdown; {}", answer),
+                                    "timed_out" => format!("scheduled job turn timed out after {} seconds", timeout.as_secs()),
+                                    _ if answer.is_empty() => "the agent turn completed without text output".into(),
+                                    _ => answer,
+                                };
+                                if outcome == "succeeded" {
+                                    tracing::info!(job = %job.id, "a scheduled job ran");
+                                } else {
+                                    tracing::warn!(job = %job.id, outcome, "scheduled job turn did not complete successfully");
+                                }
+                                let _ = scheduler
+                                    .finish(
+                                        &job.id,
+                                        &occurrence.instant,
+                                        outcome,
+                                        run_id.as_deref(),
+                                        Some(bounded_text(&detail, SCHEDULED_JOB_DETAIL_BYTES).as_str()),
+                                    )
+                                    .await;
+                                if outcome == "interrupted" {
+                                    break;
                                 }
                             }
                         }
