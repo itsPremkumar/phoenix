@@ -94,6 +94,11 @@ pub struct ClaimedOccurrence {
 
 #[async_trait]
 pub trait ScheduledJobRepository: Send + Sync {
+    /// Return a view that can only access jobs owned by `owner_id`.
+    ///
+    /// An unscoped repository is reserved for trusted installation workers; API
+    /// handlers must bind the repository to the authenticated owner first.
+    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository>;
     async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()>;
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;

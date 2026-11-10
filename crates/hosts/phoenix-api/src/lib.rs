@@ -2610,15 +2610,22 @@ async fn list_toolsets(State(state): State<AppState>) -> Json<Value> {
 /// These are the *scheduler's* jobs — the ones `phoenix jobs` creates and the
 /// `cronjob_manage` tool drives. The tracked jobs a run hands off live at `/api/jobs`,
 /// because that is the path the reference contract names.
-async fn list_jobs(State(state): State<AppState>) -> Json<Value> {
-    match state.scheduler().list_jobs().await {
+async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Json<Value> {
+    let scheduler = state
+        .scheduler()
+        .scoped_to(&memory_owner_for_principal(&principal));
+    match scheduler.list_jobs().await {
         Ok(jobs) => Json(json!({"data": jobs})),
         Err(error) => Json(json!({"error": error.public_message()})),
     }
 }
 
 /// Create a scheduled job.
-async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> Json<Value> {
+async fn create_job(
+    State(state): State<AppState>,
+    principal: Principal,
+    body: axum::Json<Value>,
+) -> Json<Value> {
     let request = phoenix_scheduler::JobRequest {
         name: body
             .get("name")
@@ -2652,7 +2659,9 @@ async fn create_job(State(state): State<AppState>, body: axum::Json<Value>) -> J
             .and_then(Value::as_str)
             .map(|value| value.to_string()),
     };
-    match state.scheduler().create_job(&request, None).await {
+    let owner = memory_owner_for_principal(&principal);
+    let scheduler = state.scheduler().scoped_to(&owner);
+    match scheduler.create_job(&request, Some(&owner)).await {
         Ok(job) => Json(json!({"data": job})),
         Err(error) => Json(json!({"error": error.public_message()})),
     }

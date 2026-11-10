@@ -541,7 +541,7 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
-            scheduled_jobs: self.scheduled_jobs.clone(),
+            scheduled_jobs: self.scheduled_jobs.scoped_to(&owner_id),
             cron: Arc::new(SurrealCronRepository::new(
                 self.engine.clone(),
                 owner_id.clone(),

@@ -12814,6 +12814,10 @@ impl crate::RunRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::ScheduledJobRepository for Store {
+    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::ScheduledJobRepository> {
+        self.repositories.scheduled_jobs.scoped_to(owner_id)
+    }
+
     async fn create_scheduled_job(
         &self,
         job: &crate::scheduled::NewScheduledJob,

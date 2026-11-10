@@ -1504,6 +1504,9 @@ fn spawn_scheduled_jobs_worker(
                             };
                             for occurrence in claimed {
                                 let job = occurrence.job;
+                                let owner_id = job.owner_id.as_deref().unwrap_or_else(|| store.owner_id());
+                                let job_store = store.scoped_to(owner_id);
+                                let job_agent = agent.clone().with_memory_owner(owner_id);
                                 let prompt = match scheduler.build_prompt(&job).await {
                                     Ok(prompt) => prompt,
                                     Err(error) => {
@@ -1521,7 +1524,7 @@ fn spawn_scheduled_jobs_worker(
                                     &format!("scheduled-job: {}", job.id),
                                 );
                                 if let Err(error) = ensure_scheduled_thread(
-                                    &store,
+                                    &job_store,
                                     thread_id,
                                     &job.name,
                                     workspace.as_deref(),
@@ -1536,7 +1539,7 @@ fn spawn_scheduled_jobs_worker(
                                 }
                                 let turn = tokio::time::timeout(
                                     timeout,
-                                    agent.execute_turn(thread_id, &prompt),
+                                    job_agent.execute_turn(thread_id, &prompt),
                                 )
                                 .await;
                                 match turn {
@@ -2648,7 +2651,10 @@ mod scheduled_jobs_worker_tests {
             workdir: None,
             context_from: None,
         };
-        let job = scheduler.create_job(&request, Some(owner)).await.expect("job");
+        let job = scheduler
+            .create_job(&request, Some(owner))
+            .await
+            .expect("job");
 
         let shutdown = tokio_util::sync::CancellationToken::new();
         let worker = spawn_scheduled_jobs_worker(
@@ -2666,9 +2672,10 @@ mod scheduled_jobs_worker_tests {
         let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
         let runs = loop {
             let runs = scheduler.list_runs(&job.id, 5).await.expect("run history");
-            if runs.iter().any(|run| {
-                run.status == "succeeded" || run.status == "failed"
-            }) {
+            if runs
+                .iter()
+                .any(|run| run.status == "succeeded" || run.status == "failed")
+            {
                 break runs;
             }
             assert!(
@@ -2685,7 +2692,11 @@ mod scheduled_jobs_worker_tests {
             .iter()
             .filter(|run| run.status == "succeeded" || run.status == "failed")
             .collect();
-        assert_eq!(terminal.len(), 1, "one claimed occurrence, one terminal run");
+        assert_eq!(
+            terminal.len(),
+            1,
+            "one claimed occurrence, one terminal run"
+        );
         assert!(
             terminal[0].detail.is_some(),
             "the outcome text is recorded on the run history"

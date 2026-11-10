@@ -303,9 +303,10 @@ async fn cronjob_manage(request: HandlerRequest<'_>) -> ToolOutput {
     let HandlerRequest {
         registry,
         arguments,
+        invocation,
         ..
     } = request;
-    registry.execute_cronjob_manage(arguments).await
+    registry.execute_cronjob_manage(arguments, invocation).await
 }
 
 async fn web_search(request: HandlerRequest<'_>) -> ToolOutput {

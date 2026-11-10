@@ -105,10 +105,15 @@ fn job_json(job: &ScheduledJob) -> Value {
 
 fn repository(
     state: &AppState,
+    principal: &Principal,
 ) -> Result<std::sync::Arc<dyn phoenix_storage_surrealdb::ScheduledJobRepository>, Response> {
-    state.scheduled_job_repository.clone().ok_or_else(|| {
-        unavailable("the scheduled-job repository is not configured for this installation")
-    })
+    state
+        .scheduled_job_repository
+        .clone()
+        .map(|repository| repository.scoped_to(&super::owner(principal)))
+        .ok_or_else(|| {
+            unavailable("the scheduled-job repository is not configured for this installation")
+        })
 }
 
 fn job_state(value: Option<&str>) -> JobState {
@@ -125,8 +130,7 @@ async fn list_tasks(
     principal: Principal,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -154,7 +158,7 @@ async fn create_task(
     principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -249,8 +253,13 @@ async fn create_task(
     }
 }
 
-async fn set_state(state: AppState, job_id: String, next: JobState) -> Response {
-    let repository = match repository(&state) {
+async fn set_state(
+    state: AppState,
+    principal: &Principal,
+    job_id: String,
+    next: JobState,
+) -> Response {
+    let repository = match repository(&state, principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -277,8 +286,7 @@ async fn pause_task(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    let _ = principal;
-    set_state(state, job_id, JobState::Paused).await
+    set_state(state, &principal, job_id, JobState::Paused).await
 }
 
 async fn resume_task(
@@ -286,8 +294,7 @@ async fn resume_task(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    let _ = principal;
-    set_state(state, job_id, JobState::Active).await
+    set_state(state, &principal, job_id, JobState::Active).await
 }
 
 async fn list_runs(
@@ -296,8 +303,7 @@ async fn list_runs(
     Path(job_id): Path<String>,
     Query(params): Query<BTreeMap<String, String>>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -330,8 +336,7 @@ async fn trigger_task(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -435,7 +440,7 @@ async fn launch_blueprint(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -564,8 +569,7 @@ async fn get_task(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -649,7 +653,7 @@ async fn patch_task(
     Path(job_id): Path<String>,
     Json(body): Json<Value>,
 ) -> Response {
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -718,8 +722,7 @@ async fn delete_task(
     principal: Principal,
     Path(job_id): Path<String>,
 ) -> Response {
-    let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };
@@ -948,7 +951,7 @@ async fn preview_cron(
 
 async fn queue_health(State(state): State<AppState>, principal: Principal) -> Response {
     let _ = principal;
-    let repository = match repository(&state) {
+    let repository = match repository(&state, &principal) {
         Ok(repository) => repository,
         Err(response) => return response,
     };

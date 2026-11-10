@@ -103,6 +103,16 @@ impl Scheduler {
         &self.config
     }
 
+    /// Return an API view whose reads and mutations are limited to one owner.
+    /// The installation worker keeps the original unscoped scheduler so it can
+    /// dispatch due occurrences for every owner.
+    pub fn scoped_to(&self, owner_id: &str) -> Self {
+        Self {
+            repository: self.repository.scoped_to(owner_id),
+            config: self.config.clone(),
+        }
+    }
+
     /// Create a job from a request.
     ///
     /// The schedule is parsed here, so an unrecognised schedule is refused at creation

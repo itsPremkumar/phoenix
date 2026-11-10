@@ -5014,10 +5014,19 @@ impl ToolRegistry {
     }
 
     /// `cronjob_manage` ΓÇö manage the jobs that run unattended.
-    async fn execute_cronjob_manage(&self, arguments: &Value) -> ToolOutput {
+    async fn execute_cronjob_manage(
+        &self,
+        arguments: &Value,
+        invocation: InvocationContext,
+    ) -> ToolOutput {
         let Some(scheduler) = &self.scheduler else {
             return ToolOutput::error("the scheduler is not configured for this run");
         };
+        let scoped_scheduler = invocation
+            .owner_id
+            .as_deref()
+            .map(|owner_id| scheduler.scoped_to(owner_id));
+        let scheduler = scoped_scheduler.as_ref().unwrap_or(scheduler);
         let Some(object) = arguments.as_object() else {
             return ToolOutput::error("arguments must be a JSON object");
         };

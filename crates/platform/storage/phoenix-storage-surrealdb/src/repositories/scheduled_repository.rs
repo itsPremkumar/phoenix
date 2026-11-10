@@ -53,11 +53,15 @@ struct ScheduledRunRecord {
 #[derive(Clone)]
 pub struct SurrealScheduledJobRepository {
     engine: SurrealEngine,
+    owner_id: Option<String>,
 }
 
 impl SurrealScheduledJobRepository {
     pub fn new(engine: SurrealEngine) -> Self {
-        Self { engine }
+        Self {
+            engine,
+            owner_id: None,
+        }
     }
 
     fn error(error: impl std::fmt::Display) -> PhoenixError {
@@ -138,8 +142,28 @@ impl SurrealScheduledJobRepository {
 
 #[async_trait]
 impl ScheduledJobRepository for SurrealScheduledJobRepository {
+    fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn ScheduledJobRepository> {
+        std::sync::Arc::new(Self {
+            engine: self.engine.clone(),
+            owner_id: Some(owner_id.to_owned()),
+        })
+    }
+
     async fn create_scheduled_job(&self, job: &NewScheduledJob) -> Result<()> {
-        let record = Self::job_record(job, Datetime::now())?;
+        let mut job = job.clone();
+        if let Some(owner_id) = &self.owner_id {
+            if job
+                .owner_id
+                .as_deref()
+                .is_some_and(|provided| provided != owner_id)
+            {
+                return Err(PhoenixError::Invalid(
+                    "scheduled-job owner does not match the repository scope".into(),
+                ));
+            }
+            job.owner_id = Some(owner_id.clone());
+        }
+        let record = Self::job_record(&job, Datetime::now())?;
         self.engine
             .db()
             .create::<Option<ScheduledJobRecord>>(record.id.clone())
@@ -150,44 +174,98 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
     }
 
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>> {
-        self.engine
-            .query::<ScheduledJobRecord>(
-                "SELECT * FROM scheduled_job ORDER BY created_at DESC, record_id DESC;",
-            )
-            .await
-            .map_err(Self::error)
-            .map(|rows| rows.into_iter().map(Self::job_row).collect())
+        let rows = match &self.owner_id {
+            Some(owner_id) => {
+                self.engine
+                    .query_with::<ScheduledJobRecord>(
+                        "SELECT * FROM scheduled_job WHERE owner_id = $owner ORDER BY created_at DESC, record_id DESC;",
+                        vec![("owner", value(owner_id.clone()))],
+                    )
+                    .await
+            }
+            None => {
+                self.engine
+                    .query::<ScheduledJobRecord>(
+                        "SELECT * FROM scheduled_job ORDER BY created_at DESC, record_id DESC;",
+                    )
+                    .await
+            }
+        }
+        .map_err(Self::error)?;
+        Ok(rows.into_iter().map(Self::job_row).collect())
     }
 
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>> {
-        self.engine
-            .db()
-            .select(Self::id("scheduled_job", id))
-            .await
-            .map_err(Self::error)
-            .map(|row: Option<ScheduledJobRecord>| row.map(Self::job_row))
+        let rows = match &self.owner_id {
+            Some(owner_id) => {
+                self.engine
+                    .query_with::<ScheduledJobRecord>(
+                        "SELECT * FROM scheduled_job WHERE record_id = $id AND owner_id = $owner LIMIT 1;",
+                        vec![("id", value(id)), ("owner", value(owner_id.clone()))],
+                    )
+                    .await
+            }
+            None => {
+                self.engine
+                    .query_with::<ScheduledJobRecord>(
+                        "SELECT * FROM scheduled_job WHERE record_id = $id LIMIT 1;",
+                        vec![("id", value(id))],
+                    )
+                    .await
+            }
+        }
+        .map_err(Self::error)?;
+        Ok(rows.into_iter().next().map(Self::job_row))
     }
 
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()> {
-        self.engine
-            .query_with::<ScheduledJobRecord>(
+        let (statement, bindings) = match &self.owner_id {
+            Some(owner_id) => (
+                "UPDATE $id SET state = $state, updated_at = time::now() WHERE owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("scheduled_job", id))),
+                    ("state", value(state.as_str())),
+                    ("owner", value(owner_id.clone())),
+                ],
+            ),
+            None => (
                 "UPDATE $id SET state = $state, updated_at = time::now() RETURN AFTER;",
                 vec![
                     ("id", value(Self::id("scheduled_job", id))),
                     ("state", value(state.as_str())),
                 ],
-            )
+            ),
+        };
+        let updated = self
+            .engine
+            .query_with::<ScheduledJobRecord>(statement, bindings)
             .await
             .map_err(Self::error)?;
+        if updated.is_empty() {
+            return Err(PhoenixError::NotFound {
+                entity: "scheduled job",
+                id: id.to_owned(),
+            });
+        }
         Ok(())
     }
 
     async fn remove_scheduled_job(&self, id: &str) -> Result<bool> {
-        self.engine
-            .query_with::<ScheduledJobRecord>(
+        let (statement, bindings) = match &self.owner_id {
+            Some(owner_id) => (
+                "DELETE $id WHERE owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(Self::id("scheduled_job", id))),
+                    ("owner", value(owner_id.clone())),
+                ],
+            ),
+            None => (
                 "DELETE $id RETURN BEFORE;",
                 vec![("id", value(Self::id("scheduled_job", id)))],
-            )
+            ),
+        };
+        self.engine
+            .query_with::<ScheduledJobRecord>(statement, bindings)
             .await
             .map_err(Self::error)
             .map(|rows| !rows.is_empty())
@@ -199,6 +277,12 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         now: &str,
         next_run_at: Option<&str>,
     ) -> Result<Option<ClaimedOccurrence>> {
+        // The owner field is immutable after creation. Checking it before opening
+        // the claim transaction keeps the installation worker unscoped while an
+        // API-bound view cannot claim another owner's job.
+        if self.owner_id.is_some() && self.get_scheduled_job(job_id).await?.is_none() {
+            return Ok(None);
+        }
         let now = Self::timestamp(now, "claim")?;
         let next_run_at = next_run_at
             .map(|raw| Self::timestamp(raw, "next run"))
@@ -297,6 +381,11 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         run_id: Option<&str>,
         detail: Option<&str>,
     ) -> Result<()> {
+        if self.owner_id.is_some() && self.get_scheduled_job(job_id).await?.is_none() {
+            return Err(PhoenixError::Invalid(
+                "scheduled job is outside the repository owner scope".into(),
+            ));
+        }
         let instant = Self::timestamp(instant, "occurrence")?;
         let now = Datetime::now();
         let run_key = Self::id("scheduled_run", &Self::run_id(job_id, &instant.to_string()));
@@ -341,6 +430,9 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
     }
 
     async fn list_scheduled_runs(&self, job_id: &str, limit: usize) -> Result<Vec<ScheduledRun>> {
+        if self.owner_id.is_some() && self.get_scheduled_job(job_id).await?.is_none() {
+            return Ok(Vec::new());
+        }
         let job_key = Self::id("scheduled_job", job_id);
         let limit = limit.clamp(1, 10_000) as i64;
         let rows = self
@@ -480,5 +572,62 @@ mod tests {
                 .state,
             JobState::Completed
         );
+    }
+
+    #[tokio::test]
+    async fn scoped_views_isolate_scheduled_jobs_and_reject_owner_spoofing() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let system = SurrealScheduledJobRepository::new(engine);
+        let owner_a = system.scoped_to("owner-a");
+        let owner_b = system.scoped_to("owner-b");
+
+        let mut owned_a = job("job-owner-a", "every", "2026-01-01T09:00:00Z");
+        owned_a.owner_id = Some("owner-a".into());
+        owner_a.create_scheduled_job(&owned_a).await.unwrap();
+        let mut owned_b = job("job-owner-b", "every", "2026-01-01T09:00:00Z");
+        owned_b.owner_id = Some("owner-b".into());
+        owner_b.create_scheduled_job(&owned_b).await.unwrap();
+
+        let visible_to_a = owner_a.list_scheduled_jobs().await.unwrap();
+        assert_eq!(visible_to_a.len(), 1);
+        assert_eq!(visible_to_a[0].id, owned_a.id);
+        assert!(owner_a
+            .get_scheduled_job(&owned_b.id)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(owner_a
+            .list_scheduled_runs(&owned_b.id, 10)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(owner_a
+            .claim_due_occurrence(&owned_b.id, "2026-01-01T09:00:00Z", None)
+            .await
+            .unwrap()
+            .is_none());
+        assert!(owner_a
+            .finish_scheduled_run(&owned_b.id, "2026-01-01T09:00:00Z", "ok", None, None,)
+            .await
+            .is_err());
+
+        assert!(owner_a
+            .set_scheduled_job_state(&owned_b.id, JobState::Paused)
+            .await
+            .is_err());
+        assert!(!owner_a.remove_scheduled_job(&owned_b.id).await.unwrap());
+        assert_eq!(
+            system
+                .get_scheduled_job(&owned_b.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .state,
+            JobState::Active
+        );
+
+        let mut spoofed = job("job-spoofed", "every", "2026-01-01T09:00:00Z");
+        spoofed.owner_id = Some("owner-b".into());
+        assert!(owner_a.create_scheduled_job(&spoofed).await.is_err());
     }
 }
