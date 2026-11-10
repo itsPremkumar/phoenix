@@ -2651,6 +2651,10 @@ mod scheduled_jobs_worker_tests {
 
     struct ScheduledWorkerProvider;
 
+    struct StalledScheduledWorkerProvider {
+        started: Arc<tokio::sync::Notify>,
+    }
+
     #[async_trait]
     impl ChatProvider for ScheduledWorkerProvider {
         fn id(&self) -> &str {
@@ -2680,6 +2684,38 @@ mod scheduled_jobs_worker_tests {
                 finish_reason: Some(FinishReason::Stop),
                 ..Default::default()
             })])))
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(Vec::new())
+        }
+
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[async_trait]
+    impl ChatProvider for StalledScheduledWorkerProvider {
+        fn id(&self) -> &str {
+            "scheduled-worker-stalled-test"
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+
+        async fn complete(&self, _request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            futures_util::future::pending().await
+        }
+
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            self.started.notify_one();
+            Ok(Box::pin(futures_util::stream::pending()))
         }
 
         async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
@@ -2874,5 +2910,104 @@ mod scheduled_jobs_worker_tests {
             None,
             "the job records its last run status"
         );
+    }
+
+    /// Host shutdown cancels a provider stream already in flight and durably finishes the
+    /// occurrence as interrupted instead of letting the abandoned turn run detached.
+    #[tokio::test]
+    async fn shutdown_cancels_an_in_flight_scheduled_turn() {
+        let owner = "scheduled-worker-cancel-test";
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(owner)
+            .await
+            .expect("SurrealDB test repositories");
+        let store = repositories.store_for_owner(owner);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let mut config = phoenix_config::Config::default();
+        config.default_model = Some("scheduled-worker-stalled-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "scheduled-worker-stalled-test".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "scheduled-worker-stalled-model".into(),
+            provider: "scheduled-worker-stalled-test".into(),
+            model: "stalled-test-model".into(),
+            ..Default::default()
+        });
+        let models = phoenix_models::ModelRouter::new(
+            vec![Arc::new(StalledScheduledWorkerProvider {
+                started: started.clone(),
+            })],
+            ModelRegistry::build(&config.models, &config.providers),
+            None,
+            None,
+        );
+        let tools = phoenix_tools::ToolRegistry::new(&[], false, &[]).expect("tool registry");
+        let agent = build_background_agent(
+            &config,
+            &store,
+            repositories.memory.clone(),
+            repositories.goals.clone(),
+            repositories.runs.clone(),
+            repositories.tasks.clone(),
+            repositories.tool_ledger.clone(),
+            repositories.audit.clone(),
+            models,
+            &tools,
+        );
+        let scheduler = phoenix_scheduler::Scheduler::with_repository(
+            repositories.scheduled_jobs.clone(),
+            phoenix_scheduler::SchedulerConfig {
+                tick_seconds: 1,
+                ..Default::default()
+            },
+        );
+        let request = phoenix_scheduler::JobRequest {
+            name: "shutdown-cancellation-test".into(),
+            prompt: "wait for the provider response".into(),
+            schedule: (chrono::Utc::now() + chrono::Duration::seconds(3))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            model: None,
+            provider: None,
+            workdir: None,
+            context_from: None,
+        };
+        let job = scheduler
+            .create_job(&request, Some(owner))
+            .await
+            .expect("scheduled job");
+        let shutdown = tokio_util::sync::CancellationToken::new();
+        let worker = spawn_scheduled_jobs_worker(
+            scheduler.clone(),
+            agent,
+            store,
+            None,
+            30,
+            1,
+            shutdown.clone(),
+        )
+        .expect("worker");
+
+        tokio::time::timeout(std::time::Duration::from_secs(15), started.notified())
+            .await
+            .expect("scheduled turn reached the stalled provider");
+        shutdown.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(10), worker)
+            .await
+            .expect("worker exits after cancelling its active turn")
+            .expect("worker task joins");
+
+        let runs = scheduler.list_runs(&job.id, 5).await.expect("run history");
+        assert_eq!(runs.len(), 1, "the one claimed occurrence is recorded");
+        assert_eq!(runs[0].status, "interrupted");
+        assert!(runs[0]
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("cancelled during shutdown")));
+        assert!(runs[0]
+            .run_id
+            .as_deref()
+            .is_some_and(|run_id| !run_id.is_empty()));
     }
 }
