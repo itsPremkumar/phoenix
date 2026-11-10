@@ -8705,7 +8705,10 @@ impl AgentRunner {
                         .with_id(call.id.clone()),
                 );
                 history.push(result_message);
-                if output.is_error {
+                // Only a broken tool counts towards the stop. A command that ran and
+                // reported a failure is the evidence a coding task is made of, and
+                // ending the run on it would stop the agent before it could act on it.
+                if output.tool_failed {
                     consecutive_tool_errors += 1;
                     if max_consecutive_tool_errors > 0
                         && consecutive_tool_errors >= max_consecutive_tool_errors

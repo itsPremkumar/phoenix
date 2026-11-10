@@ -299,7 +299,13 @@ impl ProviderAdapter {
     }
 
     fn endpoint(&self, path: &str) -> String {
-        let base = self.inner.base_url.trim_end_matches('/');
+        let mut base = self.inner.base_url.trim_end_matches('/');
+        // A base URL that already names the API version is a common way to write it
+        // down, and the version must not be added twice: `/v1` plus `/v1/chat/completions`
+        // is a URL the provider does not know.
+        if path.starts_with("/v1/") && base.ends_with("/v1") {
+            base = base.trim_end_matches("/v1");
+        }
         match self.inner.kind {
             ProviderKind::Gemini
                 if !self.inner.api_key.is_empty()
@@ -964,11 +970,34 @@ impl ProviderAdapter {
     }
 
     fn to_ollama_request(&self, req: &ChatRequest) -> PResult<Value> {
-        let messages = req
+        let mut messages = req
             .messages
             .iter()
             .map(openai_message)
             .collect::<PResult<Vec<Value>>>()?;
+        // Ollama's own chat API takes a tool call's arguments as an object, where the
+        // OpenAI-compatible shape takes them as a JSON string. The message serializer
+        // speaks the OpenAI shape, so the arguments are unwrapped here: without it the
+        // second turn of a tool call is rejected by Ollama's parser and the run ends
+        // with "Value looks like object, but can't find closing '}' symbol".
+        for message in messages.iter_mut() {
+            let Some(calls) = message
+                .get_mut("tool_calls")
+                .and_then(|calls| calls.as_array_mut())
+            else {
+                continue;
+            };
+            for call in calls.iter_mut() {
+                let Some(arguments) = call.pointer_mut("/function/arguments") else {
+                    continue;
+                };
+                if let Some(text) = arguments.as_str() {
+                    if let Ok(value) = serde_json::from_str::<Value>(text) {
+                        *arguments = value;
+                    }
+                }
+            }
+        }
         let mut body = json!({
             "model": req.model,
             "messages": messages,
@@ -2108,5 +2137,103 @@ fn ndjson_lines(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn an_ollama_adapter() -> ProviderAdapter {
+        ProviderAdapter::new(AdapterConfig::from_parts(
+            "ollama",
+            ProviderKind::Ollama,
+            phoenix_config::WireApi::ChatCompletions,
+            "http://localhost:11434",
+            SecretType::new(""),
+            30_000,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the adapter builds")
+    }
+
+    /// Ollama takes a tool call's arguments as an object.
+    ///
+    /// The OpenAI-compatible shape takes them as a JSON string, and the message
+    /// serializer speaks that shape. Without the unwrapping, Ollama's parser rejects
+    /// the second turn of a tool call and the run ends there.
+    #[test]
+    fn an_ollama_request_carries_tool_arguments_as_an_object() {
+        let adapter = an_ollama_adapter();
+        let call = ToolCall::new("fs_write", json!({"path": "probe.txt", "content": "hello"}));
+        let request = ChatRequest::new(
+            "llama3.1:8b",
+            vec![Message::assistant_tool_calls(vec![call], "")],
+        );
+        let body = adapter
+            .to_ollama_request(&request)
+            .expect("the body builds");
+        let arguments = &body["messages"][0]["tool_calls"][0]["function"]["arguments"];
+        assert!(
+            arguments.is_object(),
+            "the arguments must be an object for Ollama: {arguments}"
+        );
+        assert_eq!(arguments["path"], json!("probe.txt"));
+        assert_eq!(arguments["content"], json!("hello"));
+    }
+
+    /// A message without tool calls is left exactly as it was.
+    #[test]
+    fn an_ollama_request_without_tool_calls_is_unchanged() {
+        let adapter = an_ollama_adapter();
+        let request = ChatRequest::new("llama3.1:8b", vec![Message::user("hello")]);
+        let body = adapter
+            .to_ollama_request(&request)
+            .expect("the body builds");
+        assert_eq!(body["messages"][0]["role"], json!("user"));
+        assert_eq!(body["messages"][0]["content"], json!("hello"));
+        assert!(body["messages"][0].get("tool_calls").is_none());
+    }
+
+    /// A base URL that already names the API version is not doubled.
+    #[test]
+    fn a_base_url_that_names_the_version_is_not_doubled() {
+        let adapter = ProviderAdapter::new(AdapterConfig::from_parts(
+            "ovh",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+            "https://gateway.example/v1",
+            SecretType::new(""),
+            30_000,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the adapter builds");
+        assert_eq!(
+            adapter.endpoint("/v1/chat/completions"),
+            "https://gateway.example/v1/chat/completions"
+        );
+    }
+
+    /// A base URL without the version still gets it.
+    #[test]
+    fn a_base_url_without_the_version_gets_it() {
+        let adapter = ProviderAdapter::new(AdapterConfig::from_parts(
+            "openrouter",
+            ProviderKind::OpenAiCompatible,
+            phoenix_config::WireApi::ChatCompletions,
+            "https://openrouter.ai/api",
+            SecretType::new(""),
+            30_000,
+            0,
+            HashMap::new(),
+        ))
+        .expect("the adapter builds");
+        assert_eq!(
+            adapter.endpoint("/v1/chat/completions"),
+            "https://openrouter.ai/api/v1/chat/completions"
+        );
     }
 }

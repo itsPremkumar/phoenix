@@ -1403,7 +1403,16 @@ impl ToolRegistry {
             // and shell tools arrive as plugin tools), but the opt-in web and browser
             // families are policy-driven specs whose execution machinery this
             // constructor already builds from the same policy.
-            specs: opt_in_web_and_browser_specs(config),
+            specs: {
+                let mut specs = opt_in_web_and_browser_specs(config);
+                // The bridge tools are registered like any other tool. They are the
+                // registry's own handlers, so a registry that advertises them without
+                // registering them offers the model a call that is always refused.
+                if config.tool_search.mode != ToolSearchMode::Off {
+                    specs.extend(tool_search::bridge_specs());
+                }
+                specs
+            },
             plugins: std::collections::HashMap::new(),
             toolsets: build_toolsets(config),
             tool_search: config.tool_search.clone(),
@@ -1727,11 +1736,18 @@ impl ToolRegistry {
         }
         if jail.is_some() && !config.read_only && config.shell_enabled() {
             specs.push(test_runner::spec());
+            // The model is told which executables it may run. An allowlist it has to
+            // discover by trial and error is an allowlist it will keep guessing at, and
+            // every guess is a failed tool call.
+            let allowlist = config.shell_allowlist.join(", ");
+            let program_description = format!("Allowlisted executable name — one of: {allowlist}");
             specs.push(
                 ToolSpec::new(
                     "shell_exec",
-                    "Run one allowlisted executable with an explicit argument vector and no implicit shell, from inside a workspace root. Output is bounded and the process is killed on timeout.",
-                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
+                    format!(
+                        "Run one allowlisted executable with an explicit argument vector and no implicit shell, from inside a workspace root. The allowlisted executables are: {allowlist}. Output is bounded and the process is killed on timeout."
+                    ),
+                    json!({"type":"object","properties":{"program":{"type":"string","description":program_description},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
                     RiskLevel::Destructive,
                 )
                 .with_timeout_ms(SHELL_TIMEOUT_MS)
@@ -1754,8 +1770,10 @@ impl ToolRegistry {
             specs.push(
                 ToolSpec::new(
                     "exec_command",
-                    "Run one allowlisted executable as a managed session (pipes by default, a PTY with `tty`). Returns the output produced so far plus a session id while the process is still running; continue it with `write_stdin`. Commands that finish within the wait return immediately.",
-                    json!({"type":"object","properties":{"program":{"type":"string","description":"Allowlisted executable name"},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"tty":{"type":"boolean","description":"Allocate a PTY instead of pipes; required for interactive programs"},"yield_time_ms":{"type":"integer","description":"Wait before returning output. Defaults to 10000 ms; effective range is 250-30000 ms (at least 10000 ms on Windows)."},"max_output_tokens":{"type":"integer","description":"Approximate output budget; defaults to 10000 tokens"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
+                    format!(
+                        "Run one allowlisted executable as a managed session (pipes by default, a PTY with `tty`). Returns the output produced so far plus a session id while the process is still running; continue it with `write_stdin`. Commands that finish within the wait return immediately. The allowlisted executables are: {allowlist}."
+                    ),
+                    json!({"type":"object","properties":{"program":{"type":"string","description":program_description},"args":{"type":"array","items":{"type":"string"},"description":"Up to 100 literal arguments; no shell interpolation"},"cwd":{"type":"string","description":"Optional workspace-relative working directory"},"tty":{"type":"boolean","description":"Allocate a PTY instead of pipes; required for interactive programs"},"yield_time_ms":{"type":"integer","description":"Wait before returning output. Defaults to 10000 ms; effective range is 250-30000 ms (at least 10000 ms on Windows)."},"max_output_tokens":{"type":"integer","description":"Approximate output budget; defaults to 10000 tokens"},"sandbox_permissions":{"type":"string","enum":["use_default","require_escalated"],"description":"`require_escalated` asks the operator to run this command with escalated permissions; approval is required. Defaults to `use_default`."}},"required":["program"],"additionalProperties":false}),
                     RiskLevel::Destructive,
                 )
                 .with_timeout_ms(EXEC_COMMAND_TIMEOUT_MS)
@@ -2588,19 +2606,20 @@ impl ToolRegistry {
                     .iter()
                     .find(|inner_spec| inner_spec.name == inner)
                 {
-                    let inner_decision = self.policy.evaluate(inner_spec);
-                    if matches!(inner_decision, ToolDecision::Deny { .. }) {
-                        return inner_decision;
-                    }
-                    if inner_spec.risk.requires_approval_by_default() {
-                        return ToolDecision::Ask {
+                    // The inner tool's own decision decides, so the operator's ceiling
+                    // applies: a tool the operator lets run unattended runs unattended
+                    // through the bridge too. Only the *reason* the approval is asked
+                    // for is the bridge's, because the bridge is what the model called.
+                    return match self.policy.evaluate(inner_spec) {
+                        ToolDecision::Deny { reason } => ToolDecision::Deny { reason },
+                        ToolDecision::Ask { .. } => ToolDecision::Ask {
                             reason: format!(
                                 "`{inner}` is a {} tool and requires approval before it runs",
                                 inner_spec.risk.as_str()
                             ),
-                        };
-                    }
-                    return inner_decision;
+                        },
+                        ToolDecision::Allow => ToolDecision::Allow,
+                    };
                 }
             }
         }
@@ -6383,6 +6402,7 @@ impl ToolRegistry {
             SHELL_OUTPUT_BYTES,
             timeout,
             self.sandbox.as_deref(),
+            &self.shell_allowlist,
         )
         .await;
         let succeeded = !process.is_error;
@@ -6477,7 +6497,8 @@ impl ToolRegistry {
             .any(|allowed| allowed.eq_ignore_ascii_case(program))
         {
             return ToolOutput::error(format!(
-                "`{program}` is not on the configured shell allowlist"
+                "`{program}` is not on the configured shell allowlist. The allowlisted executables are: {}",
+                self.shell_allowlist.join(", ")
             ));
         }
         let args = match shell_arguments(arguments) {
@@ -6535,6 +6556,7 @@ impl ToolRegistry {
             SHELL_OUTPUT_BYTES,
             std::time::Duration::from_millis(SHELL_TIMEOUT_MS),
             self.sandbox.as_deref(),
+            &self.shell_allowlist,
         )
         .await;
         self.finish_file_write_intent(intent_id.as_deref(), !output.is_error)
@@ -7243,6 +7265,37 @@ fn new_chunk_id() -> String {
 /// Run one allowlisted program without a shell. The child inherits only an allowlisted
 /// environment, is killed on timeout, and its combined output is bounded. Under `os_enforced`
 /// the spawn target is the platform sandbox wrapper; a refused wrap never runs anything.
+/// Trim text to a byte budget, keeping both the beginning and the end.
+///
+/// A compiler's error is at the end of its output and a test's summary is at the end
+/// of its log, so both ends matter: cutting only the tail would hide the reason the
+/// command failed.
+fn trim_text(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let marker = "\n\n[output truncated]\n\n";
+    if marker.len() >= max_bytes {
+        let end = (0..=max_bytes)
+            .rev()
+            .find(|index| marker.is_char_boundary(*index))
+            .unwrap_or(0);
+        return marker[..end].to_string();
+    }
+    let remaining = max_bytes - marker.len();
+    let head_budget = remaining / 2;
+    let tail_budget = remaining - head_budget;
+    let mut head_end = head_budget;
+    while head_end > 0 && !text.is_char_boundary(head_end) {
+        head_end -= 1;
+    }
+    let mut tail_start = text.len().saturating_sub(tail_budget);
+    while tail_start < text.len() && !text.is_char_boundary(tail_start) {
+        tail_start += 1;
+    }
+    format!("{}{}{}", &text[..head_end], marker, &text[tail_start..])
+}
+
 async fn run_allowlisted_command(
     program: &str,
     args: &[String],
@@ -7250,6 +7303,7 @@ async fn run_allowlisted_command(
     output_limit: usize,
     timeout: std::time::Duration,
     sandbox: Option<&SandboxRuntime>,
+    allowlist: &[String],
 ) -> ToolOutput {
     let (spawn_program, spawn_args, sandbox_env) = match sandbox {
         None => (program.to_string(), args.to_vec(), Vec::new()),
@@ -7281,7 +7335,17 @@ async fn run_allowlisted_command(
     .await
     {
         Ok(captured) => captured,
-        Err(error) => return ToolOutput::error(format!("could not run `{program}`: {error}")),
+        // The executable is on the allowlist but could not be started: it is not
+        // installed, or it is not on PATH. The tool did its job and reported what it
+        // found, and the list of what *is* allowed is the fastest way back to a
+        // command that runs.
+        Err(error) => {
+            return ToolOutput::error(format!(
+                "could not run `{program}`: {error}. The allowlisted executables are: {}",
+                allowlist.join(", ")
+            ))
+            .as_result()
+        }
     };
     let stdout = String::from_utf8_lossy(&captured.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&captured.stderr).into_owned();
@@ -7315,7 +7379,24 @@ async fn run_allowlisted_command(
             None => "a signal".to_string(),
         }
     );
-    let output = ToolOutput::ok(summary).with_structured(json!({
+    // The model reads the content, not the structured payload. A command whose output
+    // the model cannot see is a command it cannot learn from: the compiler error, the
+    // failing assertion and the line the program printed are the whole point of
+    // running it.
+    let mut content = summary.clone();
+    if !stdout.trim().is_empty() {
+        content.push_str("\n--- stdout ---\n");
+        content.push_str(stdout.trim_end());
+    }
+    if !stderr.trim().is_empty() {
+        content.push_str("\n--- stderr ---\n");
+        content.push_str(stderr.trim_end());
+    }
+    if truncated {
+        content.push_str("\n--- the output was truncated ---");
+    }
+    let content = trim_text(&content, SHELL_OUTPUT_BYTES);
+    let output = ToolOutput::ok(content).with_structured(json!({
         "program": program,
         "args": args,
         "cwd": cwd.display().to_string(),
@@ -7333,8 +7414,12 @@ async fn run_allowlisted_command(
     if success {
         output
     } else {
+        // The command ran and reported a failure. That is a result the model has to
+        // read in order to fix it — a test that does not pass, a compiler that found
+        // an error — so it is not counted as a broken tool.
         let mut failed = output;
         failed.is_error = true;
+        failed.tool_failed = false;
         failed
     }
 }
@@ -9236,6 +9321,116 @@ mod tests {
         assert!(withheld.execute("shell_exec", &json!({})).await.is_error);
     }
 
+    /// The model is told which executables it may run.
+    ///
+    /// An allowlist the model has to discover by trial and error is an allowlist it
+    /// keeps guessing at, and every guess is a failed tool call.
+    #[test]
+    fn the_shell_tool_names_the_allowlisted_executables() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into(), "git".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let shell = registry
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "shell_exec")
+            .expect("the shell tool is advertised");
+        assert!(
+            shell.description.contains("cargo, git"),
+            "the description must name the allowlist: {}",
+            shell.description
+        );
+        let program = shell.input_schema["properties"]["program"]["description"]
+            .as_str()
+            .unwrap_or_default()
+            .to_string();
+        assert!(
+            program.contains("cargo, git"),
+            "the program argument must name the allowlist: {program}"
+        );
+    }
+
+    /// A command that ran and failed is a result, not a broken tool.
+    ///
+    /// A coding task is made of failing commands — a test that does not pass, a
+    /// compiler that found an error. The model has to be able to read them and carry
+    /// on, so they must not be counted as a tool that could not do its job.
+    #[tokio::test]
+    async fn a_command_that_failed_is_a_result_and_not_a_broken_tool() {
+        let dir = tempfile::tempdir().unwrap();
+        let (program, args) = if cfg!(windows) {
+            ("cmd", vec!["/c".to_string(), "exit 3".to_string()])
+        } else {
+            ("sh", vec!["-c".to_string(), "exit 3".to_string()])
+        };
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec![program.to_string(), "phoenix-not-installed".into()],
+            ..Default::default()
+        })
+        .unwrap();
+        let output = registry
+            .execute("shell_exec", &json!({"program": program, "args": args}))
+            .await;
+        assert!(output.is_error, "the command failed: {}", output.content);
+        assert!(
+            !output.tool_failed,
+            "a command that ran and failed is a result the model can act on"
+        );
+
+        // A command the policy refuses is a tool that could not do its job.
+        let refused = registry
+            .execute("shell_exec", &json!({"program": "not-allowed"}))
+            .await;
+        assert!(refused.is_error, "the refusal is an error");
+        assert!(
+            refused.tool_failed,
+            "a refused command is a broken tool and still counts"
+        );
+        assert!(
+            refused.content.contains("not-allowed"),
+            "the refusal names the program: {}",
+            refused.content
+        );
+        assert!(
+            refused.content.contains(program),
+            "the refusal names what may be run: {}",
+            refused.content
+        );
+
+        // A program that is allowed but not installed is a fact the model can act on,
+        // not a tool that failed: the message names what is installed.
+        let missing = registry
+            .execute(
+                "shell_exec",
+                &json!({"program": "phoenix-not-installed", "args": []}),
+            )
+            .await;
+        assert!(missing.is_error, "the missing program is an error");
+        assert!(
+            !missing.tool_failed,
+            "a program that is not installed is a result the model can act on"
+        );
+        assert!(
+            missing.content.contains("phoenix-not-installed"),
+            "the message names the program: {}",
+            missing.content
+        );
+        assert!(
+            missing.content.contains(program),
+            "the message names what may be run: {}",
+            missing.content
+        );
+    }
+
     #[tokio::test]
     async fn read_only_mode_hides_write_and_shell_tools_from_discovery() {
         let dir = tempfile::tempdir().unwrap();
@@ -10126,6 +10321,7 @@ mod tests {
                 4096,
                 std::time::Duration::from_millis(300),
                 None,
+                &[],
             ),
         )
         .await
@@ -11013,6 +11209,73 @@ mod tests {
         .unwrap()
     }
 
+    /// The hosted registry must register the bridge it advertises.
+    ///
+    /// The bridge tools are the registry's own handlers. A registry that shows them
+    /// to the model without registering them offers a call that is always refused,
+    /// and the agent dies on its first attempt to search for a tool.
+    #[tokio::test]
+    async fn the_hosted_registry_registers_the_bridge_it_advertises() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            web_search_enabled: true,
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(registry
+            .visible_specs()
+            .iter()
+            .any(|spec| spec.name == "tool_search"));
+        let output = registry
+            .execute("tool_search", &json!({"query": "web"}))
+            .await;
+        assert!(
+            !output.is_error,
+            "the bridge must run, not be refused: {}",
+            output.content
+        );
+    }
+
+    /// The bridge must not turn an unattended tool into one that needs an operator.
+    ///
+    /// The operator's ceiling decides whether a destructive tool runs unattended. The
+    /// bridge is a pass-through, so it must not raise the bar: a tool the operator
+    /// lets run unattended runs unattended through the bridge too.
+    #[tokio::test]
+    async fn the_bridge_keeps_the_operator_ceiling() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            allow_shell: true,
+            process_sandbox: ProcessSandboxMode::TrustedLocal,
+            shell_allowlist: vec!["cargo".into()],
+            max_auto_risk: Some(RiskLevel::Privileged),
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        let outcome = registry
+            .invoke(ToolInvocation::new(
+                "call-1",
+                tool_search::TOOL_CALL_NAME,
+                json!({"name": "shell_exec", "arguments": {"program": "cargo"}}),
+            ))
+            .await;
+        assert!(
+            matches!(outcome.decision, ToolDecision::Allow),
+            "an unattended tool must stay unattended through the bridge: {:?}",
+            outcome.decision
+        );
+    }
+
     #[test]
     fn the_bridge_replaces_the_deferrable_tools() {
         let dir = tempfile::tempdir().unwrap();
@@ -11113,7 +11376,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bridge_inherits_the_inner_tools_risk() {
+    fn the_bridge_decides_the_inner_tool_the_way_the_policy_decides_it() {
         let dir = tempfile::tempdir().unwrap();
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -11127,7 +11390,10 @@ mod tests {
             ..Default::default()
         })
         .unwrap();
-        // A destructive tool reached through the bridge still needs an approval.
+        // Enabling the shell with a bounded allowlist is the operator's consent, and it
+        // is the same consent the direct call uses. The bridge is a pass-through, so
+        // reaching a tool through it must not raise the bar: an agent that discovered
+        // the tool could not run it, while an agent that named it could.
         let decision = registry.decision_for(
             registry
                 .specs()
@@ -11138,7 +11404,37 @@ mod tests {
             crate::lifecycle::Origin::LoopRun,
             phoenix_trust::SessionMode::Default,
         );
-        assert!(matches!(decision, ToolDecision::Ask { .. }));
+        assert!(
+            matches!(decision, ToolDecision::Allow),
+            "the bridge must decide the inner tool the way the policy does: {decision:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_bridge_does_not_allow_a_tool_the_policy_refuses() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
+            roots: vec![dir.path().to_path_buf()],
+            tool_search: ToolSearchConfig {
+                mode: ToolSearchMode::On,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
+        .unwrap();
+        // The shell is not enabled, so the inner tool is not registered and the bridge
+        // must not be a way around it.
+        let output = registry
+            .execute(
+                "tool_call",
+                &json!({"name": "shell_exec", "arguments": {"program": "echo"}}),
+            )
+            .await;
+        assert!(
+            output.is_error,
+            "a tool the policy refuses must stay refused through the bridge: {}",
+            output.content
+        );
     }
 
     #[test]

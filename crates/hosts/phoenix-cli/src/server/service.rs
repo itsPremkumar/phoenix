@@ -103,9 +103,108 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
     })
 }
 
+/// Refresh the process's `PATH` from the Windows registry.
+///
+/// A service that starts at logon keeps the environment it was handed. When the
+/// operator installs a tool afterwards — Python, a new Node, a toolchain — the
+/// service is the thing that keeps running, and the agent inside it has to be able
+/// to run what the operator just installed. The registry is where Windows keeps the
+/// environment the operator's shell will see next.
+///
+/// The registry's entries come first, and the ones the process already had are kept
+/// behind them, so nothing that works today stops working.
+fn refresh_windows_path() {
+    if !cfg!(windows) {
+        return;
+    }
+    let mut entries: Vec<String> = Vec::new();
+    for key in [
+        "HKCU\\Environment",
+        "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+    ] {
+        let Ok(output) = std::process::Command::new("reg")
+            .args(["query", key, "/v", "Path"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        if !output.status.success() {
+            continue;
+        }
+        let Ok(text) = String::from_utf8(output.stdout) else {
+            continue;
+        };
+        for entry in registry_path_entries(&text) {
+            if !entries
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(&entry))
+            {
+                entries.push(entry);
+            }
+        }
+    }
+    if entries.is_empty() {
+        return;
+    }
+    let existing = std::env::var("PATH").unwrap_or_default();
+    for entry in existing.split(';') {
+        let entry = entry.trim();
+        if !entry.is_empty()
+            && !entries
+                .iter()
+                .any(|known| known.eq_ignore_ascii_case(entry))
+        {
+            entries.push(entry.to_string());
+        }
+    }
+    let refreshed = entries.join(";");
+    tracing::debug!(
+        entries = entries.len(),
+        "the service environment was refreshed"
+    );
+    std::env::set_var("PATH", refreshed);
+}
+
+/// The path entries in the output of `reg query ... /v Path`.
+///
+/// The value name and the type are not translated, so the line is read by shape: the
+/// name, the type, and then the value — which may contain spaces.
+fn registry_path_entries(text: &str) -> Vec<String> {
+    let mut entries = Vec::new();
+    for line in text.lines() {
+        let Some(rest) = line.trim().strip_prefix("Path") else {
+            continue;
+        };
+        let Some((kind, value)) = rest.trim_start().split_once(char::is_whitespace) else {
+            continue;
+        };
+        if !matches!(kind, "REG_EXPAND_SZ" | "REG_SZ") {
+            continue;
+        }
+        for entry in value.trim().split(';') {
+            let entry = entry.trim();
+            if !entry.is_empty()
+                && !entries
+                    .iter()
+                    .any(|known: &String| known.eq_ignore_ascii_case(entry))
+            {
+                entries.push(entry.to_string());
+            }
+        }
+    }
+    entries
+}
+
 /// Run the supervisor in the foreground.
 async fn run_supervisor(no_restart: bool) -> Result<i32> {
     let config = Config::load()?;
+    // The service is the one process that keeps running, so it is the one process
+    // that has to see the machine as it is now: a toolchain the operator installed
+    // after the last logon belongs to the agent that is still running.
+    refresh_windows_path();
     let program = std::env::current_exe().context("the Phoenix program could not be located")?;
     let mut service = config.service.clone();
     service.enabled = true;
@@ -1134,5 +1233,31 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for TeeWriter {
 
     fn make_writer(&'a self) -> Self::Writer {
         self.clone()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The registry's answer is read by shape, not by its words.
+    #[test]
+    fn the_registry_path_is_read_by_shape() {
+        let output = "\r\nHKEY_CURRENT_USER\\Environment\r\n    Path    REG_EXPAND_SZ    C:\\Python312\\;C:\\Tools\\with space\\;C:\\Python312\\\r\n\r\n";
+        assert_eq!(
+            registry_path_entries(output),
+            vec![
+                "C:\\Python312\\".to_string(),
+                "C:\\Tools\\with space\\".to_string(),
+            ],
+            "the entries are read in order and the duplicate is dropped"
+        );
+    }
+
+    #[test]
+    fn a_registry_answer_without_a_path_reads_as_nothing() {
+        assert!(registry_path_entries("").is_empty());
+        assert!(registry_path_entries("HKEY_CURRENT_USER\\Environment\r\n").is_empty());
+        assert!(registry_path_entries("    Path    REG_DWORD    0x1\r\n").is_empty());
     }
 }

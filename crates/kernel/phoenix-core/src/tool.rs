@@ -156,6 +156,14 @@ pub struct ToolOutput {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub structured: Option<Value>,
     pub is_error: bool,
+    /// Whether the tool itself failed, as opposed to the work it did.
+    ///
+    /// A command that ran and reported a failure — a test that does not pass, a
+    /// compiler that found an error — is a result the model has to see in order to fix
+    /// it, not a broken tool. Only a tool that could not do its job is a tool failure,
+    /// and only tool failures end a run that is going nowhere.
+    #[serde(default)]
+    pub tool_failed: bool,
     pub truncated: bool,
     pub duration_ms: u64,
 }
@@ -166,6 +174,7 @@ impl ToolOutput {
             content: content.into(),
             structured: None,
             is_error: false,
+            tool_failed: false,
             truncated: false,
             duration_ms: 0,
         }
@@ -176,9 +185,19 @@ impl ToolOutput {
             content: content.into(),
             structured: None,
             is_error: true,
+            tool_failed: true,
             truncated: false,
             duration_ms: 0,
         }
+    }
+
+    /// Mark the output as a result the model should act on rather than a broken tool.
+    ///
+    /// The output is still an error — the work failed — but the tool did its job and
+    /// reported what happened.
+    pub fn as_result(mut self) -> Self {
+        self.tool_failed = false;
+        self
     }
 
     pub fn with_structured(mut self, value: Value) -> Self {

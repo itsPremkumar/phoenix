@@ -177,6 +177,9 @@ impl CachedDecision {
     pub fn to_output(&self) -> ToolOutput {
         let mut output = ToolOutput::ok(self.output.clone());
         output.is_error = self.is_error;
+        // A cached failure is replayed as the failure it was: the cache does not
+        // remember whether the tool was broken or the work it did was.
+        output.tool_failed = self.is_error;
         output
     }
 }

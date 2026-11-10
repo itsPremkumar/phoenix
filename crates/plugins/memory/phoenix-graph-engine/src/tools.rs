@@ -25,6 +25,7 @@ fn json_output(val: Value) -> ToolOutput {
         content: serde_json::to_string_pretty(&val).unwrap_or_else(|_| val.to_string()),
         structured: Some(val),
         is_error: false,
+        tool_failed: false,
         truncated: false,
         duration_ms: 0,
     }
