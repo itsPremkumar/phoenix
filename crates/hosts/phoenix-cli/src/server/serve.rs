@@ -1558,7 +1558,13 @@ fn spawn_scheduled_jobs_worker(
                                         let detail = bounded_text(&text, SCHEDULED_JOB_DETAIL_BYTES);
                                         tracing::info!(job = %job.id, "a scheduled job ran");
                                         let _ = scheduler
-                                            .finish(&job.id, &occurrence.instant, "succeeded", None, Some(detail.as_str()))
+                                            .finish(
+                                                &job.id,
+                                                &occurrence.instant,
+                                                "succeeded",
+                                                row.run_id.as_deref(),
+                                                Some(detail.as_str()),
+                                            )
                                             .await;
                                     }
                                     Ok(Err(error)) => {
@@ -2604,11 +2610,61 @@ async fn build_graph_engine(
 #[cfg(test)]
 mod scheduled_jobs_worker_tests {
     use super::*;
+    use async_trait::async_trait;
+    use phoenix_core::{FinishReason, ProviderKind};
+    use phoenix_models::{
+        ChatChunk, ChatProvider, ChatRequest, ChatResponse, ChatStream, ModelRegistry,
+        UpstreamModel,
+    };
 
-    /// The worker's whole loop, without a model: a due job is claimed at most once, its
-    /// per-job thread exists, the turn attempt happens, and the run history records one
-    /// terminal outcome. The turn itself fails here (no model is configured in the test
-    /// config), which is the honest terminal state an unconfigured provider must produce.
+    struct ScheduledWorkerProvider;
+
+    #[async_trait]
+    impl ChatProvider for ScheduledWorkerProvider {
+        fn id(&self) -> &str {
+            "scheduled-worker-test"
+        }
+
+        fn kind(&self) -> ProviderKind {
+            ProviderKind::OpenAiCompatible
+        }
+
+        async fn complete(&self, request: &ChatRequest) -> phoenix_core::Result<ChatResponse> {
+            Ok(ChatResponse {
+                content: "scheduled worker completed".into(),
+                tool_calls: Vec::new(),
+                reasoning_content: None,
+                finish_reason: FinishReason::Stop,
+                usage: Default::default(),
+                model: request.model.clone(),
+                latency_ms: 0,
+                raw_finish: None,
+            })
+        }
+
+        async fn stream(&self, _request: ChatRequest) -> phoenix_core::Result<ChatStream> {
+            Ok(Box::pin(futures_util::stream::iter(vec![Ok(ChatChunk {
+                delta_text: "scheduled worker completed".into(),
+                finish_reason: Some(FinishReason::Stop),
+                ..Default::default()
+            })])))
+        }
+
+        async fn list_models(&self) -> phoenix_core::Result<Vec<UpstreamModel>> {
+            Ok(Vec::new())
+        }
+
+        async fn embeddings(
+            &self,
+            _model: &str,
+            _texts: &[String],
+        ) -> phoenix_core::Result<Vec<Vec<f32>>> {
+            Ok(Vec::new())
+        }
+    }
+
+    /// A due job is claimed at most once, a real agent turn succeeds through the provider
+    /// seam, and the durable occurrence retains the run ID and bounded result.
     #[tokio::test]
     async fn a_due_scheduled_job_is_claimed_attempted_and_finished() {
         let owner = "scheduled-worker-test";
@@ -2616,8 +2672,25 @@ mod scheduled_jobs_worker_tests {
             .await
             .expect("SurrealDB test repositories");
         let store = repositories.store_for_owner(owner);
-        let config = phoenix_config::Config::default();
-        let models = phoenix_models::build_router(&config, None, None).expect("model router");
+        let mut config = phoenix_config::Config::default();
+        config.default_model = Some("scheduled-worker-model".into());
+        config.providers.push(phoenix_config::ProviderConfig {
+            id: "scheduled-worker-test".into(),
+            kind: ProviderKind::OpenAiCompatible,
+            ..Default::default()
+        });
+        config.models.push(phoenix_config::ModelConfig {
+            id: "scheduled-worker-model".into(),
+            provider: "scheduled-worker-test".into(),
+            model: "test-model".into(),
+            ..Default::default()
+        });
+        let models = phoenix_models::ModelRouter::new(
+            vec![Arc::new(ScheduledWorkerProvider)],
+            ModelRegistry::build(&config.models, &config.providers),
+            None,
+            None,
+        );
         let tools = phoenix_tools::ToolRegistry::new(&[], false, &[]).expect("tool registry");
         let agent = build_background_agent(
             &config,
@@ -2700,6 +2773,21 @@ mod scheduled_jobs_worker_tests {
         assert!(
             terminal[0].detail.is_some(),
             "the outcome text is recorded on the run history"
+        );
+        assert_eq!(terminal[0].status, "succeeded");
+        assert!(
+            terminal[0]
+                .run_id
+                .as_deref()
+                .is_some_and(|id| !id.is_empty()),
+            "the scheduled run links to its durable agent run"
+        );
+        assert!(
+            terminal[0]
+                .detail
+                .as_deref()
+                .is_some_and(|detail| detail.contains("scheduled worker completed")),
+            "the successful provider response is retained"
         );
         // The per-job thread exists, so a real turn could run and a later occurrence
         // would find its history.
