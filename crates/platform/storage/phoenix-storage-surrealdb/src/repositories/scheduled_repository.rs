@@ -721,6 +721,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn interrupted_claim_recovery_survives_surreal_kv_restart() {
+        let directory = tempfile::tempdir().unwrap();
+        let config = crate::SurrealConfig {
+            endpoint: crate::SurrealEndpoint::Local {
+                path: directory.path().join("scheduled-restart-db"),
+            },
+            ..crate::SurrealConfig::default()
+        };
+        let engine = SurrealEngine::open(&config).await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine.clone());
+        let due = job("job-restart-interrupted", "once", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&due).await.unwrap();
+        repository
+            .claim_due_occurrence(&due.id, "2026-01-01T09:00:00Z", None)
+            .await
+            .unwrap()
+            .expect("the occurrence is claimed before simulated shutdown");
+        engine.shutdown().await.unwrap();
+        drop(repository);
+        drop(engine);
+
+        let restarted_engine = SurrealEngine::open(&config).await.unwrap();
+        let restarted_repository = SurrealScheduledJobRepository::new(restarted_engine.clone());
+        assert_eq!(
+            restarted_repository
+                .list_scheduled_runs(&due.id, 10)
+                .await
+                .unwrap()[0]
+                .status,
+            "running",
+            "the claimed occurrence survives the datastore restart"
+        );
+        assert_eq!(
+            restarted_repository
+                .interrupt_stale_scheduled_runs(
+                    "2026-01-01T09:30:00Z",
+                    "worker stopped before recording an outcome",
+                )
+                .await
+                .unwrap(),
+            1
+        );
+        let recovered = restarted_repository
+            .list_scheduled_runs(&due.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(recovered[0].status, "interrupted");
+        assert!(recovered[0].finished_at.is_some());
+        assert_eq!(
+            restarted_repository
+                .get_scheduled_job(&due.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .last_status
+                .as_deref(),
+            Some("interrupted")
+        );
+        restarted_engine.shutdown().await.unwrap();
+    }
+
+    #[tokio::test]
     async fn paused_jobs_do_not_claim_and_one_shot_jobs_complete_on_claim() {
         let engine = SurrealEngine::open_in_memory().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
