@@ -105,7 +105,7 @@ impl ServiceReport {
         let supervisor_pid = record.as_ref().map(|record| record.pid);
         let server_pid = record.as_ref().and_then(|record| record.server_pid);
         let started_at = record.as_ref().map(|record| record.started_at);
-        let running = supervisor_pid.is_some_and(crate::state::process_is_phoenix);
+        let running = supervisor_pid.is_some_and(crate::state::process_is_alive);
         let state = if running {
             ServiceState::Running
         } else if loaded.journal.crash_loop.is_some() {

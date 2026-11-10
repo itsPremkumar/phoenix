@@ -216,10 +216,16 @@ impl InstanceLock {
                 // A crash, a power loss or a forced kill leaves the file behind, and the
                 // recorded pid may already be gone or may now name an unrelated process.
                 // Treating the file's existence as proof of a running supervisor would
-                // then lock Phoenix out forever, so the recorded pid decides: if it no
-                // longer names Phoenix, the lock is stale and may be reclaimed once.
+                // then lock Phoenix out forever, so the recorded pid decides: a pid that
+                // names nothing, or names another program, leaves a lock that may be
+                // reclaimed once. A live Phoenix — and a live process Phoenix cannot
+                // identify — keeps the lock: displacing it would start a second
+                // supervisor beside a running one.
                 if let Some(pid) = holder_pid {
-                    if !process_is_phoenix(pid) {
+                    if matches!(
+                        process_identity(pid),
+                        ProcessIdentity::Gone | ProcessIdentity::Other
+                    ) {
                         let _ = std::fs::remove_file(path);
                         return Self::acquire(path);
                     }
@@ -320,33 +326,64 @@ pub fn clear_heartbeat(paths: &ServicePaths) {
     let _ = std::fs::remove_file(&paths.heartbeat_file);
 }
 
-/// Whether a process is still running.
+/// What the operating system's process table says about a recorded pid.
 ///
-/// The check is a lookup in the operating system's process table, so it answers the
-/// question the pid file is actually asking: is the number in the file still a live
-/// process, or is it a number the operating system has since handed to something else?
-pub fn process_is_alive(pid: u32) -> bool {
-    phoenix_vitals::process_exists(pid)
+/// The four answers are not the same thing, and Phoenix acts differently on each.
+/// A pid that names nothing is free to reuse; a pid that names another program is not
+/// Phoenix's to signal; a pid that names a process Phoenix cannot read is a process
+/// that may well be Phoenix's own, seen from a context that is not allowed to look.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProcessIdentity {
+    /// Nothing is running under this number.
+    Gone,
+    /// A Phoenix process is running under this number.
+    Phoenix,
+    /// Another program is running under this number.
+    Other,
+    /// A process is running under this number and could not be identified.
+    Unknown,
 }
 
-/// Whether a recorded pid still names a Phoenix process.
+/// Identify the process a recorded pid names.
 ///
-/// A pid is not an identity: once a process exits the operating system may hand the
-/// number to something else. The name is checked before a recorded pid is trusted to
-/// hold the service lock, be killed as a hung supervisor, or be stopped as an orphaned
-/// server. An unreadable name is treated as "not Phoenix", which fails safe: a process
-/// Phoenix cannot identify is left alone rather than signalled.
+/// The name is what tells one process from another: the operating system reuses
+/// numbers, and a recorded pid that now names a different program is not the process
+/// the file claims it is. A name that cannot be read is reported as [`Unknown`]
+/// rather than as [`Gone`], because the two lead to opposite decisions — one to
+/// starting a replacement, the other to leaving a running supervisor alone.
+pub fn process_identity(pid: u32) -> ProcessIdentity {
+    let Some(name) = phoenix_vitals::process_name(pid) else {
+        return if phoenix_vitals::process_exists(pid) {
+            ProcessIdentity::Unknown
+        } else {
+            ProcessIdentity::Gone
+        };
+    };
+    if process_name_is_phoenix(&name) {
+        ProcessIdentity::Phoenix
+    } else {
+        ProcessIdentity::Other
+    }
+}
+
+/// Whether a recorded pid names a live Phoenix process.
 ///
-/// The shipped binary is `phoenix` (`phoenix.exe` on Windows). Cargo adds a `-`/`_`
-/// suffix to the workspace test binaries, which run the same code, so those names are
-/// accepted as well.
+/// Only a positive identification counts. Phoenix signals processes (it stops an
+/// orphan, it kills a hung supervisor), and a process it cannot identify is a
+/// process it must not signal.
 pub fn process_is_phoenix(pid: u32) -> bool {
-    phoenix_vitals::process_name(pid)
-        .as_deref()
-        .is_some_and(process_name_is_phoenix)
+    process_identity(pid) == ProcessIdentity::Phoenix
 }
 
-/// The name rule behind [`process_is_phoenix`], split out so it can be tested without
+/// Whether a recorded pid names a live process.
+///
+/// An unidentified process counts as alive: it may be Phoenix's own, and treating it
+/// as gone would let a second supervisor start beside it.
+pub fn process_is_alive(pid: u32) -> bool {
+    !matches!(process_identity(pid), ProcessIdentity::Gone)
+}
+
+/// The name rule behind [`process_identity`], split out so it can be tested without
 /// depending on the name the test harness gave this process.
 fn process_name_is_phoenix(name: &str) -> bool {
     let name = name.trim().to_ascii_lowercase();
@@ -358,8 +395,42 @@ fn process_name_is_phoenix(name: &str) -> bool {
 mod tests {
     use super::*;
 
+    /// A temporary directory the tests can write into.
+    ///
+    /// The system temporary root is not writable on every machine Phoenix is developed
+    /// on — a locked-down Windows profile refuses the hidden directory `tempfile`
+    /// creates there. The build directory is writable by definition, since the test
+    /// binary was just built into it, so it is the fallback. The assertions are the
+    /// same either way; only the place the fixture lives changes.
+    fn temporary_directory() -> tempfile::TempDir {
+        let mut candidates = vec![std::env::temp_dir()];
+        if let Ok(executable) = std::env::current_exe() {
+            if let Some(target) = executable
+                .parent()
+                .and_then(|deps| deps.parent())
+                .and_then(|profile| profile.parent())
+            {
+                candidates.push(target.to_path_buf());
+            }
+        }
+        let mut failure = None;
+        for candidate in candidates {
+            match tempfile::Builder::new()
+                .prefix("phoenix-supervisor")
+                .tempdir_in(&candidate)
+            {
+                Ok(directory) => return directory,
+                Err(error) => failure = Some(error),
+            }
+        }
+        panic!(
+            "no temporary directory could be created: {}",
+            failure.expect("a failure to report")
+        );
+    }
+
     fn paths() -> (tempfile::TempDir, ServicePaths) {
-        let dir = tempfile::tempdir().expect("temporary directory");
+        let dir = temporary_directory();
         let paths = ServicePaths::new(dir.path().to_path_buf());
         paths.ensure_directories().expect("service directories");
         (dir, paths)
@@ -425,6 +496,26 @@ mod tests {
         assert!(!process_name_is_phoenix("notepad.exe"));
         assert!(!process_name_is_phoenix("chrome"));
         assert!(!process_name_is_phoenix(""));
+    }
+
+    #[test]
+    fn a_pid_with_nothing_behind_it_is_gone() {
+        assert_eq!(process_identity(0), ProcessIdentity::Gone);
+        assert_eq!(process_identity(u32::MAX), ProcessIdentity::Gone);
+        assert!(!process_is_alive(0));
+        assert!(!process_is_phoenix(0));
+    }
+
+    #[test]
+    fn this_process_is_recognized_as_phoenix() {
+        // The test binary is the workspace's own program, so the identity rules must
+        // accept it: a lock held by it may not be reclaimed.
+        assert_eq!(
+            process_identity(std::process::id()),
+            ProcessIdentity::Phoenix
+        );
+        assert!(process_is_alive(std::process::id()));
+        assert!(process_is_phoenix(std::process::id()));
     }
 
     #[test]

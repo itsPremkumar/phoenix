@@ -18,12 +18,12 @@ use anyhow::{Context, Result};
 use phoenix_config::{Config, RestartPolicy, ServiceScope};
 use phoenix_supervisor::journal::SupervisorJournal;
 use phoenix_supervisor::service::{
-    render, render_task_scheduler_watchdog, write_registration, Registration, ServiceManager,
-    ServiceSpec, WINDOWS_WATCHDOG_TASK,
+    render, render_task_scheduler_watchdog, windows_task_launcher, write_registration,
+    Registration, ServiceManager, ServiceSpec, WINDOWS_WATCHDOG_TASK,
 };
 use phoenix_supervisor::state::{
-    clear_heartbeat, heartbeat_is_stale, process_is_alive, process_is_phoenix, request_stop,
-    stop_requested, PidRecord, ServicePaths,
+    clear_heartbeat, heartbeat_is_stale, process_identity, process_is_alive, process_is_phoenix,
+    request_stop, stop_requested, PidRecord, ProcessIdentity, ServicePaths,
 };
 use phoenix_supervisor::{
     HealthProbe, HealthState, ServiceReport, ServiceState, Supervisor, SupervisorConfig,
@@ -232,11 +232,15 @@ fn scope_of(system: bool) -> ServiceScope {
 
 /// Build the registration for this machine.
 fn registration(config: &Config, system: bool) -> Result<Registration> {
-    registration_for(config, system, installed_path(&service_paths(config)))
+    Ok(registration_for(config, system, installed_path(&service_paths(config)))?.1)
 }
 
-/// Build the registration that runs `program`.
-fn registration_for(config: &Config, system: bool, program: PathBuf) -> Result<Registration> {
+/// Build the registration that runs `program`, and the launcher it runs.
+fn registration_for(
+    config: &Config,
+    system: bool,
+    program: PathBuf,
+) -> Result<(ServiceSpec, Registration)> {
     let scope = scope_of(system);
     let manager = ServiceManager::detect(scope);
     let spec = service_spec(
@@ -245,23 +249,26 @@ fn registration_for(config: &Config, system: bool, program: PathBuf) -> Result<R
         vec!["service".to_string(), "run".to_string()],
         SUPERVISOR_TASK,
     );
-    Ok(render(manager, &spec))
+    let registration = render(manager, &spec);
+    Ok((spec, registration))
 }
 
-/// Build the registration for the periodic watchdog pass.
-fn watchdog_registration_for(config: &Config, program: PathBuf) -> Registration {
+/// Build the registration for the periodic watchdog pass, and the launcher it runs.
+fn watchdog_registration_for(config: &Config, program: PathBuf) -> (ServiceSpec, Registration) {
     let spec = service_spec(
         config,
         program,
         vec!["service".to_string(), "ensure".to_string()],
         WINDOWS_WATCHDOG_TASK,
     );
-    render_task_scheduler_watchdog(&spec)
+    let registration = render_task_scheduler_watchdog(&spec);
+    (spec, registration)
 }
 
 /// The shared description of what the operating system starts.
 fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &str) -> ServiceSpec {
-    ServiceSpec {
+    let paths = service_paths(config);
+    let mut spec = ServiceSpec {
         program,
         args,
         working_dir: std::env::current_dir().ok(),
@@ -270,8 +277,66 @@ fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &st
         restart_seconds: config.service.backoff_max_ms / 1000,
         user: None,
         label: label.to_string(),
-        log_dir: Some(service_paths(config).log_dir),
+        log_dir: Some(paths.log_dir.clone()),
+        launcher: None,
+    };
+    spec.launcher = Some(task_launcher_path(&paths, label, &spec));
+    spec
+}
+
+/// The script a Windows task runs.
+///
+/// The script is named after its contents, so a changed installation writes a new
+/// file instead of replacing one that a running `cmd` is still reading. Task
+/// Scheduler parses the action string with its own rules rather than a shell's, so
+/// the action is kept to a single path; the launcher carries the working directory
+/// and the environment into the program.
+fn task_launcher_path(paths: &ServicePaths, label: &str, spec: &ServiceSpec) -> PathBuf {
+    let contents = windows_task_launcher(spec);
+    let name = label.replace('.', "-");
+    paths
+        .service_dir
+        .join(format!("{name}-{}.cmd", content_digest(&contents)))
+}
+
+/// A short, stable digest of the launcher contents.
+fn content_digest(contents: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in contents.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
     }
+    format!("{hash:016x}")
+}
+
+/// Write the script a Windows task runs.
+///
+/// The script is only written when it is not already there with the same contents:
+/// `cmd` reads a batch file while it runs, and rewriting one in place can break the
+/// process that is executing it.
+fn write_task_launcher(spec: &ServiceSpec) -> Result<()> {
+    let Some(launcher) = &spec.launcher else {
+        return Ok(());
+    };
+    let contents = windows_task_launcher(spec);
+    if std::fs::read_to_string(launcher).is_ok_and(|current| current == contents) {
+        return Ok(());
+    }
+    if let Some(parent) = launcher.parent() {
+        std::fs::create_dir_all(parent).with_context(|| {
+            format!(
+                "the launcher directory {} could not be created",
+                parent.display()
+            )
+        })?;
+    }
+    std::fs::write(launcher, &contents).with_context(|| {
+        format!(
+            "the launcher script could not be written to {}",
+            launcher.display()
+        )
+    })?;
+    Ok(())
 }
 
 /// Register the service with the operating system.
@@ -283,8 +348,8 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     } else {
         install_program(&paths)?
     };
-    let registration = registration_for(&config, system, program.clone())?;
-    let watchdog = watchdog_registration_for(&config, program.clone());
+    let (spec, registration) = registration_for(&config, system, program.clone())?;
+    let (watchdog_spec, watchdog) = watchdog_registration_for(&config, program.clone());
     if print_only {
         println!("# {}", registration.manager.as_str());
         if !registration.path.as_os_str().is_empty() {
@@ -297,6 +362,11 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
             println!("# {}", watchdog.manager.as_str());
             println!("{}", watchdog.contents);
             println!("# to activate: {}", watchdog.activation);
+            if let Some(launcher) = &watchdog_spec.launcher {
+                println!("# the task runs this launcher:");
+                println!("{}", windows_task_launcher(&watchdog_spec));
+                println!("# written to {}", launcher.display());
+            }
         }
         if with_tray {
             println!();
@@ -310,12 +380,23 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
             registration.path.display()
         )
     })?;
+    // The launcher has to exist before the task that runs it is registered.
+    write_task_launcher(&spec)?;
     println!("installed the program at {}", program.display());
-    println!(
-        "registered the {} service at {}",
-        registration.manager.as_str(),
-        registration.path.display()
-    );
+    if registration.path.as_os_str().is_empty() {
+        // The Windows registration is a scheduled task, not a file: there is no path
+        // to name, so the task is.
+        println!(
+            "registered the {} service as the {SUPERVISOR_TASK} task",
+            registration.manager.as_str()
+        );
+    } else {
+        println!(
+            "registered the {} service at {}",
+            registration.manager.as_str(),
+            registration.path.display()
+        );
+    }
     if cfg!(windows) {
         install_watchdog(&config, &program)?;
         println!("registered the {WINDOWS_WATCHDOG_TASK} watchdog task");
@@ -341,12 +422,33 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     Ok(0)
 }
 
+/// Remove the launcher scripts the Windows tasks ran.
+///
+/// The scripts are named after their contents, so an upgrade leaves the previous one
+/// behind. They are part of the registration, so removing the registration removes
+/// them. A launcher that a running `cmd` still holds open cannot be deleted; that is
+/// harmless, because the task that ran it has just been removed.
+fn remove_task_launchers(paths: &ServicePaths) {
+    let Ok(entries) = std::fs::read_dir(&paths.service_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if name.starts_with("com-phoenix-") && name.ends_with(".cmd") {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Register (or repair) the Windows watchdog task.
 fn install_watchdog(config: &Config, program: &std::path::Path) -> Result<()> {
     if !cfg!(windows) {
         return Ok(());
     }
-    let registration = watchdog_registration_for(config, program.to_path_buf());
+    let (spec, registration) = watchdog_registration_for(config, program.to_path_buf());
+    // The launcher has to exist before the task that runs it is registered.
+    write_task_launcher(&spec)?;
     let command = registration
         .command
         .as_deref()
@@ -391,6 +493,7 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
     if cfg!(windows) {
         let _ = run_tool("schtasks", &["/Delete", "/TN", WINDOWS_WATCHDOG_TASK, "/F"]);
         println!("removed the {WINDOWS_WATCHDOG_TASK} watchdog task");
+        remove_task_launchers(&service_paths(&config));
     }
     if with_tray {
         if cfg!(windows) {
@@ -416,7 +519,9 @@ fn start() -> Result<i32> {
     } else {
         install_program(&paths)?
     };
-    let registration = registration_for(&config, false, program)?;
+    let (spec, registration) = registration_for(&config, false, program)?;
+    // The launcher has to exist before the task that runs it is registered.
+    write_task_launcher(&spec)?;
     activate(&registration, true)?;
     if cfg!(windows) {
         // Repair an installation made by an older Phoenix that had no watchdog. An
@@ -447,7 +552,7 @@ async fn stop() -> Result<i32> {
         println!("the service is not running");
         return Ok(0);
     };
-    if !process_is_phoenix(record.pid) {
+    if !process_is_alive(record.pid) {
         // The pid is dead, or the operating system reused it for another program.
         // Writing a stop request for that program would be meaningless, and waiting
         // for it to exit would only delay the operator.
@@ -463,7 +568,7 @@ async fn stop() -> Result<i32> {
     stop_registration(&registration);
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     while std::time::Instant::now() < deadline {
-        if !process_is_phoenix(record.pid) {
+        if !process_is_alive(record.pid) {
             println!("the service stopped");
             return Ok(0);
         }
@@ -582,16 +687,36 @@ async fn ensure() -> Result<i32> {
 
     if supervisor_repair {
         let (record, _) = PidRecord::load(&paths.pid_file);
-        let running = record
-            .as_ref()
-            .filter(|record| process_is_phoenix(record.pid));
+        // A supervisor Phoenix cannot identify is still a supervisor: it may be the one
+        // this pass is about to replace, seen from a context that is not allowed to
+        // read it. Treating it as absent would start a second one beside it.
+        let running = record.as_ref().filter(|record| {
+            !matches!(
+                process_identity(record.pid),
+                ProcessIdentity::Gone | ProcessIdentity::Other
+            )
+        });
         match running {
             Some(record) => {
                 if heartbeat_is_stale(&paths, hung_threshold(&config)) {
-                    tracing::warn!(
-                        pid = record.pid,
-                        "the supervisor is alive but stopped refreshing its heartbeat; restarting it"
-                    );
+                    match process_identity(record.pid) {
+                        ProcessIdentity::Phoenix => {
+                            tracing::warn!(
+                                pid = record.pid,
+                                "the supervisor is alive but stopped refreshing its heartbeat; restarting it"
+                            );
+                        }
+                        _ => {
+                            // The supervisor is hung but cannot be confirmed as Phoenix.
+                            // Killing a process Phoenix cannot identify is worse than
+                            // leaving a hung one, so the pass reports it instead.
+                            tracing::error!(
+                                pid = record.pid,
+                                "the supervisor stopped refreshing its heartbeat but could not be identified; it was left alone"
+                            );
+                            return Ok(1);
+                        }
+                    }
                     let _ = request_stop(&paths);
                     let grace = Duration::from_secs(
                         config
@@ -647,10 +772,12 @@ async fn ensure() -> Result<i32> {
             None => {
                 // A live lock holder means a supervisor is starting or its pid file
                 // was lost. Starting a second one would only make the race louder.
+                // A holder Phoenix cannot identify still counts: it may be a
+                // supervisor that is on its way up.
                 let lock_holder = std::fs::read_to_string(&paths.lock_file)
                     .ok()
                     .and_then(|raw| raw.trim().parse::<u32>().ok())
-                    .filter(|pid| process_is_phoenix(*pid));
+                    .filter(|pid| process_is_alive(*pid));
                 if lock_holder.is_none() {
                     // A server that is answering without a supervisor is not one this
                     // pass can repair: a new supervisor would only fail to bind the
@@ -660,7 +787,7 @@ async fn ensure() -> Result<i32> {
                     let recorded_server = record
                         .as_ref()
                         .and_then(|record| record.server_pid)
-                        .is_some_and(process_is_phoenix);
+                        .is_some_and(process_is_alive);
                     if !recorded_server && server_answering(&config).await {
                         tracing::info!(
                             "the server is answering but no supervisor is running; leaving it alone"
@@ -966,12 +1093,7 @@ impl TeeWriter {
             Some(parent) if !parent.as_os_str().is_empty() => std::fs::create_dir_all(parent),
             _ => Ok(()),
         }
-        .and_then(|()| {
-            std::fs::OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(path)
-        });
+        .and_then(|()| phoenix_supervisor::logs::open_for_append(path));
         let file = match file {
             Ok(file) => Some(std::sync::Arc::new(parking_lot::Mutex::new(file))),
             Err(error) => {

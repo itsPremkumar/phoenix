@@ -83,6 +83,15 @@ pub struct ServiceSpec {
     pub label: String,
     /// The log directory, for the platforms that can be told where to write.
     pub log_dir: Option<PathBuf>,
+    /// The script a Windows task runs, when the manager needs one.
+    ///
+    /// Task Scheduler starts an action in a system directory with none of the
+    /// environment the installer had, and it parses the action string itself: an
+    /// action with several quoted sections is rejected before it is ever stored. The
+    /// launcher is a small script that carries the working directory and the
+    /// environment into the program, so the action the task stores stays a single
+    /// path — the only shape Task Scheduler accepts.
+    pub launcher: Option<PathBuf>,
 }
 
 /// A rendered registration.
@@ -286,26 +295,64 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
 ///
 /// Task Scheduler starts an action in a system working directory with none of the
 /// environment the operator installed from. Phoenix resolves its config, datastore,
-/// plugin paths and workspace-relative state from those two things, so both are pinned
-/// into the task command itself. The same text is what `--print-only` shows and what
-/// the installer registers: a rendered task that differs from the installed one is a
-/// task the operator cannot review.
+/// plugin paths and workspace-relative state from those two things, so both are
+/// carried into the program by a launcher script rather than by the action itself.
+///
+/// The action is deliberately a single quoted path. Task Scheduler parses the action
+/// string with its own rules and rejects one that carries several quoted sections,
+/// which is what a compound `set`/`cd`/program command looks like to it. The same
+/// text is what `--print-only` shows and what the installer registers: a rendered
+/// task that differs from the installed one is a task the operator cannot review.
 pub fn windows_task_command(spec: &ServiceSpec) -> String {
-    let program = spec.program.display().to_string();
+    match &spec.launcher {
+        Some(launcher) => format!("cmd /d /c \"{}\"", launcher.display()),
+        None => {
+            let program = spec.program.display().to_string();
+            let arguments = if spec.args.is_empty() {
+                String::new()
+            } else {
+                format!(" {}", spec.args.join(" "))
+            };
+            format!("\"{program}\"{arguments}")
+        }
+    }
+}
+
+/// The script a Windows task runs.
+///
+/// The script sets the configuration, enters the workspace and runs the program, so
+/// the program sees the same installation the operator set up rather than a second,
+/// empty one. `cmd` reads a batch file while it runs, so a launcher is never
+/// rewritten in place: a changed launcher is a new file, named after its contents.
+pub fn windows_task_launcher(spec: &ServiceSpec) -> String {
+    let mut script = String::from("@echo off\r\n");
+    for (key, value) in &spec.environment {
+        script.push_str(&format!("set \"{key}={}\"\r\n", cmd_literal(value)));
+    }
+    if let Some(directory) = &spec.working_dir {
+        script.push_str(&format!(
+            "cd /d \"{}\"\r\n",
+            cmd_literal(&directory.display().to_string())
+        ));
+    }
     let arguments = if spec.args.is_empty() {
         String::new()
     } else {
         format!(" {}", spec.args.join(" "))
     };
-    let mut command = String::from("cmd /c ");
-    for (key, value) in &spec.environment {
-        command.push_str(&format!("set \"{}={}\" && ", key, value.replace('"', "")));
-    }
-    if let Some(directory) = &spec.working_dir {
-        command.push_str(&format!("cd /d \"{}\" && ", directory.display()));
-    }
-    command.push_str(&format!("\"{program}\"{arguments}"));
-    command
+    script.push_str(&format!(
+        "\"{}\"{arguments}\r\n",
+        cmd_literal(&spec.program.display().to_string())
+    ));
+    script
+}
+
+/// Escape the characters `cmd` would interpret inside a quoted value.
+///
+/// A percent sign introduces a variable expansion even inside quotes, so it is
+/// doubled; inside a batch file a doubled percent is a literal one.
+fn cmd_literal(value: &str) -> String {
+    value.replace('%', "%%")
 }
 
 /// The Windows task that runs the watchdog pass.
@@ -473,24 +520,43 @@ mod tests {
             user: None,
             label: label.to_string(),
             log_dir: None,
+            launcher: Some(PathBuf::from(r"C:\phoenix\service\launcher.cmd")),
         }
     }
 
     #[test]
-    fn the_windows_task_pins_the_workspace_and_config() {
+    fn the_windows_task_runs_one_launcher_script() {
         let command = windows_task_command(&spec(vec!["service", "run"], "com.phoenix.agent"));
-        assert!(command.starts_with("cmd /c "));
+        assert_eq!(
+            command, r#"cmd /d /c "C:\phoenix\service\launcher.cmd""#,
+            "the action must be a single path Task Scheduler can store"
+        );
+    }
+
+    #[test]
+    fn the_launcher_pins_the_workspace_and_config() {
+        let launcher = windows_task_launcher(&spec(vec!["service", "run"], "com.phoenix.agent"));
         assert!(
-            command.contains("set \"PHOENIX_CONFIG=C:\\phoenix\\phoenix.toml\""),
-            "the config path must be set by the task itself: {command}"
+            launcher.contains("set \"PHOENIX_CONFIG=C:\\phoenix\\phoenix.toml\""),
+            "the config path must be set by the launcher: {launcher}"
         );
         assert!(
-            command.contains("cd /d \"C:\\phoenix\""),
-            "the workspace must be pinned by the task itself: {command}"
+            launcher.contains("cd /d \"C:\\phoenix\""),
+            "the workspace must be pinned by the launcher: {launcher}"
         );
         assert!(
-            command.contains("\"C:\\phoenix\\phoenix.exe\" service run"),
-            "the action must run the installed program: {command}"
+            launcher.contains("\"C:\\phoenix\\phoenix.exe\" service run"),
+            "the launcher must run the installed program: {launcher}"
+        );
+    }
+
+    #[test]
+    fn a_launcher_without_a_launcher_runs_the_program_directly() {
+        let mut plain = spec(vec!["service", "run"], "com.phoenix.agent");
+        plain.launcher = None;
+        assert_eq!(
+            windows_task_command(&plain),
+            r#""C:\phoenix\phoenix.exe" service run"#
         );
     }
 
@@ -508,9 +574,16 @@ mod tests {
             registration
                 .command
                 .as_deref()
-                .is_some_and(|command| command.contains("service ensure")),
-            "the watchdog action must run `service ensure`: {:?}",
+                .is_some_and(|command| command.contains(WINDOWS_WATCHDOG_TASK)
+                    || command.contains("launcher")),
+            "the watchdog action must name the launcher it runs: {:?}",
             registration.command
+        );
+        let launcher =
+            windows_task_launcher(&spec(vec!["service", "ensure"], WINDOWS_WATCHDOG_TASK));
+        assert!(
+            launcher.contains("service ensure"),
+            "the launcher must run the watchdog pass: {launcher}"
         );
     }
 }

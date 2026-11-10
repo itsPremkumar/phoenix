@@ -34,12 +34,21 @@ This does four things:
    `phoenix service ensure` every minute;
 4. with `--with-tray`, registers the tray launcher under the current user's `Run` key.
 
-Both Windows tasks pin the workspace directory and `PHOENIX_CONFIG` into the action
-itself. Task Scheduler otherwise starts an action in a system directory with no
-inherited environment, which resolves a second, empty installation.
+Both Windows tasks run a generated launcher script
+(`%APPDATA%\phoenix\service\com-phoenix-agent-<digest>.cmd`). The script sets
+`PHOENIX_CONFIG`, enters the workspace and runs the installed program; the action the
+task stores is that single path.
+
+That shape is deliberate. Task Scheduler starts an action in a system directory with
+no inherited environment, so without the launcher the service would resolve a second,
+empty installation. Task Scheduler also parses the action string with its own rules
+rather than a shell's, and the action it can be relied on to store and run is a single
+path; the launcher carries the working directory and the environment instead. The
+script is named after its contents, so an upgrade writes a new script instead of
+replacing one that a running task is still reading.
 
 `phoenix service install --print-only` renders exactly what would be registered,
-including the watchdog task, without changing the machine.
+including the watchdog task and its launcher, without changing the machine.
 
 On systemd and launchd the service manager already restarts a supervisor that exits,
 so no separate watchdog task is used. The one-shot `phoenix service ensure` command is
@@ -77,6 +86,31 @@ repairs the tray, because a dead icon only makes the failure harder to see. Afte
 cooldown one new supervisor is allowed. A healthy health probe clears the marker,
 because the condition it described has been repaired.
 
+## Process identity
+
+A pid is not an identity. When a process exits, the operating system may hand the
+number to something else, and a recorded pid that now names a different program is
+not the process the file claims it is.
+
+Phoenix therefore asks the operating system about a recorded pid before it trusts it,
+and it distinguishes four answers:
+
+| Answer | What it means | What Phoenix does |
+| --- | --- | --- |
+| gone | nothing is running under the number | the record is stale and may be replaced |
+| another program | the number now belongs to something else | the record is stale; the other program is left alone |
+| Phoenix | the number still names Phoenix | the record is acted on |
+| unreadable | something is running, and it cannot be identified | treated as alive, and never signalled |
+
+The last row is the one that matters most. A process Phoenix cannot identify may be
+Phoenix's own, seen from a context that is not allowed to look at it, so it is never
+killed and never counted as absent. Failing safe in that direction costs a
+duplicated log line; failing the other way costs a stranger's process.
+
+On Windows the answer comes from the kernel rather than from the process table: the
+table enumeration can come back with a partial list, and a pid that is missing from
+it is not a pid that has gone.
+
 ## Sanctioned stops
 
 `phoenix service stop` writes `service/stop.request` and stops the operating-system
@@ -95,6 +129,26 @@ The watchdog restarts the tray only when all of these are true:
 
 A later logon, or an explicit `phoenix tray`, clears the quit marker. The watchdog never
 does, so quitting the icon stays a decision rather than a race.
+
+## What the watchdog pass does
+
+`phoenix service ensure` is one short pass, not a loop: Task Scheduler owns the
+repetition, so there is no long-lived watchdog process that could itself freeze. In
+order, the pass:
+
+1. stands down if a stop request is on file;
+2. stands down from supervisor restarts while a crash-loop marker is younger than the
+   cooldown, and otherwise tries exactly one new supervisor;
+3. reads the pid file, and:
+   - if the supervisor is alive but its heartbeat is stale, asks it to stop, waits for
+     the grace period, kills it if it is still there, and starts a replacement;
+   - if no supervisor is running, starts one — unless a live lock holder says one is
+     on its way up, or an unmanaged server is answering that this pass cannot repair;
+4. restarts the tray if it was registered, was not quit, and is not running;
+5. writes what it did to the supervisor's log.
+
+The pass writes to the same log the supervisor writes to, so the file is opened in a
+mode that lets Phoenix's own processes share it.
 
 ## Operator commands
 

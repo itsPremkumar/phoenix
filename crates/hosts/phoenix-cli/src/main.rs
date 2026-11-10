@@ -64,6 +64,16 @@ pub(crate) fn main() -> Result<(), Box<dyn std::error::Error>> {
     inner.map_err(std::convert::Into::into)
 }
 
+/// Report a failed command and stop.
+///
+/// The context an error carries is only half the story: the reason underneath it —
+/// the operating system's own explanation — is what tells an operator what to do
+/// about it. The alternate form of the message prints that whole chain.
+fn report(error: impl std::fmt::Display) -> ! {
+    eprintln!("error: {error:#}");
+    std::process::exit(1);
+}
+
 async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = cli::Cli::parse();
     init_tracing(&cli);
@@ -84,24 +94,21 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Doctor(args)) => match doctor::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Apply(args)) => match apply::run(args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Completion(args)) => {
@@ -111,8 +118,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Execpolicy(args)) => match execpolicy::run(&args) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Features(args)) => {
@@ -123,30 +129,26 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Auth(args)) => match auth::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Login(args)) => match login::login(&args.provider, args.api_key) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Logout(args)) => match login::logout(&args.provider) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Models(args)) => {
@@ -165,8 +167,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match outcome {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -175,40 +176,35 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 match app_server::print_startup_config() {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             } else if args.contracts {
                 match app_server::print_contracts() {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             } else if args.client {
                 match app_server::client() {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             } else if let Some(socket) = args.daemon.as_deref() {
                 match app_server::serve_daemon(socket).await {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             } else {
                 match app_server::run().await {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             }
@@ -217,8 +213,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match queue::run(&args.thread_id, args.message, args.list).await {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -232,8 +227,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match watch::run(&paths, interval) {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -256,23 +250,20 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
         Some(cli::Command::Kanban(args)) => match kanban::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Plugins(args)) => match plugins::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Mcp(args)) => {
@@ -288,8 +279,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -311,8 +301,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -329,8 +318,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -355,16 +343,14 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
         Some(cli::Command::Failures(args)) => match failures::taxonomy(args.json) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Effects(args)) => {
@@ -377,23 +363,20 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
         Some(cli::Command::Artifacts(args)) => match artifacts::run(&args.path, args.json).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Trace(args)) => match trace::run(&args.thread_id, args.json).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Threads(args)) => {
@@ -420,8 +403,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -439,8 +421,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -463,8 +444,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -477,8 +457,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -541,8 +520,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
@@ -758,59 +736,51 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             match result {
                 Ok(()) => Ok(()),
                 Err(error) => {
-                    eprintln!("error: {error}");
-                    std::process::exit(1);
+                    report(error);
                 }
             }
         }
         Some(cli::Command::Skills(args)) => match skills::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Memory(args)) => match memory::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Letta(args)) => match letta::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Learn(args)) => match learn::run(args) {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Automations(args)) => match automations::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Jobs(args)) => match jobs::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Service(args)) => match service::run(args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Tray(args)) => match tray::run(tray::Options {
@@ -830,57 +800,49 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Backup(args)) => match backup::run_backup(args.path).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Restore(args)) => match backup::run_restore(args.path).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Insights(args)) => match insights::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Secrets(args)) => match secrets::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Audit(args)) => match audit::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Captures(args)) => match captures::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Onboard(args)) => match onboard::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Recipe(args)) => match recipe::run(args).await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
         Some(cli::Command::Acp {
@@ -890,16 +852,14 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 match acp::startup_config() {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             } else {
                 match acp::run().await {
                     Ok(()) => Ok(()),
                     Err(error) => {
-                        eprintln!("error: {error}");
-                        std::process::exit(1);
+                        report(error);
                     }
                 }
             }
@@ -910,8 +870,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
         Some(cli::Command::Tui) => match commands::tui::run().await {
             Ok(()) => Ok(()),
             Err(error) => {
-                eprintln!("error: {error}");
-                std::process::exit(1);
+                report(error);
             }
         },
     }

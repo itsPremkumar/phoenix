@@ -163,6 +163,7 @@ fn a_spec() -> ServiceSpec {
         user: None,
         label: "com.phoenix.agent".to_string(),
         log_dir: Some(PathBuf::from("/var/log/phoenix")),
+        launcher: None,
     }
 }
 

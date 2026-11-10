@@ -264,12 +264,29 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     let Ok(cwd) = std::env::current_dir() else {
         return false;
     };
-    spawn_detached(
+    spawn_detached_with_env(
         &exe.to_string_lossy(),
         &["service".to_string(), "run".to_string()],
         &cwd,
+        &config_environment(),
     )
     .is_ok()
+}
+
+/// The environment the supervised agent needs to find the operator's configuration.
+///
+/// The supervisor resolves its configuration from `PHOENIX_CONFIG` first and only
+/// then from the working directory. A tray that starts the agent without it would
+/// start a supervisor that reads a different configuration than the operator's shell
+/// does.
+fn config_environment() -> Vec<(String, String)> {
+    match phoenix_config::Config::discover_path() {
+        Ok(path) => {
+            let absolute = std::path::absolute(&path).unwrap_or(path);
+            vec![("PHOENIX_CONFIG".to_string(), absolute.display().to_string())]
+        }
+        Err(_) => Vec::new(),
+    }
 }
 
 /// Write the host script and start it hidden, detached from this process.

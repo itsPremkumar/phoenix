@@ -12,6 +12,28 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
+/// Open a file for appending, in a way that lets Phoenix's own processes share it.
+///
+/// The supervisor, the watchdog and the operator's commands all write to the same
+/// log. On Windows a file that is open for writing cannot be opened again unless the
+/// holder shared it, so the share mode is set explicitly: without it the watchdog
+/// would find the log locked by the very supervisor it is there to protect, and its
+/// own account of what it did would go nowhere.
+pub fn open_for_append(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // `winbase.h`: the share modes a file may be opened with.
+        const FILE_SHARE_READ: u32 = 0x0000_0001;
+        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+        const FILE_SHARE_DELETE: u32 = 0x0000_0004;
+        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE);
+    }
+    options.open(path)
+}
+
 /// A log file that is rotated when it grows past a bound.
 #[derive(Debug, Clone)]
 pub struct RotatingLog {
@@ -64,10 +86,7 @@ impl RotatingLog {
                 std::fs::create_dir_all(parent)?;
             }
         }
-        OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)
+        open_for_append(&self.path)
     }
 
     /// Move the current file aside and start a new one.

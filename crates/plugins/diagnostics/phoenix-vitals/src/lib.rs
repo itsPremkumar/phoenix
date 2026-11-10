@@ -1030,43 +1030,162 @@ fn query_nvidia_gpus() -> Vec<SystemGpu> {
 
 /// Whether a process with the given identifier is still running.
 ///
-/// The answer comes from the operating system's process table, so it is the truth
-/// rather than a guess: a pid file that names a process the operating system has
-/// already reused is not evidence of anything.
+/// The answer comes from the operating system, so it is the truth rather than a
+/// guess: a pid file that names a process the operating system has already reused is
+/// not evidence of anything.
 pub fn process_exists(pid: u32) -> bool {
-    if pid == 0 {
-        return false;
+    #[cfg(windows)]
+    {
+        windows::process_is_alive(pid)
     }
-    let mut system = System::new_with_specifics(RefreshKind::nothing());
-    let pids = [Pid::from_u32(pid)];
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&pids),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    system.process(Pid::from_u32(pid)).is_some()
+    #[cfg(not(windows))]
+    {
+        if pid == 0 {
+            return false;
+        }
+        let mut system = System::new_with_specifics(RefreshKind::nothing());
+        let pids = [Pid::from_u32(pid)];
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        system.process(Pid::from_u32(pid)).is_some()
+    }
 }
 
 /// The name the operating system reports for a live process.
 ///
-/// The process table is refreshed for exactly this pid, so the answer does not depend
-/// on a sampling pass having run first. Callers use it as a cheap identity check before
-/// trusting a pid they recorded earlier: the operating system reuses numbers, and a
-/// recorded pid that now names a different program is not the process it claims to be.
+/// The answer describes the process that owns the number now, not one that used to
+/// own it. Callers use it as a cheap identity check before trusting a pid they
+/// recorded earlier: the operating system reuses numbers, and a recorded pid that
+/// now names a different program is not the process it claims to be.
 pub fn process_name(pid: u32) -> Option<String> {
-    if pid == 0 {
-        return None;
+    #[cfg(windows)]
+    {
+        windows::process_name(pid)
     }
-    let mut system = System::new_with_specifics(RefreshKind::nothing());
-    let pids = [Pid::from_u32(pid)];
-    system.refresh_processes_specifics(
-        ProcessesToUpdate::Some(&pids),
-        true,
-        ProcessRefreshKind::nothing(),
-    );
-    let process = system.process(Pid::from_u32(pid))?;
-    let name = process.name().to_string_lossy().trim().to_string();
-    (!name.is_empty()).then_some(name)
+    #[cfg(not(windows))]
+    {
+        if pid == 0 {
+            return None;
+        }
+        let mut system = System::new_with_specifics(RefreshKind::nothing());
+        let pids = [Pid::from_u32(pid)];
+        system.refresh_processes_specifics(
+            ProcessesToUpdate::Some(&pids),
+            true,
+            ProcessRefreshKind::nothing(),
+        );
+        let process = system.process(Pid::from_u32(pid))?;
+        let name = process.name().to_string_lossy().trim().to_string();
+        (!name.is_empty()).then_some(name)
+    }
+}
+
+/// The Windows process probes.
+///
+/// The process table `sysinfo` reads is not a dependable answer on every Windows
+/// machine: the enumeration it performs can come back with a partial list, and a pid
+/// that is missing from it is not a pid that has gone. The supervisor asks the
+/// kernel about one process at a time instead, which is both cheaper and exact.
+#[cfg(windows)]
+mod windows {
+    use windows_sys::Win32::Foundation::{CloseHandle, GetLastError};
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, QueryFullProcessImageNameW,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    /// `winerror.h`: the exit code a running process reports.
+    const STILL_ACTIVE: u32 = 259;
+    /// `winerror.h`: the process exists but is not ours to query.
+    const ERROR_ACCESS_DENIED: u32 = 5;
+    /// `winerror.h`: the identifier does not name a process.
+    const ERROR_INVALID_PARAMETER: u32 = 87;
+
+    /// The outcome of asking the kernel about a pid.
+    pub(super) enum Probe {
+        /// Nothing is running under this number.
+        Gone,
+        /// A process is running under this number.
+        Alive,
+        /// A process is running under this number and cannot be queried.
+        Unreadable,
+    }
+
+    /// Ask the kernel whether a pid is running.
+    pub(super) fn probe(pid: u32) -> Probe {
+        if pid == 0 {
+            return Probe::Gone;
+        }
+        // SAFETY: the call only asks for a query handle on a process id; it neither
+        // operates on the process nor touches memory the caller owns.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            // The kernel refused the handle. An invalid parameter means there is no
+            // such process; anything else means there is one we are not allowed to
+            // look at, which is not the same as a process that has gone.
+            return match unsafe { GetLastError() } {
+                ERROR_INVALID_PARAMETER => Probe::Gone,
+                ERROR_ACCESS_DENIED => Probe::Unreadable,
+                _ => Probe::Gone,
+            };
+        }
+        let mut exit_code: u32 = 0;
+        // SAFETY: the handle was just opened, and the pointer is to a local value.
+        let ok = unsafe { GetExitCodeProcess(handle, &mut exit_code) };
+        // SAFETY: the handle is closed exactly once, here.
+        unsafe { CloseHandle(handle) };
+        if ok == 0 {
+            return Probe::Unreadable;
+        }
+        if exit_code == STILL_ACTIVE {
+            Probe::Alive
+        } else {
+            Probe::Gone
+        }
+    }
+
+    /// Whether a process with the given identifier is still running.
+    pub(super) fn process_is_alive(pid: u32) -> bool {
+        !matches!(probe(pid), Probe::Gone)
+    }
+
+    /// The executable a live pid runs.
+    pub(super) fn process_name(pid: u32) -> Option<String> {
+        if pid == 0 {
+            return None;
+        }
+        // SAFETY: the call only asks for a query handle on a process id.
+        let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if handle.is_null() {
+            return None;
+        }
+        let mut buffer = [0u16; 1024];
+        // The buffer is a fixed array: the length never exceeds a u32.
+        let mut size = buffer.len() as u32;
+        // SAFETY: the buffer is a live array of the length `size` names.
+        let written =
+            unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut size) };
+        // SAFETY: the handle is closed exactly once, here.
+        unsafe { CloseHandle(handle) };
+        if written == 0 {
+            return None;
+        }
+        let end = buffer[..(size as usize).min(buffer.len())]
+            .iter()
+            .position(|wide| *wide == 0)
+            .unwrap_or((size as usize).min(buffer.len()));
+        let path = String::from_utf16_lossy(&buffer[..end]);
+        let name = path
+            .rsplit(['\\', '/'])
+            .next()
+            .unwrap_or(path.as_str())
+            .trim()
+            .to_string();
+        (!name.is_empty()).then_some(name)
+    }
 }
 
 /// Take a one-off disk reading for a path, without keeping a sampler alive.
@@ -1210,5 +1329,6 @@ mod unit {
     #[test]
     fn pid_zero_never_has_a_name() {
         assert_eq!(super::process_name(0), None);
+        assert!(!super::process_exists(0));
     }
 }

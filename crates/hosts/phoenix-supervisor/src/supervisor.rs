@@ -615,7 +615,7 @@ impl Supervisor {
         if record.pid == std::process::id() {
             return;
         }
-        if crate::state::process_is_phoenix(record.pid) {
+        if crate::state::process_is_alive(record.pid) {
             // Another supervisor holds the lock, or is about to. Nothing to do.
             return;
         }
@@ -623,19 +623,23 @@ impl Supervisor {
             PidRecord::remove(&self.paths.pid_file);
             return;
         };
-        if !state_process_is_alive(server_pid) {
-            PidRecord::remove(&self.paths.pid_file);
-            return;
-        }
-        if !crate::state::process_is_phoenix(server_pid) {
-            // The identifier has been reused by something that is not Phoenix. Killing
-            // it would be worse than leaving it alone.
-            tracing::warn!(
-                pid = server_pid,
-                "the recorded server process is now a different program; it was left alone"
-            );
-            PidRecord::remove(&self.paths.pid_file);
-            return;
+        match crate::state::process_identity(server_pid) {
+            crate::state::ProcessIdentity::Gone => {
+                PidRecord::remove(&self.paths.pid_file);
+                return;
+            }
+            crate::state::ProcessIdentity::Phoenix => {}
+            crate::state::ProcessIdentity::Other | crate::state::ProcessIdentity::Unknown => {
+                // The identifier has been reused by something that is not Phoenix, or it
+                // names a process Phoenix is not allowed to look at. Killing it would
+                // be worse than leaving it alone.
+                tracing::warn!(
+                    pid = server_pid,
+                    "the recorded server process could not be confirmed as Phoenix; it was left alone"
+                );
+                PidRecord::remove(&self.paths.pid_file);
+                return;
+            }
         }
         tracing::warn!(
             pid = server_pid,
@@ -656,9 +660,4 @@ enum WatchEvent {
     Exited(Exit),
     /// The server stopped answering.
     Unhealthy(HealthReport),
-}
-
-/// Whether a process is still running.
-fn state_process_is_alive(pid: u32) -> bool {
-    crate::state::process_is_alive(pid)
 }
