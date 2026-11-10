@@ -957,6 +957,71 @@ pub struct ServiceConfig {
     /// How often the database is checkpointed, in seconds. Zero disables the pass.
     #[serde(default = "default_service_vacuum_interval_seconds")]
     pub vacuum_interval_seconds: u64,
+    /// The shared datastore the service keeps alive.
+    ///
+    /// The embedded datastore allows one process per directory, so the always-on
+    /// service and every other Phoenix process cannot both hold it: while the service
+    /// runs, the agent's own turn has no memory, no threads and no goals, and a
+    /// dozen operator surfaces cannot read the state at all. A local server has no such
+    /// limit — the service starts it, watches it, and every process connects to it
+    /// over the loopback socket.
+    #[serde(default)]
+    pub store: StoreServiceConfig,
+}
+
+/// The shared datastore the always-on service keeps alive.
+///
+/// The section describes the *server*; the client's side is `[database.surreal]`,
+/// which points at it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StoreServiceConfig {
+    /// Whether the service keeps a datastore server alive.
+    ///
+    /// Off by default: an installation that only ever runs one Phoenix process does
+    /// not need a server, and the embedded datastore is simpler.
+    #[serde(default)]
+    pub enabled: bool,
+    /// The program that runs the server.
+    #[serde(default)]
+    pub program: String,
+    /// The directory the server serves.
+    ///
+    /// A relative path is resolved against the configuration file's directory, the
+    /// same way the datastore directory is.
+    #[serde(default)]
+    pub path: String,
+    /// The address the server binds to.
+    #[serde(default = "default_service_store_bind")]
+    pub bind: String,
+    /// The user the server signs in as.
+    #[serde(default)]
+    pub username: String,
+    /// The password, or a reference to it (`env:NAME`, `file:/path`).
+    ///
+    /// A password in the configuration file is a secret in a file, so the reference
+    /// forms exist for a reason.
+    #[serde(default)]
+    pub password: String,
+    /// How long the server may take to answer before it is considered failed, in
+    /// seconds.
+    #[serde(default = "default_service_store_startup_seconds")]
+    pub startup_seconds: u64,
+    /// How often the service checks that the server is answering, in seconds.
+    #[serde(default = "default_service_store_check_interval_seconds")]
+    pub check_interval_seconds: u64,
+}
+
+fn default_service_store_bind() -> String {
+    "127.0.0.1:8000".to_string()
+}
+
+fn default_service_store_startup_seconds() -> u64 {
+    30
+}
+
+fn default_service_store_check_interval_seconds() -> u64 {
+    15
 }
 
 fn default_service_max_restarts() -> u32 {
@@ -1047,6 +1112,7 @@ impl Default for ServiceConfig {
             log_max_files: default_service_log_max_files(),
             recovery_interval_seconds: default_service_recovery_interval_seconds(),
             vacuum_interval_seconds: default_service_vacuum_interval_seconds(),
+            store: StoreServiceConfig::default(),
         }
     }
 }
@@ -1160,6 +1226,38 @@ impl ServiceConfig {
                 path: "service.vacuum_interval_seconds".into(),
                 message: "must be between 0 and 86400 seconds".into(),
             });
+        }
+        if self.store.enabled {
+            if self.store.program.trim().is_empty() {
+                errors.push(ValidationError {
+                    path: "service.store.program".into(),
+                    message: "must name the program that runs the datastore server".into(),
+                });
+            }
+            if self.store.path.trim().is_empty() {
+                errors.push(ValidationError {
+                    path: "service.store.path".into(),
+                    message: "must name the directory the datastore server serves".into(),
+                });
+            }
+            if self.store.bind.trim().is_empty() {
+                errors.push(ValidationError {
+                    path: "service.store.bind".into(),
+                    message: "must name the address the datastore server binds to".into(),
+                });
+            }
+            if self.store.startup_seconds > 600 {
+                errors.push(ValidationError {
+                    path: "service.store.startup_seconds".into(),
+                    message: "must be between 0 and 600 seconds".into(),
+                });
+            }
+            if self.store.check_interval_seconds > 3_600 {
+                errors.push(ValidationError {
+                    path: "service.store.check_interval_seconds".into(),
+                    message: "must be between 1 and 3600 seconds".into(),
+                });
+            }
         }
         errors
     }

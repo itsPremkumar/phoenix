@@ -47,11 +47,11 @@ pub async fn run(args: ServiceArgs) -> Result<i32> {
             with_tray,
         } => install(system, no_start, print_only, with_tray),
         ServiceSubcommand::Uninstall { system, with_tray } => uninstall(system, with_tray),
-        ServiceSubcommand::Start => start(),
+        ServiceSubcommand::Start => start().await,
         ServiceSubcommand::Stop => stop().await,
         ServiceSubcommand::Restart => {
             stop().await?;
-            start()
+            start().await
         }
         ServiceSubcommand::Status { json } => status(json).await,
         ServiceSubcommand::Logs { lines } => logs(lines),
@@ -88,14 +88,23 @@ fn supervisor_config(config: &Config, program: PathBuf) -> Result<SupervisorConf
         health_base_url: format!("http://{}:{}", config.server.bind, config.server.port),
         api_token: token,
         database_path: if config.database.engine == phoenix_config::DatabaseEngine::Surreal {
-            PathBuf::from(
-                config
-                    .database
-                    .surreal
-                    .path
-                    .as_deref()
-                    .unwrap_or("phoenix.surrealdb"),
-            )
+            // The datastore the recovery pass watches is the one the store server
+            // serves, which is the configured directory even when the client talks to
+            // it over a socket.
+            let local = config.database.surreal.path.as_deref().map(str::to_string);
+            match local {
+                Some(path) => PathBuf::from(path),
+                None => PathBuf::from(
+                    config
+                        .service
+                        .store
+                        .path
+                        .trim()
+                        .is_empty()
+                        .then(|| "phoenix.surrealdb".to_string())
+                        .unwrap_or_else(|| config.service.store.path.trim().to_string()),
+                ),
+            }
         } else {
             PathBuf::from(&config.database.url)
         },
@@ -438,6 +447,26 @@ fn write_task_launcher(spec: &ServiceSpec) -> Result<()> {
     Ok(())
 }
 
+/// The shared datastore the service keeps alive, when the configuration asks for one.
+fn store_server(config: &Config) -> Result<Option<crate::server::store::StoreServer>> {
+    let base = configuration_directory();
+    crate::server::store::StoreServer::from_config(config, &base)
+}
+
+/// The directory the configuration file lives in.
+///
+/// A relative path in the configuration is resolved against it, the same way the
+/// datastore directory is.
+fn configuration_directory() -> std::path::PathBuf {
+    match phoenix_config::Config::discover_path() {
+        Ok(path) => path
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from(".")),
+        Err(_) => std::path::PathBuf::from("."),
+    }
+}
+
 /// Register the service with the operating system.
 fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load()?;
@@ -502,6 +531,13 @@ fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> R
     } else {
         println!(
             "the service manager restarts the supervisor by itself; no watchdog task is needed"
+        );
+    }
+    if let Some(store) = store_server(&config)? {
+        store.register_task()?;
+        println!(
+            "registered the {} datastore task",
+            crate::server::store::STORE_TASK
         );
     }
     if with_tray {
@@ -594,6 +630,13 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
         println!("removed the {WINDOWS_WATCHDOG_TASK} watchdog task");
         remove_task_launchers(&service_paths(&config));
     }
+    if let Some(store) = store_server(&config)? {
+        store.remove_task()?;
+        println!(
+            "removed the {} datastore task",
+            crate::server::store::STORE_TASK
+        );
+    }
     if with_tray {
         if cfg!(windows) {
             crate::server::tray::uninstall_autostart()?;
@@ -607,7 +650,7 @@ fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
 }
 
 /// Tell the operating system to start the service.
-fn start() -> Result<i32> {
+async fn start() -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
     // The registration names the installed copy, so it has to exist before the operating
@@ -621,6 +664,11 @@ fn start() -> Result<i32> {
     let (spec, registration) = registration_for(&config, false, program)?;
     // The launcher has to exist before the task that runs it is registered.
     write_task_launcher(&spec)?;
+    // The datastore comes before the supervisor: the server the supervisor starts
+    // cannot open the store until it is answering.
+    if let Some(store) = store_server(&config)? {
+        let _ = store.ensure_running().await;
+    }
     activate(&registration, true)?;
     if cfg!(windows) {
         // Repair an installation made by an older Phoenix that had no watchdog. An
@@ -694,6 +742,22 @@ async fn status(json: bool) -> Result<i32> {
                 .to_string(),
         );
     }
+    // The datastore's health is worth knowing on its own: it is what every other
+    // surface depends on, and a store that is down is a service that cannot start.
+    if let Some(store) = store_server(&config)? {
+        let healthy = store.is_healthy().await;
+        report.notes.push(if healthy {
+            "the shared datastore is answering".to_string()
+        } else {
+            "the shared datastore is not answering; the watchdog will start it".to_string()
+        });
+        if !healthy {
+            report.notes.push(format!(
+                "the datastore task is {}",
+                crate::server::store::STORE_TASK
+            ));
+        }
+    }
     // The health of the server is worth knowing even when the supervisor is not
     // running: it is the difference between "the service is down" and "the service is
     // down and the server is still answering".
@@ -759,6 +823,19 @@ async fn ensure() -> Result<i32> {
     if stop_requested(&paths) {
         tracing::info!("a stop was requested; the watchdog is standing down");
         return Ok(0);
+    }
+
+    // The datastore comes first: the supervisor's server cannot open the store until
+    // it is answering, so a store that is down is a service that cannot start.
+    if let Some(store) = store_server(&config)? {
+        match store.ensure_running().await {
+            Ok(true) => {}
+            Ok(false) => tracing::info!("the datastore server was not answering; it was started"),
+            Err(error) => {
+                tracing::error!(%error, "the datastore server could not be started");
+                return Ok(1);
+            }
+        }
     }
 
     // A crash loop is also a decision: the supervisor stopped restarting a server that
@@ -1154,7 +1231,7 @@ fn deactivate(registration: &Registration) {
 }
 
 /// Run an operating system tool and report what it said when it failed.
-fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
+pub(crate) fn run_tool(program: &str, arguments: &[&str]) -> Result<()> {
     let output = std::process::Command::new(program)
         .args(arguments)
         .stdin(Stdio::null())

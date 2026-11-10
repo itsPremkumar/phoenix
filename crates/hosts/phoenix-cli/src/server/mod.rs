@@ -6,6 +6,7 @@ pub mod app_server_client;
 pub mod serve;
 pub mod service;
 pub mod setup;
+pub mod store;
 pub mod superagent_intelligence;
 pub mod superagent_runtime;
 pub mod tray;
