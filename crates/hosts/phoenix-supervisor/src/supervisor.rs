@@ -35,6 +35,14 @@ use crate::state::{InstanceLock, PidRecord, ServicePaths};
 /// crashes is noticed within this interval rather than at the next health check.
 const POLL_INTERVAL_MS: u64 = 500;
 
+/// How often the supervisor rewrites its heartbeat.
+///
+/// The heartbeat is written by the supervisor's own loop rather than by a detached
+/// task: it is meant to answer "is the loop making progress", not "is the process
+/// still scheduled". The watchdog compares its age against a threshold derived from
+/// the health settings, so five seconds is comfortably below every supported one.
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+
 /// The errors the supervisor itself can fail with.
 #[derive(Debug, thiserror::Error)]
 pub enum SupervisorError {
@@ -204,6 +212,10 @@ impl Supervisor {
         let _lock = InstanceLock::acquire(&self.paths.lock_file)?;
         // A stop request that was made for an earlier supervisor must not stop this one.
         crate::state::clear_stop_request(&self.paths);
+        // A heartbeat left by an earlier supervisor describes a process that is no
+        // longer here. Replacing it before the first probe keeps the watchdog from
+        // reading a stale age while this supervisor comes up.
+        self.beat();
         self.recover_orphan_server();
         if let Some(note) = &self.journal_note {
             tracing::warn!(%note, "the supervisor journal needed attention");
@@ -213,6 +225,7 @@ impl Supervisor {
         // not running, so the file goes with it: a stale file is a claim about a
         // process that is gone.
         PidRecord::remove(&self.paths.pid_file);
+        crate::state::clear_heartbeat(&self.paths);
         self.save_journal();
         Ok(outcome)
     }
@@ -233,6 +246,7 @@ impl Supervisor {
             }
             attempt = attempt.saturating_add(1);
             let started_at = Instant::now();
+            self.beat();
             let spec = self.command_spec();
             let server_log = RotatingLog::new(
                 self.paths.server_log.clone(),
@@ -303,10 +317,15 @@ impl Supervisor {
             poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             let mut last_health = Instant::now();
             let mut last_recovery = Instant::now();
+            let mut last_heartbeat = Instant::now();
             let event = loop {
                 tokio::select! {
                     _ = shutdown.cancelled() => break WatchEvent::Stop,
                     _ = poll.tick() => {
+                        if last_heartbeat.elapsed() >= HEARTBEAT_INTERVAL {
+                            self.beat();
+                            last_heartbeat = Instant::now();
+                        }
                         if crate::state::stop_requested(&self.paths) {
                             tracing::info!("the supervisor was asked to stop");
                             break WatchEvent::Stop;
@@ -336,6 +355,12 @@ impl Supervisor {
                                     self.last_health = Some(report.clone());
                                     if report.state == HealthState::Healthy {
                                         unhealthy_streak = 0;
+                                        // The server is answering again, so an earlier
+                                        // crash loop no longer describes the service.
+                                        if self.journal.clear_crash_loop() {
+                                            tracing::info!("the crash loop marker was cleared after a healthy probe");
+                                            self.save_journal();
+                                        }
                                     } else {
                                         unhealthy_streak = unhealthy_streak.saturating_add(1);
                                         tracing::warn!(
@@ -501,9 +526,28 @@ impl Supervisor {
             attempt,
             "waiting before the next start"
         );
-        tokio::select! {
-            _ = shutdown.cancelled() => {}
-            _ = tokio::time::sleep(delay) => {}
+        let deadline = Instant::now() + delay;
+        // The wait can outlast the watchdog's stale threshold with an aggressive
+        // health configuration, so the heartbeat keeps moving while the supervisor
+        // waits on purpose. A deliberate wait must never look like a hung process.
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                break;
+            }
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = tokio::time::sleep(remaining.min(HEARTBEAT_INTERVAL)) => {
+                    self.beat();
+                }
+            }
+        }
+    }
+
+    /// Record that the supervisor's loop is still making progress.
+    fn beat(&self) {
+        if let Err(error) = crate::state::write_heartbeat(&self.paths) {
+            tracing::warn!(%error, "the supervisor heartbeat could not be written");
         }
     }
 
@@ -571,7 +615,7 @@ impl Supervisor {
         if record.pid == std::process::id() {
             return;
         }
-        if state_process_is_alive(record.pid) {
+        if crate::state::process_is_phoenix(record.pid) {
             // Another supervisor holds the lock, or is about to. Nothing to do.
             return;
         }
@@ -583,13 +627,11 @@ impl Supervisor {
             PidRecord::remove(&self.paths.pid_file);
             return;
         }
-        let name = process_name(server_pid).unwrap_or_default();
-        if !name.to_ascii_lowercase().contains("phoenix") {
+        if !crate::state::process_is_phoenix(server_pid) {
             // The identifier has been reused by something that is not Phoenix. Killing
             // it would be worse than leaving it alone.
             tracing::warn!(
                 pid = server_pid,
-                name = %name,
                 "the recorded server process is now a different program; it was left alone"
             );
             PidRecord::remove(&self.paths.pid_file);
@@ -619,10 +661,4 @@ enum WatchEvent {
 /// Whether a process is still running.
 fn state_process_is_alive(pid: u32) -> bool {
     crate::state::process_is_alive(pid)
-}
-
-/// The name of a running process.
-fn process_name(pid: u32) -> Option<String> {
-    let sampler = phoenix_vitals::Sampler::new();
-    sampler.process(pid).map(|process| process.name)
 }

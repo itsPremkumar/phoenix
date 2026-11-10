@@ -260,13 +260,7 @@ fn render_launchd(spec: &ServiceSpec) -> Registration {
 
 /// Render the Windows scheduled task command.
 fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
-    let program = spec.program.display().to_string();
-    let arguments = if spec.args.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", spec.args.join(" "))
-    };
-    let task_command = format!("\"{program}\"{arguments}");
+    let task_command = windows_task_command(spec);
     let mut contents = String::new();
     contents.push_str(&format!(
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC ONLOGON /RL LIMITED /F\n",
@@ -288,6 +282,32 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     }
 }
 
+/// The command a Windows task runs.
+///
+/// Task Scheduler starts an action in a system working directory with none of the
+/// environment the operator installed from. Phoenix resolves its config, datastore,
+/// plugin paths and workspace-relative state from those two things, so both are pinned
+/// into the task command itself. The same text is what `--print-only` shows and what
+/// the installer registers: a rendered task that differs from the installed one is a
+/// task the operator cannot review.
+pub fn windows_task_command(spec: &ServiceSpec) -> String {
+    let program = spec.program.display().to_string();
+    let arguments = if spec.args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", spec.args.join(" "))
+    };
+    let mut command = String::from("cmd /c ");
+    for (key, value) in &spec.environment {
+        command.push_str(&format!("set \"{}={}\" && ", key, value.replace('"', "")));
+    }
+    if let Some(directory) = &spec.working_dir {
+        command.push_str(&format!("cd /d \"{}\" && ", directory.display()));
+    }
+    command.push_str(&format!("\"{program}\"{arguments}"));
+    command
+}
+
 /// The Windows task that runs the watchdog pass.
 pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 
@@ -299,13 +319,7 @@ pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
 /// watchdog loop can freeze, but a scheduled one-shot cannot: the scheduler itself is
 /// the layer that keeps the watchdog alive.
 pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
-    let program = spec.program.display().to_string();
-    let arguments = if spec.args.is_empty() {
-        String::new()
-    } else {
-        format!(" {}", spec.args.join(" "))
-    };
-    let task_command = format!("\"{program}\"{arguments}");
+    let task_command = windows_task_command(spec);
     let mut contents = String::new();
     contents.push_str(&format!(
         "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 /RL LIMITED /F\n",
@@ -438,4 +452,65 @@ pub fn remove_registration(path: &Path) -> std::io::Result<bool> {
     }
     std::fs::remove_file(path)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use phoenix_config::RestartPolicy;
+
+    fn spec(args: Vec<&str>, label: &str) -> ServiceSpec {
+        ServiceSpec {
+            program: PathBuf::from(r"C:\phoenix\phoenix.exe"),
+            args: args.into_iter().map(str::to_string).collect(),
+            working_dir: Some(PathBuf::from(r"C:\phoenix")),
+            environment: vec![(
+                "PHOENIX_CONFIG".to_string(),
+                r"C:\phoenix\phoenix.toml".to_string(),
+            )],
+            restart_policy: RestartPolicy::Always,
+            restart_seconds: 5,
+            user: None,
+            label: label.to_string(),
+            log_dir: None,
+        }
+    }
+
+    #[test]
+    fn the_windows_task_pins_the_workspace_and_config() {
+        let command = windows_task_command(&spec(vec!["service", "run"], "com.phoenix.agent"));
+        assert!(command.starts_with("cmd /c "));
+        assert!(
+            command.contains("set \"PHOENIX_CONFIG=C:\\phoenix\\phoenix.toml\""),
+            "the config path must be set by the task itself: {command}"
+        );
+        assert!(
+            command.contains("cd /d \"C:\\phoenix\""),
+            "the workspace must be pinned by the task itself: {command}"
+        );
+        assert!(
+            command.contains("\"C:\\phoenix\\phoenix.exe\" service run"),
+            "the action must run the installed program: {command}"
+        );
+    }
+
+    #[test]
+    fn the_watchdog_task_runs_one_ensure_pass_per_minute() {
+        let registration =
+            render_task_scheduler_watchdog(&spec(vec!["service", "ensure"], WINDOWS_WATCHDOG_TASK));
+        assert_eq!(registration.manager, ServiceManager::WindowsTaskScheduler);
+        assert!(
+            registration.contents.contains("/SC MINUTE /MO 1"),
+            "the watchdog must be scheduled every minute: {}",
+            registration.contents
+        );
+        assert!(
+            registration
+                .command
+                .as_deref()
+                .is_some_and(|command| command.contains("service ensure")),
+            "the watchdog action must run `service ensure`: {:?}",
+            registration.command
+        );
+    }
 }

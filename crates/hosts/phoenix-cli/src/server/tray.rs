@@ -118,7 +118,7 @@ pub fn run(options: Options) -> Result<i32> {
     if options.install {
         install_autostart(&exe)?;
         println!("registered \"{RUN_VALUE}\" to start the tray at login");
-        println!("  command: {} tray", exe.display());
+        println!("  launcher: {}", launcher_path().display());
     }
     if options.uninstall {
         uninstall_autostart()?;
@@ -175,6 +175,21 @@ pub(crate) fn spawn_detached(
     args: &[String],
     working_dir: &std::path::Path,
 ) -> std::io::Result<std::process::Child> {
+    spawn_detached_with_env(program, args, working_dir, &[])
+}
+
+/// Spawn a detached child with explicit environment variables.
+///
+/// The watchdog is started by Task Scheduler, whose process has no inherited Phoenix
+/// environment. It uses this to pass `PHOENIX_CONFIG` and the workspace to the process
+/// it starts, so a repaired supervisor or tray is the same installation the operator
+/// registered rather than a second, empty one.
+pub(crate) fn spawn_detached_with_env(
+    program: &str,
+    args: &[String],
+    working_dir: &std::path::Path,
+    env: &[(String, String)],
+) -> std::io::Result<std::process::Child> {
     #[cfg(windows)]
     {
         let list = args
@@ -182,8 +197,12 @@ pub(crate) fn spawn_detached(
             .map(|arg| ps_quote(arg))
             .collect::<Vec<_>>()
             .join(", ");
+        let mut assignments = String::new();
+        for (key, value) in env {
+            assignments.push_str(&format!("$env:{} = {}; ", key, ps_quote(value)));
+        }
         let command_line = format!(
-            "Start-Process -FilePath {} -ArgumentList @({list}) -WorkingDirectory {} -WindowStyle Hidden",
+            "{assignments}Start-Process -FilePath {} -ArgumentList @({list}) -WorkingDirectory {} -WindowStyle Hidden",
             ps_quote(program),
             ps_quote(&working_dir.to_string_lossy()),
         );
@@ -209,13 +228,14 @@ pub(crate) fn spawn_detached(
     }
     #[cfg(not(windows))]
     {
-        let _ = working_dir;
-        Command::new(program)
-            .args(args)
+        let mut cmd = Command::new(program);
+        cmd.args(args)
+            .envs(env.iter().map(|(key, value)| (key, value)))
+            .current_dir(working_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
+            .stderr(Stdio::null());
+        cmd.spawn()
     }
 }
 
@@ -227,9 +247,8 @@ pub(crate) fn spawn_detached(
 /// happens before the icon appears, so the icon never starts in a wrong state.
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     // A sanctioned stop must not be bypassed by the tray bringing the agent up.
-    let paths = phoenix_supervisor::state::ServicePaths::new(
-        phoenix_supervisor::state::state_home(),
-    );
+    let paths =
+        phoenix_supervisor::state::ServicePaths::new(phoenix_supervisor::state::state_home());
     if phoenix_supervisor::state::stop_requested(&paths) {
         return false;
     }
@@ -255,11 +274,35 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
 
 /// Write the host script and start it hidden, detached from this process.
 fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
+    // An explicit launch (including the login entry) overrules an earlier quit.
+    // Clear the marker before `ensure_agent` asks whether the agent may start, or
+    // the launch would bring back the icon but leave the supervisor stopped.
+    let _ = std::fs::remove_file(stop_marker());
+    let agent_started = ensure_agent(exe, port);
+    launch_host(exe, port, quiet)?;
+    if agent_started && !quiet {
+        println!("  the agent was not answering, so the supervisor was started");
+    }
+    Ok(())
+}
+
+/// Start the tray host without touching the supervisor.
+///
+/// The watchdog calls this after it has made its own decision about the supervisor.
+/// Keeping the host launch separate means the two repairs cannot race each other into
+/// starting a second supervisor.
+pub(crate) fn ensure_running() -> Result<()> {
+    let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let _workspace = prepare_workspace(&exe)?;
+    let port = server_port();
+    launch_host(&exe, port, true)
+}
+
+/// Write the host script and start it hidden, detached from this process.
+fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let dir = tray_dir();
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("the tray directory {} could not be created", dir.display()))?;
-    // An explicit launch (including the login entry) overrules an earlier quit.
-    let _ = std::fs::remove_file(stop_marker());
     let script = dir.join("tray.ps1");
     std::fs::write(&script, SCRIPT)
         .with_context(|| format!("the tray host could not be written to {}", script.display()))?;
@@ -304,13 +347,8 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     .map(|arg| arg.to_string())
     .collect();
 
-    let agent_started = ensure_agent(exe, port);
-
     spawn_detached("powershell", &host_args, &working_dir)
         .context("the PowerShell tray host could not be started")?;
-    if agent_started && !quiet {
-        println!("  the agent was not answering, so the supervisor was started");
-    }
     // The host owns its PID file. A duplicate host exits at the mutex and must
     // never overwrite the live host's PID with its short-lived launcher PID.
 
@@ -324,9 +362,52 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     Ok(())
 }
 
-/// Register `"<exe>" tray` under the per-user Run key.
+/// The launcher the login entry runs.
+///
+/// A login entry has neither a working directory nor the environment the operator
+/// installed with. Running `"<exe>" tray` directly therefore resolves a different
+/// workspace — and, with a relative database path, a second empty datastore. The
+/// launcher pins both before the tray starts.
+pub(crate) fn launcher_path() -> PathBuf {
+    tray_dir().join("phoenix-tray.ps1")
+}
+
+/// The environment and directory the launcher pins.
+fn launcher_contents(exe: &std::path::Path) -> Result<String> {
+    let mut script = String::from("# Generated by `phoenix tray --install`: do not edit.\n");
+    if let Ok(path) = phoenix_config::Config::discover_path() {
+        let absolute = std::path::absolute(&path).unwrap_or(path);
+        script.push_str(&format!(
+            "$env:PHOENIX_CONFIG = {}\n",
+            ps_quote(&absolute.to_string_lossy())
+        ));
+    }
+    let workspace =
+        std::env::current_dir().context("the Phoenix workspace could not be located")?;
+    script.push_str(&format!(
+        "Set-Location -LiteralPath {}\n",
+        ps_quote(&workspace.to_string_lossy())
+    ));
+    script.push_str(&format!("& {} tray\n", ps_quote(&exe.to_string_lossy())));
+    Ok(script)
+}
+
+/// Register the tray launcher under the per-user Run key.
 pub(crate) fn install_autostart(exe: &std::path::Path) -> Result<()> {
-    let command = format!("\"{}\" tray", exe.display());
+    let dir = tray_dir();
+    std::fs::create_dir_all(&dir)
+        .with_context(|| format!("the tray directory {} could not be created", dir.display()))?;
+    let launcher = launcher_path();
+    std::fs::write(&launcher, launcher_contents(exe)?).with_context(|| {
+        format!(
+            "the tray launcher could not be written to {}",
+            launcher.display()
+        )
+    })?;
+    let command = format!(
+        "powershell -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File \"{}\"",
+        launcher.display()
+    );
     let status = Command::new("reg")
         .args([
             "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &command, "/f",
@@ -349,6 +430,7 @@ pub(crate) fn uninstall_autostart() -> Result<()> {
         .stderr(Stdio::null())
         .status()
         .context("reg.exe could not be run")?;
+    let _ = std::fs::remove_file(launcher_path());
     if !status.success() {
         // `reg delete` fails when the value is already absent; that is the desired state.
         return Ok(());
@@ -357,7 +439,7 @@ pub(crate) fn uninstall_autostart() -> Result<()> {
 }
 
 /// Whether the startup entry exists.
-fn autostart_installed() -> bool {
+pub(crate) fn autostart_installed() -> bool {
     Command::new("reg")
         .args(["query", RUN_KEY, "/v", RUN_VALUE])
         .stdout(Stdio::null())

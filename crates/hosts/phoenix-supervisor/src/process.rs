@@ -239,6 +239,39 @@ pub fn terminate_pid(pid: u32) -> std::io::Result<()> {
     }
 }
 
+/// Kill a running process without asking it to stop.
+///
+/// This is the second half of a bounded stop: a process that did not answer the
+/// graceful request within its grace period has forfeited the chance to drain. It is
+/// deliberately separate from [`terminate_pid`] so a caller can say which one it means
+/// instead of relying on a platform difference (Windows has no portable signal, so its
+/// `terminate_pid` is already a kill).
+pub fn force_kill_pid(pid: u32) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        // SAFETY: `kill` is called with a pid the caller has already established it may
+        // stop, and a signal. The call does not touch memory the caller owns.
+        let result = unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(std::io::Error::last_os_error())
+        }
+    }
+    #[cfg(windows)]
+    {
+        terminate_pid(pid)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = pid;
+        Err(std::io::Error::new(
+            std::io::ErrorKind::Unsupported,
+            "this platform has no way to kill a process",
+        ))
+    }
+}
+
 /// Ask a process to stop, using the signal the platform uses for that.
 #[cfg(unix)]
 fn request_stop(pid: u32) -> std::io::Result<()> {

@@ -1047,6 +1047,28 @@ pub fn process_exists(pid: u32) -> bool {
     system.process(Pid::from_u32(pid)).is_some()
 }
 
+/// The name the operating system reports for a live process.
+///
+/// The process table is refreshed for exactly this pid, so the answer does not depend
+/// on a sampling pass having run first. Callers use it as a cheap identity check before
+/// trusting a pid they recorded earlier: the operating system reuses numbers, and a
+/// recorded pid that now names a different program is not the process it claims to be.
+pub fn process_name(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    let mut system = System::new_with_specifics(RefreshKind::nothing());
+    let pids = [Pid::from_u32(pid)];
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&pids),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let process = system.process(Pid::from_u32(pid))?;
+    let name = process.name().to_string_lossy().trim().to_string();
+    (!name.is_empty()).then_some(name)
+}
+
 /// Take a one-off disk reading for a path, without keeping a sampler alive.
 pub fn disk_space(path: &Path) -> Option<DiskSpace> {
     let sampler = Sampler::with_disk_refresh_interval(Duration::from_secs(0));
@@ -1175,5 +1197,18 @@ mod unit {
     #[test]
     fn a_half_full_disk_reports_fifty_percent() {
         assert!((percent(500, 1000) - 50.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn the_own_process_has_a_name() {
+        let name =
+            super::process_name(std::process::id()).expect("the own process must have a name");
+        assert!(!name.trim().is_empty());
+        assert!(super::process_exists(std::process::id()));
+    }
+
+    #[test]
+    fn pid_zero_never_has_a_name() {
+        assert_eq!(super::process_name(0), None);
     }
 }

@@ -12,6 +12,7 @@
 //! journals disagreeing about what happened.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
@@ -33,6 +34,12 @@ pub struct ServicePaths {
     pub stop_request_file: PathBuf,
     /// The supervisor's journal.
     pub journal_file: PathBuf,
+    /// The file the supervisor refreshes while it is alive.
+    ///
+    /// A live process and a responsive process are different questions. The heartbeat
+    /// is what lets the watchdog tell a supervisor that is working from one that is
+    /// present but stuck, without asking the process itself.
+    pub heartbeat_file: PathBuf,
     /// The directory the service logs are written to.
     pub log_dir: PathBuf,
     /// The file the supervisor writes its own log to.
@@ -51,6 +58,7 @@ impl ServicePaths {
             lock_file: service_dir.join("supervisor.lock"),
             stop_request_file: service_dir.join("stop.request"),
             journal_file: service_dir.join("journal.json"),
+            heartbeat_file: service_dir.join("supervisor.heartbeat"),
             supervisor_log: log_dir.join("supervisor.log"),
             server_log: log_dir.join("server.log"),
             service_dir,
@@ -206,12 +214,12 @@ impl InstanceLock {
                     .ok()
                     .and_then(|contents| contents.trim().parse::<u32>().ok());
                 // A crash, a power loss or a forced kill leaves the file behind, and the
-                // recorded pid may already be gone. Treating the file's existence as proof
-                // of a running supervisor would then lock Phoenix out forever, so the
-                // recorded pid decides: a dead one means the lock is stale and may be
-                // reclaimed once.
+                // recorded pid may already be gone or may now name an unrelated process.
+                // Treating the file's existence as proof of a running supervisor would
+                // then lock Phoenix out forever, so the recorded pid decides: if it no
+                // longer names Phoenix, the lock is stale and may be reclaimed once.
                 if let Some(pid) = holder_pid {
-                    if !process_is_alive(pid) {
+                    if !process_is_phoenix(pid) {
                         let _ = std::fs::remove_file(path);
                         return Self::acquire(path);
                     }
@@ -272,6 +280,46 @@ pub fn stop_requested(paths: &ServicePaths) -> bool {
     paths.stop_request_file.is_file()
 }
 
+/// Record that the supervisor is alive.
+///
+/// The timestamp is written as text rather than read from the file's modification
+/// time: modification times are coarse on some filesystems, can be copied with the
+/// file, and cannot be asserted on in a unit test without changing the clock.
+pub fn write_heartbeat(paths: &ServicePaths) -> std::io::Result<()> {
+    if let Some(parent) = paths.heartbeat_file.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    std::fs::write(
+        &paths.heartbeat_file,
+        format!("{}\n", chrono::Utc::now().timestamp_millis()),
+    )
+}
+
+/// How long ago the supervisor last recorded a heartbeat.
+///
+/// A missing or damaged heartbeat returns `None`. The watchdog treats that as
+/// "unknown", not as "hung": an older supervisor that predates the heartbeat, or a
+/// file that was removed, must not be killed on the strength of a missing file.
+pub fn heartbeat_age(paths: &ServicePaths) -> Option<Duration> {
+    let raw = std::fs::read_to_string(&paths.heartbeat_file).ok()?;
+    let stamp = raw.trim().parse::<i64>().ok()?;
+    let now = chrono::Utc::now().timestamp_millis();
+    let age_ms = now.saturating_sub(stamp);
+    u64::try_from(age_ms).ok().map(Duration::from_millis)
+}
+
+/// Whether the supervisor has stopped refreshing its heartbeat.
+pub fn heartbeat_is_stale(paths: &ServicePaths, stale_after: Duration) -> bool {
+    heartbeat_age(paths).is_some_and(|age| age > stale_after)
+}
+
+/// Remove the heartbeat, for a caller that is about to replace the supervisor.
+pub fn clear_heartbeat(paths: &ServicePaths) {
+    let _ = std::fs::remove_file(&paths.heartbeat_file);
+}
+
 /// Whether a process is still running.
 ///
 /// The check is a lookup in the operating system's process table, so it answers the
@@ -279,4 +327,127 @@ pub fn stop_requested(paths: &ServicePaths) -> bool {
 /// process, or is it a number the operating system has since handed to something else?
 pub fn process_is_alive(pid: u32) -> bool {
     phoenix_vitals::process_exists(pid)
+}
+
+/// Whether a recorded pid still names a Phoenix process.
+///
+/// A pid is not an identity: once a process exits the operating system may hand the
+/// number to something else. The name is checked before a recorded pid is trusted to
+/// hold the service lock, be killed as a hung supervisor, or be stopped as an orphaned
+/// server. An unreadable name is treated as "not Phoenix", which fails safe: a process
+/// Phoenix cannot identify is left alone rather than signalled.
+///
+/// The shipped binary is `phoenix` (`phoenix.exe` on Windows). Cargo adds a `-`/`_`
+/// suffix to the workspace test binaries, which run the same code, so those names are
+/// accepted as well.
+pub fn process_is_phoenix(pid: u32) -> bool {
+    phoenix_vitals::process_name(pid)
+        .as_deref()
+        .is_some_and(process_name_is_phoenix)
+}
+
+/// The name rule behind [`process_is_phoenix`], split out so it can be tested without
+/// depending on the name the test harness gave this process.
+fn process_name_is_phoenix(name: &str) -> bool {
+    let name = name.trim().to_ascii_lowercase();
+    let stem = name.strip_suffix(".exe").unwrap_or(&name);
+    stem == "phoenix" || stem.starts_with("phoenix-") || stem.starts_with("phoenix_")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths() -> (tempfile::TempDir, ServicePaths) {
+        let dir = tempfile::tempdir().expect("temporary directory");
+        let paths = ServicePaths::new(dir.path().to_path_buf());
+        paths.ensure_directories().expect("service directories");
+        (dir, paths)
+    }
+
+    #[test]
+    fn a_written_heartbeat_is_fresh() {
+        let (_dir, paths) = paths();
+        write_heartbeat(&paths).expect("write");
+        let age = heartbeat_age(&paths).expect("age");
+        assert!(age < Duration::from_secs(5), "age was {age:?}");
+        assert!(!heartbeat_is_stale(&paths, Duration::from_secs(60)));
+    }
+
+    #[test]
+    fn an_old_heartbeat_is_stale() {
+        let (_dir, paths) = paths();
+        let old = chrono::Utc::now() - chrono::Duration::seconds(600);
+        std::fs::write(
+            &paths.heartbeat_file,
+            format!("{}\n", old.timestamp_millis()),
+        )
+        .expect("write old heartbeat");
+        let age = heartbeat_age(&paths).expect("age");
+        assert!(age >= Duration::from_secs(590), "age was {age:?}");
+        assert!(heartbeat_is_stale(&paths, Duration::from_secs(90)));
+    }
+
+    #[test]
+    fn a_missing_heartbeat_is_unknown_rather_than_stale() {
+        let (_dir, paths) = paths();
+        assert_eq!(heartbeat_age(&paths), None);
+        assert!(
+            !heartbeat_is_stale(&paths, Duration::from_secs(1)),
+            "a missing heartbeat must not be treated as a hang"
+        );
+    }
+
+    #[test]
+    fn a_damaged_heartbeat_is_unknown_rather_than_stale() {
+        let (_dir, paths) = paths();
+        std::fs::write(&paths.heartbeat_file, "not a timestamp").expect("write");
+        assert_eq!(heartbeat_age(&paths), None);
+        assert!(!heartbeat_is_stale(&paths, Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn clearing_the_heartbeat_makes_it_unknown() {
+        let (_dir, paths) = paths();
+        write_heartbeat(&paths).expect("write");
+        assert!(heartbeat_age(&paths).is_some());
+        clear_heartbeat(&paths);
+        assert_eq!(heartbeat_age(&paths), None);
+    }
+
+    #[test]
+    fn phoenix_process_names_are_recognized() {
+        assert!(process_name_is_phoenix("phoenix"));
+        assert!(process_name_is_phoenix("phoenix.exe"));
+        assert!(process_name_is_phoenix("PHOENIX.EXE"));
+        assert!(process_name_is_phoenix("phoenix_supervisor-1a2b3c"));
+        assert!(process_name_is_phoenix("phoenix-1a2b3c"));
+        assert!(!process_name_is_phoenix("notepad.exe"));
+        assert!(!process_name_is_phoenix("chrome"));
+        assert!(!process_name_is_phoenix(""));
+    }
+
+    #[test]
+    fn a_lock_whose_pid_is_not_phoenix_is_reclaimed() {
+        let (_dir, paths) = paths();
+        // Zero is never a live process, so this is the "the pid was reused or is gone"
+        // case without depending on any particular program being installed.
+        std::fs::write(&paths.lock_file, "0\n").expect("write a stale lock");
+        let lock = InstanceLock::acquire(&paths.lock_file).expect("a stale lock must be reclaimed");
+        assert_eq!(
+            std::fs::read_to_string(lock.path())
+                .expect("read the new lock")
+                .trim(),
+            std::process::id().to_string()
+        );
+    }
+
+    #[test]
+    fn a_lock_held_by_this_process_is_not_reclaimed() {
+        let (_dir, paths) = paths();
+        let _held = InstanceLock::acquire(&paths.lock_file).expect("first lock");
+        let error =
+            InstanceLock::acquire(&paths.lock_file).expect_err("a second lock must be refused");
+        assert_eq!(error.kind(), std::io::ErrorKind::AlreadyExists);
+    }
 }

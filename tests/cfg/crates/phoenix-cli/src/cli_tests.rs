@@ -40,6 +40,7 @@
             system,
             no_start,
             print_only,
+            with_tray,
         } = args.command
         else {
             panic!("expected service install");
@@ -47,6 +48,7 @@
         assert!(system, "the machine-wide registration was asked for");
         assert!(!no_start);
         assert!(!print_only);
+        assert!(!with_tray);
 
         let cli = Cli::try_parse_from(["phoenix", "svc", "status", "--json"]).unwrap();
         let Some(Command::Service(args)) = cli.command else {

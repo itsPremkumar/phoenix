@@ -16,16 +16,25 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use phoenix_config::{Config, RestartPolicy, ServiceScope};
+use phoenix_supervisor::journal::SupervisorJournal;
 use phoenix_supervisor::service::{
-    render, write_registration, Registration, ServiceManager, ServiceSpec,
+    render, render_task_scheduler_watchdog, write_registration, Registration, ServiceManager,
+    ServiceSpec, WINDOWS_WATCHDOG_TASK,
 };
-use phoenix_supervisor::state::{PidRecord, ServicePaths};
+use phoenix_supervisor::state::{
+    clear_heartbeat, heartbeat_is_stale, process_is_alive, process_is_phoenix, request_stop,
+    stop_requested, PidRecord, ServicePaths,
+};
 use phoenix_supervisor::{
-    HealthProbe, ServiceReport, Supervisor, SupervisorConfig, SupervisorOutcome,
+    HealthProbe, HealthState, ServiceReport, ServiceState, Supervisor, SupervisorConfig,
+    SupervisorOutcome,
 };
 use tokio_util::sync::CancellationToken;
 
 use crate::cli::{ServiceArgs, ServiceSubcommand};
+
+/// The Task Scheduler name of the logon task that starts the supervisor.
+const SUPERVISOR_TASK: &str = "com.phoenix.agent";
 
 /// Run the `phoenix service` command.
 pub async fn run(args: ServiceArgs) -> Result<i32> {
@@ -35,8 +44,9 @@ pub async fn run(args: ServiceArgs) -> Result<i32> {
             system,
             no_start,
             print_only,
-        } => install(system, no_start, print_only),
-        ServiceSubcommand::Uninstall { system } => uninstall(system),
+            with_tray,
+        } => install(system, no_start, print_only, with_tray),
+        ServiceSubcommand::Uninstall { system, with_tray } => uninstall(system, with_tray),
         ServiceSubcommand::Start => start(),
         ServiceSubcommand::Stop => stop().await,
         ServiceSubcommand::Restart => {
@@ -46,6 +56,7 @@ pub async fn run(args: ServiceArgs) -> Result<i32> {
         ServiceSubcommand::Status { json } => status(json).await,
         ServiceSubcommand::Logs { lines } => logs(lines),
         ServiceSubcommand::Health => health().await,
+        ServiceSubcommand::Ensure => ensure().await,
     }
 }
 
@@ -228,23 +239,43 @@ fn registration(config: &Config, system: bool) -> Result<Registration> {
 fn registration_for(config: &Config, system: bool, program: PathBuf) -> Result<Registration> {
     let scope = scope_of(system);
     let manager = ServiceManager::detect(scope);
-    let environment = config_environment();
-    let spec = ServiceSpec {
+    let spec = service_spec(
+        config,
         program,
-        args: vec!["service".to_string(), "run".to_string()],
-        working_dir: std::env::current_dir().ok(),
-        environment,
-        restart_policy: config.service.restart_policy,
-        restart_seconds: config.service.backoff_max_ms / 1000,
-        user: None,
-        label: "com.phoenix.agent".to_string(),
-        log_dir: Some(service_paths(config).log_dir),
-    };
+        vec!["service".to_string(), "run".to_string()],
+        SUPERVISOR_TASK,
+    );
     Ok(render(manager, &spec))
 }
 
+/// Build the registration for the periodic watchdog pass.
+fn watchdog_registration_for(config: &Config, program: PathBuf) -> Registration {
+    let spec = service_spec(
+        config,
+        program,
+        vec!["service".to_string(), "ensure".to_string()],
+        WINDOWS_WATCHDOG_TASK,
+    );
+    render_task_scheduler_watchdog(&spec)
+}
+
+/// The shared description of what the operating system starts.
+fn service_spec(config: &Config, program: PathBuf, args: Vec<String>, label: &str) -> ServiceSpec {
+    ServiceSpec {
+        program,
+        args,
+        working_dir: std::env::current_dir().ok(),
+        environment: config_environment(),
+        restart_policy: config.service.restart_policy,
+        restart_seconds: config.service.backoff_max_ms / 1000,
+        user: None,
+        label: label.to_string(),
+        log_dir: Some(service_paths(config).log_dir),
+    }
+}
+
 /// Register the service with the operating system.
-fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
+fn install(system: bool, no_start: bool, print_only: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load()?;
     let paths = service_paths(&config);
     let program = if print_only {
@@ -253,6 +284,7 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
         install_program(&paths)?
     };
     let registration = registration_for(&config, system, program.clone())?;
+    let watchdog = watchdog_registration_for(&config, program.clone());
     if print_only {
         println!("# {}", registration.manager.as_str());
         if !registration.path.as_os_str().is_empty() {
@@ -260,6 +292,16 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
         }
         println!("{}", registration.contents);
         println!("# to activate: {}", registration.activation);
+        if cfg!(windows) {
+            println!();
+            println!("# {}", watchdog.manager.as_str());
+            println!("{}", watchdog.contents);
+            println!("# to activate: {}", watchdog.activation);
+        }
+        if with_tray {
+            println!();
+            println!("# register the tray at login with `phoenix tray --install`");
+        }
         return Ok(0);
     }
     write_registration(&registration).with_context(|| {
@@ -274,6 +316,22 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
         registration.manager.as_str(),
         registration.path.display()
     );
+    if cfg!(windows) {
+        install_watchdog(&config, &program)?;
+        println!("registered the {WINDOWS_WATCHDOG_TASK} watchdog task");
+    } else {
+        println!(
+            "the service manager restarts the supervisor by itself; no watchdog task is needed"
+        );
+    }
+    if with_tray {
+        if cfg!(windows) {
+            crate::server::tray::install_autostart(&program)?;
+            println!("registered the tray to start at login");
+        } else {
+            println!("the notification-area tray is only available on Windows");
+        }
+    }
     if no_start {
         println!("to activate it: {}", registration.activation);
         return Ok(0);
@@ -283,8 +341,37 @@ fn install(system: bool, no_start: bool, print_only: bool) -> Result<i32> {
     Ok(0)
 }
 
+/// Register (or repair) the Windows watchdog task.
+fn install_watchdog(config: &Config, program: &std::path::Path) -> Result<()> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    let registration = watchdog_registration_for(config, program.to_path_buf());
+    let command = registration
+        .command
+        .as_deref()
+        .context("the watchdog registration has no command")?;
+    run_tool(
+        "schtasks",
+        &[
+            "/Create",
+            "/TN",
+            WINDOWS_WATCHDOG_TASK,
+            "/TR",
+            command,
+            "/SC",
+            "MINUTE",
+            "/MO",
+            "1",
+            "/RL",
+            "LIMITED",
+            "/F",
+        ],
+    )
+}
+
 /// Remove the registration.
-fn uninstall(system: bool) -> Result<i32> {
+fn uninstall(system: bool, with_tray: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let registration = registration(&config, system)?;
     if !registration.path.as_os_str().is_empty() {
@@ -301,6 +388,18 @@ fn uninstall(system: bool) -> Result<i32> {
         }
     }
     deactivate(&registration);
+    if cfg!(windows) {
+        let _ = run_tool("schtasks", &["/Delete", "/TN", WINDOWS_WATCHDOG_TASK, "/F"]);
+        println!("removed the {WINDOWS_WATCHDOG_TASK} watchdog task");
+    }
+    if with_tray {
+        if cfg!(windows) {
+            crate::server::tray::uninstall_autostart()?;
+            println!("removed the tray startup registration");
+        } else {
+            println!("the notification-area tray is only available on Windows");
+        }
+    }
     println!("to finish: {}", registration.removal);
     Ok(0)
 }
@@ -319,6 +418,16 @@ fn start() -> Result<i32> {
     };
     let registration = registration_for(&config, false, program)?;
     activate(&registration, true)?;
+    if cfg!(windows) {
+        // Repair an installation made by an older Phoenix that had no watchdog. An
+        // existing task is left alone: `start` may have been run from another
+        // directory, and re-creating the task from there would move its workspace.
+        if !watchdog_registered() {
+            if let Err(error) = install_watchdog(&config, installed_path(&paths).as_path()) {
+                eprintln!("warning: the watchdog task could not be registered: {error}");
+            }
+        }
+    }
     println!("the service is starting");
     Ok(0)
 }
@@ -338,7 +447,10 @@ async fn stop() -> Result<i32> {
         println!("the service is not running");
         return Ok(0);
     };
-    if !phoenix_supervisor::state::process_is_alive(record.pid) {
+    if !process_is_phoenix(record.pid) {
+        // The pid is dead, or the operating system reused it for another program.
+        // Writing a stop request for that program would be meaningless, and waiting
+        // for it to exit would only delay the operator.
         println!("the service is not running; the stale pid file was left alone");
         PidRecord::remove(&paths.pid_file);
         return Ok(0);
@@ -351,7 +463,7 @@ async fn stop() -> Result<i32> {
     stop_registration(&registration);
     let deadline = std::time::Instant::now() + Duration::from_secs(45);
     while std::time::Instant::now() < deadline {
-        if !phoenix_supervisor::state::process_is_alive(record.pid) {
+        if !process_is_phoenix(record.pid) {
             println!("the service stopped");
             return Ok(0);
         }
@@ -367,6 +479,17 @@ async fn status(json: bool) -> Result<i32> {
     let config = Config::load().unwrap_or_default();
     let paths = service_paths(&config);
     let mut report = ServiceReport::read(&paths, config.service.autostart);
+    if cfg!(windows) {
+        report.watchdog_registered = Some(watchdog_registered());
+    }
+    let hung = report.state == ServiceState::Running
+        && heartbeat_is_stale(&paths, hung_threshold(&config));
+    if hung {
+        report.notes.push(
+            "the supervisor has stopped refreshing its heartbeat; the watchdog will restart it"
+                .to_string(),
+        );
+    }
     // The health of the server is worth knowing even when the supervisor is not
     // running: it is the difference between "the service is down" and "the service is
     // down and the server is still answering".
@@ -379,7 +502,11 @@ async fn status(json: bool) -> Result<i32> {
     } else {
         print!("{}", report.render());
     }
-    Ok(if report.state.needs_attention() { 1 } else { 0 })
+    Ok(if hung || report.state.needs_attention() {
+        1
+    } else {
+        0
+    })
 }
 
 /// Print the service logs.
@@ -403,6 +530,260 @@ fn logs(lines: usize) -> Result<i32> {
     Ok(0)
 }
 
+/// Run one watchdog pass.
+///
+/// The pass is deliberately one-shot: Task Scheduler owns the repetition, so there is
+/// no long-lived watchdog process that could itself freeze. Everything it repairs is
+/// read from files the supervisor already writes, so the pass works when the supervisor
+/// is down — which is the only time it has anything to do.
+async fn ensure() -> Result<i32> {
+    // A watchdog that starts a supervisor with default settings because the real
+    // configuration is broken would hide the break and point the service at the wrong
+    // installation. Refuse instead; the next pass will try again after the operator
+    // fixes the file.
+    let config = match Config::load() {
+        Ok(config) => config,
+        Err(error) => {
+            tracing::error!(%error, "the Phoenix configuration could not be loaded");
+            return Ok(1);
+        }
+    };
+    let paths = service_paths(&config);
+
+    // A sanctioned stop is a decision, not a failure. The supervisor leaves the marker
+    // behind precisely so every repair layer stands down until an operator starts it.
+    if stop_requested(&paths) {
+        tracing::info!("a stop was requested; the watchdog is standing down");
+        return Ok(0);
+    }
+
+    // A crash loop is also a decision: the supervisor stopped restarting a server that
+    // keeps failing, so the cause stays visible. Repeating the same start every minute
+    // would hide it again. After the cooldown a single new attempt is allowed, and a
+    // healthy probe clears the marker for good. The tray is repaired either way: it is
+    // an independent surface, and a dead icon during a crash loop only makes the
+    // failure harder to see.
+    let mut supervisor_repair = true;
+    let journal = SupervisorJournal::load(&paths.journal_file).journal;
+    if let Some(crash_loop) = &journal.crash_loop {
+        let age = chrono::Utc::now().signed_duration_since(crash_loop.detected_at);
+        let cooldown = chrono::Duration::seconds(crash_loop_cooldown(&config).as_secs() as i64);
+        if age < cooldown {
+            let remaining = (cooldown - age).num_seconds().max(0);
+            tracing::info!(
+                remaining_seconds = remaining,
+                "the service is in a crash-loop cooldown; the watchdog is standing down"
+            );
+            supervisor_repair = false;
+        } else {
+            tracing::info!("the crash-loop cooldown has expired; trying one new supervisor");
+        }
+    }
+
+    if supervisor_repair {
+        let (record, _) = PidRecord::load(&paths.pid_file);
+        let running = record
+            .as_ref()
+            .filter(|record| process_is_phoenix(record.pid));
+        match running {
+            Some(record) => {
+                if heartbeat_is_stale(&paths, hung_threshold(&config)) {
+                    tracing::warn!(
+                        pid = record.pid,
+                        "the supervisor is alive but stopped refreshing its heartbeat; restarting it"
+                    );
+                    let _ = request_stop(&paths);
+                    let grace = Duration::from_secs(
+                        config
+                            .service
+                            .shutdown_grace_seconds
+                            .max(5)
+                            .saturating_add(10),
+                    );
+                    if !wait_for_exit(record.pid, grace).await {
+                        // The pid named Phoenix when the pass began, but it may have
+                        // exited while the grace period ran and the number may now
+                        // belong to another program. Never signal a pid that is no
+                        // longer identifiable as Phoenix.
+                        if !process_is_phoenix(record.pid) {
+                            tracing::info!(
+                                pid = record.pid,
+                                "the hung supervisor exited before it had to be killed"
+                            );
+                        } else {
+                            tracing::warn!(
+                                pid = record.pid,
+                                "the supervisor did not stop within its grace period; killing it"
+                            );
+                            if let Err(error) =
+                                phoenix_supervisor::process::force_kill_pid(record.pid)
+                            {
+                                tracing::error!(
+                                    %error,
+                                    pid = record.pid,
+                                    "the hung supervisor could not be killed"
+                                );
+                                return Ok(1);
+                            }
+                            if !wait_for_exit(record.pid, Duration::from_secs(10)).await {
+                                tracing::error!(
+                                    pid = record.pid,
+                                    "the hung supervisor is still running"
+                                );
+                                return Ok(1);
+                            }
+                        }
+                    }
+                    // The pid file is left in place on purpose: it still records the
+                    // server pid, and the next supervisor uses it to stop an orphan.
+                    clear_heartbeat(&paths);
+                    if let Err(error) = start_supervisor() {
+                        tracing::error!(%error, "the supervisor could not be started");
+                        return Ok(1);
+                    }
+                    tracing::info!("the supervisor was restarted");
+                }
+            }
+            None => {
+                // A live lock holder means a supervisor is starting or its pid file
+                // was lost. Starting a second one would only make the race louder.
+                let lock_holder = std::fs::read_to_string(&paths.lock_file)
+                    .ok()
+                    .and_then(|raw| raw.trim().parse::<u32>().ok())
+                    .filter(|pid| process_is_phoenix(*pid));
+                if lock_holder.is_none() {
+                    // A server that is answering without a supervisor is not one this
+                    // pass can repair: a new supervisor would only fail to bind the
+                    // port, and its restart loop would hide the real owner. The one
+                    // exception is a server recorded in the pid file, because the new
+                    // supervisor knows how to stop that orphan first.
+                    let recorded_server = record
+                        .as_ref()
+                        .and_then(|record| record.server_pid)
+                        .is_some_and(process_is_phoenix);
+                    if !recorded_server && server_answering(&config).await {
+                        tracing::info!(
+                            "the server is answering but no supervisor is running; leaving it alone"
+                        );
+                    } else {
+                        if record.is_some() {
+                            tracing::info!("the supervisor is not running; starting it");
+                        } else {
+                            tracing::info!("no supervisor is running; starting one");
+                        }
+                        if let Err(error) = start_supervisor() {
+                            tracing::error!(%error, "the supervisor could not be started");
+                            return Ok(1);
+                        }
+                        tracing::info!("the supervisor was started");
+                    }
+                }
+            }
+        }
+    }
+
+    if let Err(error) = ensure_tray() {
+        tracing::error!(%error, "the tray could not be checked");
+        return Ok(1);
+    }
+    Ok(0)
+}
+
+/// How long a supervisor may go without a heartbeat before it is treated as hung.
+///
+/// The threshold is derived from the health settings rather than fixed: a supervisor
+/// whose health checks and startup grace are generous must not be killed for doing
+/// exactly what it was configured to do. The floor keeps a tiny configuration from
+/// declaring a supervised restart a hang; the cap keeps a pathological one from
+/// disabling the watchdog.
+fn hung_threshold(config: &Config) -> Duration {
+    let interval = config.service.health_check_interval_seconds.max(1);
+    let failures = u64::from(config.service.health_check_failure_threshold.max(1));
+    let grace = config.service.startup_grace_seconds;
+    Duration::from_secs(
+        interval
+            .saturating_mul(failures.saturating_add(2))
+            .saturating_add(grace)
+            .clamp(90, 1800),
+    )
+}
+
+/// How long a crash loop is left alone before one new attempt is made.
+fn crash_loop_cooldown(config: &Config) -> Duration {
+    Duration::from_secs(config.service.restart_window_seconds.clamp(600, 3600))
+}
+
+/// Wait for a process to disappear, up to a bound.
+async fn wait_for_exit(pid: u32, timeout: Duration) -> bool {
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        if !process_is_alive(pid) {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+/// Start the supervisor without waiting for it.
+///
+/// On Windows the Task Scheduler is asked first: it starts the installed copy as its
+/// own task, so the supervisor outlives this one-shot pass and the scheduler keeps a
+/// handle it can reason about. The detached spawn is the fallback for a manual
+/// installation and for the other platforms.
+fn start_supervisor() -> Result<()> {
+    if cfg!(windows) && run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK]).is_ok() {
+        return Ok(());
+    }
+    let exe = std::env::current_exe().context("the Phoenix program could not be located")?;
+    let working_dir =
+        std::env::current_dir().context("the Phoenix workspace could not be located")?;
+    let args = vec!["service".to_string(), "run".to_string()];
+    crate::server::tray::spawn_detached_with_env(
+        &exe.to_string_lossy(),
+        &args,
+        &working_dir,
+        &config_environment(),
+    )
+    .context("the supervisor could not be started")?;
+    Ok(())
+}
+
+/// Bring the tray back when it was registered and died, without overriding a quit.
+fn ensure_tray() -> Result<()> {
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    if !crate::server::tray::autostart_installed() {
+        return Ok(());
+    }
+    if crate::server::tray::stop_marker().is_file() {
+        // The operator quit the icon. A later logon or `phoenix tray` clears the
+        // marker; the watchdog must not undo an explicit decision.
+        return Ok(());
+    }
+    if crate::server::tray::pid_alive() {
+        return Ok(());
+    }
+    crate::server::tray::ensure_running()?;
+    tracing::info!("the tray was not running and was restarted");
+    Ok(())
+}
+
+/// Whether the Windows watchdog task is registered.
+fn watchdog_registered() -> bool {
+    std::process::Command::new("schtasks")
+        .args(["/Query", "/TN", WINDOWS_WATCHDOG_TASK])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
 /// Probe the server and report whether it is healthy.
 async fn health() -> Result<i32> {
     let config = Config::load()?;
@@ -416,6 +797,14 @@ async fn health() -> Result<i32> {
         report.detail
     );
     Ok(if report.state.is_healthy() { 0 } else { 1 })
+}
+
+/// Whether something is answering on the configured HTTP surface.
+async fn server_answering(config: &Config) -> bool {
+    let Ok(probe) = health_probe(config) else {
+        return false;
+    };
+    probe.probe().await.state != HealthState::Unreachable
 }
 
 /// Build the health probe for the configured server.
@@ -459,31 +848,18 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
             )?;
         }
         ServiceManager::WindowsTaskScheduler => {
-            let command = registration.command.clone().unwrap_or_default();
-            // Task Scheduler runs an action with a system working directory and no
-            // inherited environment. Phoenix resolves `.phoenix` (config, datastore,
-            // logs) and its workspace root relative to the working directory, so an
-            // action registered without one starts, fails to find its state and exits
-            // before it can log anything. Wrapping the command in `cmd` pins both the
-            // directory and the config path the operator installed with.
-            let working_dir = std::env::current_dir().unwrap_or_default();
-            let config_hint = config_environment()
-                .into_iter()
-                .next()
-                .map(|(name, value)| format!("set \"{name}={value}\" && "))
-                .unwrap_or_default();
-            let wrapped = format!(
-                "cmd /c {config_hint}cd /d \"{}\" && {command}",
-                working_dir.display()
-            );
+            let command = registration
+                .command
+                .clone()
+                .context("the task registration has no command")?;
             run_tool(
                 "schtasks",
                 &[
                     "/Create",
                     "/TN",
-                    "com.phoenix.agent",
+                    SUPERVISOR_TASK,
                     "/TR",
-                    &wrapped,
+                    &command,
                     "/SC",
                     "ONLOGON",
                     "/RL",
@@ -492,7 +868,7 @@ fn activate(registration: &Registration, start: bool) -> Result<()> {
                 ],
             )?;
             if start {
-                run_tool("schtasks", &["/Run", "/TN", "com.phoenix.agent"])?;
+                run_tool("schtasks", &["/Run", "/TN", SUPERVISOR_TASK])?;
             }
         }
         ServiceManager::Container => {
@@ -523,7 +899,7 @@ fn stop_registration(registration: &Registration) {
             let _ = run_tool("launchctl", &["stop", "com.phoenix.agent"]);
         }
         ServiceManager::WindowsTaskScheduler => {
-            let _ = run_tool("schtasks", &["/End", "/TN", "com.phoenix.agent"]);
+            let _ = run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK]);
         }
         ServiceManager::Container | ServiceManager::Manual => {}
     }
@@ -545,7 +921,7 @@ fn deactivate(registration: &Registration) {
             );
         }
         ServiceManager::WindowsTaskScheduler => {
-            let _ = run_tool("schtasks", &["/End", "/TN", "com.phoenix.agent"]);
+            let _ = run_tool("schtasks", &["/End", "/TN", SUPERVISOR_TASK]);
         }
         ServiceManager::Container | ServiceManager::Manual => {}
     }

@@ -219,6 +219,21 @@ impl SupervisorJournal {
             .count() as u32
     }
 
+    /// Clear the crash-loop marker.
+    ///
+    /// A crash loop is a statement about the supervisor that stopped. Once a later
+    /// supervisor has started the server and seen it answer a health probe, the
+    /// statement is out of date: leaving it in place would make every report — and the
+    /// watchdog's cooldown — talk about a failure that has already been repaired.
+    /// Returns whether a marker was cleared.
+    pub fn clear_crash_loop(&mut self) -> bool {
+        let cleared = self.crash_loop.take().is_some();
+        if cleared {
+            self.updated_at = Some(Utc::now());
+        }
+        cleared
+    }
+
     /// Detect a crash loop and record it.
     ///
     /// A crash loop is a bound, not a guess: the process failed to stay up, again and

@@ -66,6 +66,15 @@ pub struct ServiceReport {
     pub crash_loop: Option<CrashLoop>,
     /// What the health probe found, when it was run.
     pub health: Option<HealthReport>,
+    /// How long ago the supervisor last refreshed its heartbeat, in seconds.
+    ///
+    /// `None` means the heartbeat is missing or unreadable. The watchdog treats that as
+    /// unknown rather than as a failure, so the report says so instead of implying one.
+    #[serde(default)]
+    pub heartbeat_age_seconds: Option<u64>,
+    /// Whether the operating system watchdog is registered, when that applies.
+    #[serde(default)]
+    pub watchdog_registered: Option<bool>,
     /// Whether the service is registered to start by itself.
     pub autostart: bool,
     /// The registration the service uses, when there is one.
@@ -96,7 +105,7 @@ impl ServiceReport {
         let supervisor_pid = record.as_ref().map(|record| record.pid);
         let server_pid = record.as_ref().and_then(|record| record.server_pid);
         let started_at = record.as_ref().map(|record| record.started_at);
-        let running = supervisor_pid.is_some_and(crate::state::process_is_alive);
+        let running = supervisor_pid.is_some_and(crate::state::process_is_phoenix);
         let state = if running {
             ServiceState::Running
         } else if loaded.journal.crash_loop.is_some() {
@@ -120,6 +129,8 @@ impl ServiceReport {
             last_exit: loaded.journal.last_exit.clone(),
             crash_loop: loaded.journal.crash_loop.clone(),
             health: None,
+            heartbeat_age_seconds: crate::state::heartbeat_age(paths).map(|age| age.as_secs()),
+            watchdog_registered: None,
             autostart,
             registration: None,
             journal_path: paths.journal_file.display().to_string(),
@@ -140,6 +151,20 @@ impl ServiceReport {
         }
         if let Some(uptime) = self.uptime_seconds {
             out.push_str(&format!("uptime:    {uptime}s\n"));
+        }
+        match self.heartbeat_age_seconds {
+            Some(age) => out.push_str(&format!("heartbeat: {age}s ago\n")),
+            None => out.push_str("heartbeat: unknown\n"),
+        }
+        if let Some(registered) = self.watchdog_registered {
+            out.push_str(&format!(
+                "watchdog:  {}\n",
+                if registered {
+                    "registered"
+                } else {
+                    "not registered"
+                }
+            ));
         }
         out.push_str(&format!("starts:    {}\n", self.total_starts));
         if let Some(health) = &self.health {

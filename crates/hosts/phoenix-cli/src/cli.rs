@@ -202,12 +202,18 @@ pub enum ServiceSubcommand {
         /// Print the registration instead of writing it.
         #[arg(long)]
         print_only: bool,
+        /// Also register the notification-area tray to start at login.
+        #[arg(long)]
+        with_tray: bool,
     },
     /// Remove the registration.
     Uninstall {
         /// Remove the machine-wide registration.
         #[arg(long)]
         system: bool,
+        /// Also remove the tray's login registration.
+        #[arg(long)]
+        with_tray: bool,
     },
     /// Start the service.
     Start,
@@ -2782,6 +2788,7 @@ mod tests {
             system,
             no_start,
             print_only,
+            with_tray,
         } = args.command
         else {
             panic!("expected service install");
@@ -2789,6 +2796,7 @@ mod tests {
         assert!(system, "the machine-wide registration was asked for");
         assert!(!no_start);
         assert!(!print_only);
+        assert!(!with_tray);
 
         let cli = Cli::try_parse_from(["phoenix", "svc", "status", "--json"]).unwrap();
         let Some(Command::Service(args)) = cli.command else {
@@ -2807,6 +2815,21 @@ mod tests {
             panic!("expected service run");
         };
         assert!(no_restart);
+
+        let cli = Cli::try_parse_from(["phoenix", "service", "ensure"]).unwrap();
+        let Some(Command::Service(args)) = cli.command else {
+            panic!("expected service");
+        };
+        assert!(matches!(args.command, ServiceSubcommand::Ensure));
+
+        let cli = Cli::try_parse_from(["phoenix", "service", "install", "--with-tray"]).unwrap();
+        let Some(Command::Service(args)) = cli.command else {
+            panic!("expected service");
+        };
+        let ServiceSubcommand::Install { with_tray, .. } = args.command else {
+            panic!("expected service install");
+        };
+        assert!(with_tray);
     }
 
     #[test]
