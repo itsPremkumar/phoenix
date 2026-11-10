@@ -1230,6 +1230,10 @@ pub fn router_with_extras(
         .route("/api/diagnostics/evals", get(run_evals))
         .route("/api/scheduled-jobs", get(list_jobs).post(create_job))
         .route(
+            "/api/scheduled-jobs/{job_id}/runs",
+            get(list_scheduled_job_runs),
+        )
+        .route(
             "/api/threads/{id}/goals",
             get(list_goal_loops).post(create_goal_loop),
         )
@@ -2616,6 +2620,34 @@ async fn list_jobs(State(state): State<AppState>, principal: Principal) -> Json<
         .scoped_to(&memory_owner_for_principal(&principal));
     match scheduler.list_jobs().await {
         Ok(jobs) => Json(json!({"data": jobs})),
+        Err(error) => Json(json!({"error": error.public_message()})),
+    }
+}
+
+/// The durable occurrence history for one scheduled job.
+async fn list_scheduled_job_runs(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(job_id): Path<String>,
+    Query(params): Query<BTreeMap<String, String>>,
+) -> Json<Value> {
+    let scheduler = state
+        .scheduler()
+        .scoped_to(&memory_owner_for_principal(&principal));
+    let limit = routes::parity::limit_from(params.get("limit").map(String::as_str));
+    match scheduler.list_runs(&job_id, limit).await {
+        Ok(runs) => Json(json!({
+            "data": runs.iter().map(|run| json!({
+                "id": run.id,
+                "job_id": run.job_id,
+                "scheduled_instant": run.scheduled_instant,
+                "started_at": run.started_at,
+                "finished_at": run.finished_at,
+                "status": run.status,
+                "run_id": run.run_id,
+                "detail": run.detail,
+            })).collect::<Vec<_>>()
+        })),
         Err(error) => Json(json!({"error": error.public_message()})),
     }
 }
@@ -7206,6 +7238,28 @@ mod tests {
             .create_scheduled_job(&create("http-local", "local scheduled task"))
             .await
             .unwrap();
+        let occurrence_time = chrono::Utc::now();
+        let occurrence = repository
+            .scoped_to(local_owner)
+            .claim_due_occurrence(
+                "http-local",
+                &occurrence_time.to_rfc3339(),
+                Some(&(occurrence_time + chrono::Duration::hours(1)).to_rfc3339()),
+            )
+            .await
+            .unwrap()
+            .expect("the test occurrence is claimed");
+        repository
+            .scoped_to(local_owner)
+            .finish_scheduled_run(
+                "http-local",
+                &occurrence.instant,
+                "succeeded",
+                Some("run-test"),
+                Some("verified result"),
+            )
+            .await
+            .unwrap();
         let mut extras = Extras::default();
         extras.scheduled_job_repository = Some(repository);
         let directory = tempdir().unwrap();
@@ -7226,6 +7280,20 @@ mod tests {
             let body = String::from_utf8(body.to_vec()).unwrap();
             assert!(body.contains("local scheduled task"), "{path}: {body}");
         }
+
+        let response = app
+            .oneshot(
+                Request::get("/api/scheduled-jobs/http-local/runs")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(body.contains("run-test"), "{body}");
+        assert!(body.contains("verified result"), "{body}");
     }
 
     #[tokio::test]
