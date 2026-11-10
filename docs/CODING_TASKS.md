@@ -141,6 +141,50 @@ That is a limitation of the storage engine, not of the agent. Two ways around it
   Every process then shares one server, and the memory layer is available to all of
   them.
 
+## The live web
+
+The web stack is keyless: every backend it reaches is free, needs no account and no
+key. Turning it on gives the run `web_search` (a chain of backends that stops as soon
+as it has enough), `web_extract` (read a page) and `web_sources` (the catalogue), and
+`deep_research` (a staged pipeline that opens the pages it cites) has its own switch:
+
+```toml
+[tools]
+web = true
+deep_research = true
+```
+
+The chain is ordered by how much a backend can be trusted, and the answer says which
+backends spoke and which did not:
+
+```text
+Backends that answered: mwmbl, openalex, crossref, wikipedia, arxiv
+Did not answer: marginalia (timed out)
+```
+
+A search that names no backend costs one round trip rather than twenty: the chain
+stops as soon as it has enough.
+
+### Confirming a model's capabilities
+
+Phoenix never infers a model's capabilities from its name. A model whose tool-calling
+capability is not confirmed is reported as unverified on every turn:
+
+```text
+model `qwen3.8-27b` has no verified tool calling capability
+```
+
+The operator confirms it in the model entry, and only the capability that is meant
+has to be named:
+
+```toml
+[[models]]
+id = "qwen3.8-27b"
+provider = "ovh"
+model = "Qwen3.8-27B"
+capabilities = { tool_calling = "supported" }
+```
+
 ## The model
 
 The agent is only as good as the model behind it. A model whose tool-calling

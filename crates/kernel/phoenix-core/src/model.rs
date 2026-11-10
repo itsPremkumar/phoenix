@@ -113,22 +113,51 @@ impl Pricing {
 }
 
 /// Declared capabilities of one model.
+///
+/// Every field defaults to the state `Capabilities::default()` carries, so a
+/// configuration may declare the one capability it means — the tool-calling one, say —
+/// without listing the other thirteen, and without demoting the ones Phoenix already
+/// assumes.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Capabilities {
+    #[serde(default = "supported_capability")]
     pub text_input: CapabilityState,
+    #[serde(default = "supported_capability")]
     pub text_output: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub image_input: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub image_output: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub audio_input: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub audio_output: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub video_input: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub file_input: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub tool_calling: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub structured_output: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub embeddings: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub rerank: CapabilityState,
+    #[serde(default = "not_verified_capability")]
     pub reasoning: CapabilityState,
+    #[serde(default = "supported_capability")]
     pub streaming: CapabilityState,
+}
+
+/// The capability state a model is assumed to have unless it is told otherwise.
+fn supported_capability() -> CapabilityState {
+    CapabilityState::Supported
+}
+
+/// The capability state a model is not known to have.
+fn not_verified_capability() -> CapabilityState {
+    CapabilityState::NotVerified
 }
 
 impl Default for Capabilities {
@@ -270,6 +299,22 @@ pub enum FinishReason {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A configuration may name the one capability it means.
+    ///
+    /// The capabilities it does not name keep the defaults, so confirming the
+    /// tool-calling one does not quietly demote text input and output.
+    #[test]
+    fn a_partial_capability_map_keeps_the_other_defaults() {
+        let capabilities: Capabilities =
+            serde_json::from_value(serde_json::json!({"tool_calling": "supported"}))
+                .expect("a partial map reads");
+        assert_eq!(capabilities.tool_calling, CapabilityState::Supported);
+        assert_eq!(capabilities.text_input, CapabilityState::Supported);
+        assert_eq!(capabilities.text_output, CapabilityState::Supported);
+        assert_eq!(capabilities.streaming, CapabilityState::Supported);
+        assert_eq!(capabilities.image_input, CapabilityState::NotVerified);
+    }
 
     #[test]
     fn cost_estimation_separates_cached_tokens() {
