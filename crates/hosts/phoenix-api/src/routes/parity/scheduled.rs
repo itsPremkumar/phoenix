@@ -930,16 +930,20 @@ async fn resolve_incident(
 }
 
 async fn preview_cron(
-    State(state): State<AppState>,
-    principal: Principal,
+    State(_state): State<AppState>,
+    _principal: Principal,
     Json(body): Json<Value>,
 ) -> Response {
-    if let Err(response) = ledger_for(&state, &principal) {
-        return response;
-    }
-    let expression = match required_str(&body, "expression") {
-        Ok(expression) => expression,
-        Err(response) => return response,
+    let expression = body
+        .get("expression")
+        .or_else(|| body.get("cron"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|expression| !expression.is_empty())
+        .map(str::to_owned);
+    let expression = match expression {
+        Some(expression) => expression,
+        None => return bad("`expression` or `cron` is required"),
     };
     let timezone = body
         .get("timezone")

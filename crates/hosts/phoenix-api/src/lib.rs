@@ -7287,7 +7287,7 @@ mod tests {
             .await
             .unwrap();
         let mut extras = Extras::default();
-        extras.scheduled_job_repository = Some(repository);
+        extras.scheduled_job_repository = Some(repository.clone());
         extras.identity_repository = Some(identity_repository);
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
@@ -7391,6 +7391,82 @@ mod tests {
                 .is_empty(),
             "the API queues work instead of forging a running row"
         );
+
+        // Owner B cannot trigger Owner A's job via API.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/scheduled-tasks/{created_job_id}/trigger"))
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_b_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+        // Scoped repository also fences queue_scheduled_job_now across owners.
+        assert!(
+            !repository
+                .scoped_to(&owner_b_id.to_string())
+                .queue_scheduled_job_now(&created_job_id, &chrono::Utc::now().to_rfc3339())
+                .await
+                .unwrap(),
+            "owner B cannot queue owner A's job"
+        );
+
+        // Exercise cron normalization with the frontend payload format.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"title":"Cron shaped schedule","prompt":"run daily digest","schedule_type":"cron","schedule_spec":{"cron":"0 9 * * *"},"timezone":"UTC"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let cron_job_id = body["id"]
+            .as_str()
+            .or_else(|| body["data"]["id"].as_str())
+            .expect("created cron scheduled job id")
+            .to_owned();
+        let cron_job = repository
+            .scoped_to(&owner_a_id.to_string())
+            .get_scheduled_job(&cron_job_id)
+            .await
+            .unwrap()
+            .expect("cron schedule persisted");
+        assert_eq!(cron_job.schedule_kind, "cron");
+        assert!(
+            cron_job.schedule_cron.is_some(),
+            "cron fields must be persisted for worker execution"
+        );
+
+        // Preview cron route returns expected upcoming occurrences.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks/preview-cron")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"expression":"0 9 * * *","timezone":"UTC","count":5}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["upcoming"].as_array().map(Vec::len), Some(5));
 
         let response = app
             .oneshot(
