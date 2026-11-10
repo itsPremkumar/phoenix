@@ -7208,14 +7208,35 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn scheduled_job_http_routes_use_injected_repository_on_both_surfaces() {
+    async fn scheduled_job_http_routes_isolate_authenticated_owners_on_both_surfaces() {
         use phoenix_storage_surrealdb::{
-            ScheduledJobRepository, SurrealEngine, SurrealScheduledJobRepository,
+            ScheduledJobRepository, SurrealEngine, SurrealIdentityRepository,
+            SurrealScheduledJobRepository,
         };
 
         let engine = SurrealEngine::open_in_memory().await.unwrap();
-        let repository = std::sync::Arc::new(SurrealScheduledJobRepository::new(engine));
-        let local_owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+        let repository = std::sync::Arc::new(SurrealScheduledJobRepository::new(engine.clone()));
+        let identity_repository = std::sync::Arc::new(SurrealIdentityRepository::new(engine));
+        let mut config = Config::default();
+        config.auth.enabled = true;
+        config.auth.allow_registration = true;
+        let auth = AuthService::with_repository(&config, identity_repository.clone()).unwrap();
+        let owner_a_id = auth
+            .initialize("owner-a@example.test", "correct horse battery", None)
+            .await
+            .unwrap();
+        let owner_b_id = auth
+            .register("owner-b@example.test", "correct horse battery", None)
+            .await
+            .unwrap();
+        let (owner_a_token, _) = auth
+            .login("owner-a@example.test", "correct horse battery")
+            .await
+            .unwrap();
+        let (owner_b_token, _) = auth
+            .login("owner-b@example.test", "correct horse battery")
+            .await
+            .unwrap();
 
         let create = |id: &str, name: &str| phoenix_storage_surrealdb::scheduled::NewScheduledJob {
             id: id.to_owned(),
@@ -7234,15 +7255,20 @@ mod tests {
             owner_id: None,
         };
         repository
-            .scoped_to(local_owner)
-            .create_scheduled_job(&create("http-local", "local scheduled task"))
+            .scoped_to(&owner_a_id.to_string())
+            .create_scheduled_job(&create("http-owner-a", "owner a task"))
+            .await
+            .unwrap();
+        repository
+            .scoped_to(&owner_b_id.to_string())
+            .create_scheduled_job(&create("http-owner-b", "owner b task"))
             .await
             .unwrap();
         let occurrence_time = chrono::Utc::now();
         let occurrence = repository
-            .scoped_to(local_owner)
+            .scoped_to(&owner_a_id.to_string())
             .claim_due_occurrence(
-                "http-local",
+                "http-owner-a",
                 &occurrence_time.to_rfc3339(),
                 Some(&(occurrence_time + chrono::Duration::hours(1)).to_rfc3339()),
             )
@@ -7250,9 +7276,9 @@ mod tests {
             .unwrap()
             .expect("the test occurrence is claimed");
         repository
-            .scoped_to(local_owner)
+            .scoped_to(&owner_a_id.to_string())
             .finish_scheduled_run(
-                "http-local",
+                "http-owner-a",
                 &occurrence.instant,
                 "succeeded",
                 Some("run-test"),
@@ -7262,28 +7288,44 @@ mod tests {
             .unwrap();
         let mut extras = Extras::default();
         extras.scheduled_job_repository = Some(repository);
+        extras.identity_repository = Some(identity_repository);
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
-        let config = Config::default();
         let models = build_router(&config, None, None).unwrap();
         let tools = ToolRegistry::new(&[], true, &[]).unwrap();
         let app = router_with_extras(store, config, models, tools, Vec::new(), extras);
 
-        for path in ["/api/scheduled-jobs", "/api/scheduled-tasks"] {
-            let response = app
-                .clone()
-                .oneshot(Request::get(path).body(Body::empty()).unwrap())
-                .await
-                .unwrap();
-            assert_eq!(response.status(), StatusCode::OK, "{path}");
-            let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-            let body = String::from_utf8(body.to_vec()).unwrap();
-            assert!(body.contains("local scheduled task"), "{path}: {body}");
+        for (token, visible, hidden) in [
+            (&owner_a_token, "owner a task", "owner b task"),
+            (&owner_b_token, "owner b task", "owner a task"),
+        ] {
+            for path in ["/api/scheduled-jobs", "/api/scheduled-tasks"] {
+                let response = app
+                    .clone()
+                    .oneshot(
+                        Request::get(path)
+                            .header(header::AUTHORIZATION, format!("Bearer {token}"))
+                            .body(Body::empty())
+                            .unwrap(),
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+                let body = String::from_utf8(body.to_vec()).unwrap();
+                assert!(body.contains(visible), "{path}: {body}");
+                assert!(
+                    !body.contains(hidden),
+                    "{path} leaked another owner: {body}"
+                );
+            }
         }
 
         let response = app
+            .clone()
             .oneshot(
-                Request::get("/api/scheduled-jobs/http-local/runs")
+                Request::get("/api/scheduled-jobs/http-owner-a/runs")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
                     .body(Body::empty())
                     .unwrap(),
             )
@@ -7294,6 +7336,20 @@ mod tests {
         let body = String::from_utf8(body.to_vec()).unwrap();
         assert!(body.contains("run-test"), "{body}");
         assert!(body.contains("verified result"), "{body}");
+
+        let response = app
+            .oneshot(
+                Request::get("/api/scheduled-jobs/http-owner-a/runs")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_b_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!body.contains("run-test"), "run history leaked: {body}");
     }
 
     #[tokio::test]
