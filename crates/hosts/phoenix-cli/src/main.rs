@@ -823,7 +823,7 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),
             Err(error) => {
-                eprintln!("error: {error}");
+                eprintln!("error: {error:#}");
                 std::process::exit(1);
             }
         },

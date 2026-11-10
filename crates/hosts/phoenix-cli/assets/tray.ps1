@@ -202,6 +202,9 @@ $context.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator)) | Out-N
 
 $quitItem = $context.Items.Add('Quit tray')
 $quitItem.add_Click({
+    # A quit is a sanctioned stop: the watchdog must not bring the icon straight
+    # back. The next explicit `phoenix tray` (including the login entry) clears it.
+    Set-Content -LiteralPath (Join-Path $StateDir 'tray.stop') -Value (Get-Date -Format o) -ErrorAction SilentlyContinue
     $script:tray.Visible = $false
     [System.Windows.Forms.Application]::Exit()
 })

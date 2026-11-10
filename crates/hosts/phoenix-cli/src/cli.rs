@@ -229,6 +229,11 @@ pub enum ServiceSubcommand {
     },
     /// Probe the running server and report whether it is healthy.
     Health,
+    /// Run one watchdog pass: restart the supervisor or the tray if it died.
+    ///
+    /// This is what the periodic watchdog task runs. It stands down while a stop
+    /// request is on file, so a sanctioned stop is never repaired.
+    Ensure,
 }
 
 /// Arguments for `phoenix recipe`.

@@ -49,6 +49,15 @@ fn tray_dir() -> PathBuf {
     phoenix_supervisor::state::state_home().join("tray")
 }
 
+/// The marker a tray quit leaves behind.
+///
+/// The watchdog reads it: a quit is a sanctioned stop of the icon, so the watchdog
+/// must not bring the icon straight back. An explicit `phoenix tray` (including the
+/// login entry) clears it, so the tray returns at the next logon.
+pub(crate) fn stop_marker() -> PathBuf {
+    tray_dir().join("tray.stop")
+}
+
 const DEFAULT_UI_URL: &str = "http://127.0.0.1:3000";
 
 fn frontend_url() -> Result<String> {
@@ -149,6 +158,67 @@ pub fn run(options: Options) -> Result<i32> {
     Ok(0)
 }
 
+/// Quote a string as a single-quoted PowerShell literal.
+fn ps_quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', "''"))
+}
+
+/// Spawn a long-lived child fully detached from the launching terminal.
+///
+/// A direct `CreateProcess` child inherits every inheritable handle the
+/// launcher holds, including the terminal's stdout/stderr pipes: the terminal
+/// then hangs until the child exits, and closing the terminal takes the child
+/// (the tray icon) with it. `Start-Process` goes through ShellExecute, which
+/// inherits no handles; the short-lived outer PowerShell exits immediately.
+pub(crate) fn spawn_detached(
+    program: &str,
+    args: &[String],
+    working_dir: &std::path::Path,
+) -> std::io::Result<std::process::Child> {
+    #[cfg(windows)]
+    {
+        let list = args
+            .iter()
+            .map(|arg| ps_quote(arg))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let command_line = format!(
+            "Start-Process -FilePath {} -ArgumentList @({list}) -WorkingDirectory {} -WindowStyle Hidden",
+            ps_quote(program),
+            ps_quote(&working_dir.to_string_lossy()),
+        );
+        let mut cmd = Command::new("powershell");
+        cmd.args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-WindowStyle",
+            "Hidden",
+            "-Command",
+            &command_line,
+        ])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+        cmd.spawn()
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = working_dir;
+        Command::new(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+    }
+}
+
 /// Start the supervised agent when it is not already answering.
 ///
 /// The tray is the surface an operator sees at login, so it is the right place to bring
@@ -156,6 +226,13 @@ pub fn run(options: Options) -> Result<i32> {
 /// step that decides "is Phoenix running" in the binary that owns the service, and it
 /// happens before the icon appears, so the icon never starts in a wrong state.
 fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
+    // A sanctioned stop must not be bypassed by the tray bringing the agent up.
+    let paths = phoenix_supervisor::state::ServicePaths::new(
+        phoenix_supervisor::state::state_home(),
+    );
+    if phoenix_supervisor::state::stop_requested(&paths) {
+        return false;
+    }
     // An alive-but-starting server must not trigger a duplicate supervisor.
     if std::net::TcpStream::connect_timeout(
         &std::net::SocketAddr::from(([127, 0, 0, 1], port)),
@@ -165,20 +242,15 @@ fn ensure_agent(exe: &std::path::Path, port: u16) -> bool {
     {
         return false;
     }
-    let mut cmd = Command::new(exe);
-    cmd.args(["service", "run"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null());
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        cmd.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
-    let started = cmd.spawn().is_ok();
-    started
+    let Ok(cwd) = std::env::current_dir() else {
+        return false;
+    };
+    spawn_detached(
+        &exe.to_string_lossy(),
+        &["service".to_string(), "run".to_string()],
+        &cwd,
+    )
+    .is_ok()
 }
 
 /// Write the host script and start it hidden, detached from this process.
@@ -186,6 +258,8 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let dir = tray_dir();
     std::fs::create_dir_all(&dir)
         .with_context(|| format!("the tray directory {} could not be created", dir.display()))?;
+    // An explicit launch (including the login entry) overrules an earlier quit.
+    let _ = std::fs::remove_file(stop_marker());
     let script = dir.join("tray.ps1");
     std::fs::write(&script, SCRIPT)
         .with_context(|| format!("the tray host could not be written to {}", script.display()))?;
@@ -194,56 +268,45 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let working_dir = std::env::current_dir()?;
     let ui_url = frontend_url()?;
 
-    let mut command = Command::new("powershell");
-    command
-        .arg("-NoProfile")
-        .arg("-NonInteractive")
-        .arg("-STA")
-        .arg("-ExecutionPolicy")
-        .arg("Bypass")
-        .arg("-WindowStyle")
-        .arg("Hidden");
+    // The host runs under an inner PowerShell whose output streams are
+    // redirected to the tray logs; the outer Start-Process detaches it without
+    // inheriting any of the launcher's handles.
+    let mut host_command = format!(
+        "& {} -Exe {} -Port {} -UiUrl {} -StateDir {} -WorkingDir {} -LogDir {}",
+        ps_quote(&script.to_string_lossy()),
+        ps_quote(&exe.to_string_lossy()),
+        port,
+        ps_quote(&ui_url),
+        ps_quote(&dir.to_string_lossy()),
+        ps_quote(&working_dir.to_string_lossy()),
+        ps_quote(&log_dir.to_string_lossy()),
+    );
     if quiet {
-        command.arg("-File");
-        command.arg(&script);
-    } else {
-        command.arg("-File");
-        command.arg(&script);
+        host_command.push_str(" -Quiet");
     }
-    command
-        .arg("-Exe")
-        .arg(exe)
-        .arg("-Port")
-        .arg(port.to_string())
-        .arg("-UiUrl")
-        .arg(&ui_url)
-        .arg("-StateDir")
-        .arg(&dir)
-        .arg("-WorkingDir")
-        .arg(&working_dir)
-        .arg("-LogDir")
-        .arg(&log_dir);
-    if quiet {
-        command.arg("-Quiet");
-    }
-    command
-        .current_dir(&working_dir)
-        .stdin(Stdio::null())
-        .stdout(std::fs::File::create(dir.join("stdout.log"))?)
-        .stderr(std::fs::File::create(dir.join("stderr.log"))?);
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        command.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
-    }
+    host_command.push_str(&format!(
+        " >> {} 2>> {}",
+        ps_quote(&dir.join("stdout.log").to_string_lossy()),
+        ps_quote(&dir.join("stderr.log").to_string_lossy()),
+    ));
+    let host_args: Vec<String> = [
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-WindowStyle",
+        "Hidden",
+        "-Command",
+        &host_command,
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect();
 
     let agent_started = ensure_agent(exe, port);
 
-    let child = command
-        .spawn()
+    spawn_detached("powershell", &host_args, &working_dir)
         .context("the PowerShell tray host could not be started")?;
     if agent_started && !quiet {
         println!("  the agent was not answering, so the supervisor was started");
@@ -252,10 +315,7 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     // never overwrite the live host's PID with its short-lived launcher PID.
 
     if !quiet {
-        println!(
-            "Phoenix tray host launched (pid {}) for http://127.0.0.1:{port}",
-            child.id()
-        );
+        println!("Phoenix tray host launched for http://127.0.0.1:{port}");
         println!("  host script: {}", script.display());
         println!("  frontend: {ui_url}");
         println!("  tray log: {}", dir.join("stderr.log").display());
@@ -265,7 +325,7 @@ fn launch(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
 }
 
 /// Register `"<exe>" tray` under the per-user Run key.
-fn install_autostart(exe: &std::path::Path) -> Result<()> {
+pub(crate) fn install_autostart(exe: &std::path::Path) -> Result<()> {
     let command = format!("\"{}\" tray", exe.display());
     let status = Command::new("reg")
         .args([
@@ -282,7 +342,7 @@ fn install_autostart(exe: &std::path::Path) -> Result<()> {
 }
 
 /// Remove the startup registration. Absent is success.
-fn uninstall_autostart() -> Result<()> {
+pub(crate) fn uninstall_autostart() -> Result<()> {
     let status = Command::new("reg")
         .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
         .stdout(Stdio::null())
@@ -308,7 +368,7 @@ fn autostart_installed() -> bool {
 }
 
 /// Whether the recorded tray process is still alive.
-fn pid_alive() -> bool {
+pub(crate) fn pid_alive() -> bool {
     let pid_path = tray_dir().join("tray.pid");
     let Ok(raw) = std::fs::read_to_string(&pid_path) else {
         return false;
@@ -368,12 +428,11 @@ fn health_summary(port: u16) -> String {
 fn open_ui() -> Result<()> {
     let url = frontend_url()?;
     ensure_frontend(&url)?;
-    Command::new("cmd")
-        .args(["/C", "start", "", &url])
+    let mut open = Command::new("cmd");
+    open.args(["/C", "start", "", &url])
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .context("the browser could not be started")?;
+        .stderr(Stdio::null());
+    open.status().context("the browser could not be started")?;
     Ok(())
 }
 

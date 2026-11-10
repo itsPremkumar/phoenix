@@ -367,7 +367,9 @@ impl Supervisor {
             match event {
                 WatchEvent::Stop => {
                     tracing::info!("the supervisor is stopping the server");
-                    crate::state::clear_stop_request(&self.paths);
+                    // A stop request is deliberately left in place: it is the marker
+                    // that tells the watchdog this stop was sanctioned and must not be
+                    // repaired. The next supervisor to start clears it.
                     let exit = child
                         .stop(Duration::from_secs(
                             self.config.service.shutdown_grace_seconds,

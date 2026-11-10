@@ -288,6 +288,50 @@ fn render_task_scheduler(spec: &ServiceSpec) -> Registration {
     }
 }
 
+/// The Windows task that runs the watchdog pass.
+pub const WINDOWS_WATCHDOG_TASK: &str = "com.phoenix.watchdog";
+
+/// Render the Windows watchdog task.
+///
+/// The logon task starts the supervisor, but nothing restarts a supervisor that dies
+/// mid-session: Task Scheduler has no crash-restart for it. This task runs the one-shot
+/// `service ensure` pass every minute instead. The pass is short-lived by design — a
+/// watchdog loop can freeze, but a scheduled one-shot cannot: the scheduler itself is
+/// the layer that keeps the watchdog alive.
+pub fn render_task_scheduler_watchdog(spec: &ServiceSpec) -> Registration {
+    let program = spec.program.display().to_string();
+    let arguments = if spec.args.is_empty() {
+        String::new()
+    } else {
+        format!(" {}", spec.args.join(" "))
+    };
+    let task_command = format!("\"{program}\"{arguments}");
+    let mut contents = String::new();
+    contents.push_str(&format!(
+        "schtasks /Create /TN \"{}\" /TR \"{}\" /SC MINUTE /MO 1 /RL LIMITED /F\n",
+        spec.label, task_command
+    ));
+    contents.push_str("\n");
+    contents.push_str("The scheduled task runs one watchdog pass every minute.\n");
+    contents.push_str("Each pass restarts the supervisor or the tray if it died,\n");
+    contents.push_str("and stands down while a stop request is on file.\n");
+    contents.push_str("\nTo run a pass now:\n");
+    contents.push_str(&format!("schtasks /Run /TN \"{}\"\n", spec.label));
+    contents.push_str("\nTo remove it:\n");
+    contents.push_str(&format!("schtasks /Delete /TN \"{}\" /F\n", spec.label));
+    Registration {
+        manager: ServiceManager::WindowsTaskScheduler,
+        path: PathBuf::new(),
+        contents,
+        command: Some(task_command),
+        activation: "run the `schtasks` command above".to_string(),
+        removal: format!(
+            "run `schtasks /Delete /TN \"{}\" /F`",
+            WINDOWS_WATCHDOG_TASK
+        ),
+    }
+}
+
 /// Render the container registration.
 fn render_container(spec: &ServiceSpec) -> Registration {
     let mut contents = String::new();
