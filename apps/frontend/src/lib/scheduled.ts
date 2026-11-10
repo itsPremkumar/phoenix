@@ -8,6 +8,7 @@ export interface ScheduledTask {
   schedule_spec: Record<string, unknown>;
   timezone: string;
   status: string;
+  last_status?: string;
   assistant_id?: string;
   next_run?: string;
 }
@@ -21,6 +22,7 @@ function toTask(t: Record<string, unknown>): ScheduledTask {
     schedule_spec: (t.schedule_spec as Record<string, unknown>) ?? {},
     timezone: String(pick(t, ["timezone"], "")),
     status: String(pick(t, ["status", "state"], "unknown")),
+    last_status: typeof t.last_status === "string" ? t.last_status : undefined,
     assistant_id: typeof t.assistant_id === "string" ? t.assistant_id : undefined,
     next_run: typeof t.next_run_at === "string" ? t.next_run_at : typeof t.next_run === "string" ? t.next_run : undefined,
   };
@@ -72,21 +74,17 @@ export async function deleteTask(id: string): Promise<void> {
 }
 
 export async function taskRuns(id: string): Promise<Array<Record<string, unknown>>> {
-  try {
-    const d = await get<unknown>(`/scheduled-tasks/${encodeURIComponent(id)}/runs`);
-    return asList(d, ["runs", "data"]);
-  } catch {
-    return [];
-  }
+  const d = await get<unknown>(`/scheduled-tasks/${encodeURIComponent(id)}/runs`);
+  return asList(d, ["runs", "data"]);
 }
 
 export async function previewCron(cron: string, timezone: string): Promise<string[]> {
   const d = await send<Record<string, unknown>>("/scheduled-tasks/preview-cron", "POST", {
-    cron,
+    expression: cron,
     timezone,
     count: 5,
   });
-  const occ = d.occurrences;
+  const occ = d.upcoming ?? d.occurrences;
   if (!Array.isArray(occ)) return [];
   return occ.map((o) => {
     if (typeof o === "string") return o;

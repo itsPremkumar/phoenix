@@ -9,10 +9,9 @@
 //!
 //! Two behaviours are deliberate:
 //!
-//! * `trigger` **claims** the due occurrence through the repository rather than
-//!   inventing a run. If nothing is claimable the route answers 409, because a
-//!   second execution of an at-most-once occurrence is exactly the bug the claim
-//!   protocol exists to prevent.
+//! * `trigger` queues the job by moving its next due instant to now. The durable
+//!   worker remains the only component that claims an occurrence and executes it.
+//!   This avoids recording a `running` occurrence that no worker can discover.
 //! * blueprints are stored in the capability ledger. A blueprint is a template, not
 //!   a schedule, so it has no place in the job table until it is launched.
 
@@ -162,45 +161,75 @@ async fn create_task(
         Ok(repository) => repository,
         Err(response) => return response,
     };
-    let name = match required_str(&body, "name") {
-        Ok(name) => name,
-        Err(response) => return response,
-    };
+    let name = body
+        .get("name")
+        .or_else(|| body.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_default();
+    if name.is_empty() {
+        return bad("`name` is required");
+    }
     let prompt = match required_str(&body, "prompt") {
         Ok(prompt) => prompt,
         Err(response) => return response,
     };
-    let schedule = match required_str(&body, "schedule") {
-        Ok(schedule) => schedule,
-        Err(response) => return response,
-    };
-    let kind = body
+    let spec = body.get("schedule_spec").and_then(Value::as_object);
+    let supplied_kind = body
         .get("schedule_kind")
+        .or_else(|| body.get("schedule_type"))
         .and_then(Value::as_str)
-        .unwrap_or("every")
-        .to_owned();
-    if !matches!(kind.as_str(), "every" | "cron" | "once") {
-        return bad("`schedule_kind` must be `every`, `cron` or `once`");
+        .map(|kind| match kind {
+            "interval" => "every",
+            other => other,
+        });
+    let schedule_cron = body
+        .get("schedule_cron")
+        .and_then(Value::as_str)
+        .or_else(|| {
+            spec.and_then(|spec| spec.get("cron"))
+                .and_then(Value::as_str)
+        });
+    let interval_seconds = body
+        .get("schedule_interval_seconds")
+        .and_then(Value::as_i64)
+        .or_else(|| {
+            spec.and_then(|spec| spec.get("every_seconds"))
+                .and_then(Value::as_i64)
+        });
+    let schedule = body
+        .get("schedule")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .or_else(|| match supplied_kind.unwrap_or("every") {
+            "cron" => schedule_cron.map(str::to_owned),
+            "interval" | "every" => {
+                interval_seconds.map(|seconds| format!("every {seconds} seconds"))
+            }
+            "once" => body
+                .get("schedule_instant")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if schedule.is_empty() {
+        return bad("a valid `schedule` or schedule specification is required");
     }
-    if kind == "cron" && body.get("schedule_cron").and_then(Value::as_str).is_none() {
-        return bad("`schedule_cron` is required when `schedule_kind` is `cron`");
+    let parsed = match phoenix_scheduler::parse(&schedule) {
+        Ok(schedule) => schedule,
+        Err(error) => return bad(format!("invalid schedule: {error}")),
+    };
+    if supplied_kind.is_some_and(|kind| kind != parsed.kind()) {
+        return bad("the supplied schedule type does not match the schedule expression");
     }
-    if kind == "every"
-        && body
-            .get("schedule_interval_seconds")
-            .and_then(Value::as_i64)
-            .is_none()
-    {
-        return bad("`schedule_interval_seconds` is required when `schedule_kind` is `every`");
-    }
-    if kind == "once"
-        && body
-            .get("schedule_instant")
-            .and_then(Value::as_str)
-            .is_none()
-    {
-        return bad("`schedule_instant` is required when `schedule_kind` is `once`");
-    }
+    let now = chrono::Utc::now();
+    let Some(next_run) = parsed.next_after(now) else {
+        return bad("the schedule will never fire again");
+    };
+    let stored = parsed.to_stored(&schedule);
     let id = body
         .get("id")
         .and_then(Value::as_str)
@@ -211,23 +240,14 @@ async fn create_task(
         name,
         prompt,
         schedule,
-        schedule_kind: kind,
-        schedule_interval_seconds: body
-            .get("schedule_interval_seconds")
-            .and_then(Value::as_i64),
-        schedule_instant: body
-            .get("schedule_instant")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        schedule_cron: body
-            .get("schedule_cron")
-            .and_then(Value::as_str)
-            .map(str::to_owned),
-        next_run_at: body
-            .get("next_run_at")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .unwrap_or_else(crate::routes::iso_now),
+        schedule_kind: stored.kind,
+        schedule_interval_seconds: stored.interval_seconds,
+        schedule_instant: stored.instant.map(|instant| instant.to_rfc3339()),
+        schedule_cron: stored
+            .cron
+            .as_ref()
+            .and_then(|cron| serde_json::to_string(cron).ok()),
+        next_run_at: next_run.to_rfc3339(),
         model: body.get("model").and_then(Value::as_str).map(str::to_owned),
         provider: body
             .get("provider")
@@ -352,19 +372,14 @@ async fn trigger_task(
         ));
     }
     let now = crate::routes::iso_now();
-    match repository
-        .claim_due_occurrence(&job_id, &now, Some(&job.next_run_at))
-        .await
-    {
-        Ok(Some(occurrence)) => ok(json!({
+    match repository.queue_scheduled_job_now(&job_id, &now).await {
+        Ok(true) => ok(json!({
             "triggered": true,
+            "queued": true,
             "job_id": job_id,
-            "occurrence": {
-                "id": occurrence.job.id,
-                "scheduled_instant": occurrence.instant,
-            },
+            "next_run_at": now,
         })),
-        Ok(None) => conflict("the occurrence was already claimed; nothing to trigger"),
+        Ok(false) => conflict("the task is already running or is no longer active"),
         Err(error) => map_error(error),
     }
 }

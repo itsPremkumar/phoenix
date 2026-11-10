@@ -4901,6 +4901,13 @@ impl Store {
             .await
     }
     #[allow(unused_variables)]
+    pub async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .scheduled_jobs
+            .queue_scheduled_job_now(id, now)
+            .await
+    }
+    #[allow(unused_variables)]
     pub async fn remove_scheduled_job(&self, id: &str) -> phoenix_core::Result<bool> {
         self.repositories
             .scheduled_jobs
@@ -12846,6 +12853,12 @@ impl crate::ScheduledJobRepository for Store {
         self.repositories
             .scheduled_jobs
             .set_scheduled_job_state(id, state)
+            .await
+    }
+    async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .scheduled_jobs
+            .queue_scheduled_job_now(id, now)
             .await
     }
     async fn remove_scheduled_job(&self, id: &str) -> phoenix_core::Result<bool> {

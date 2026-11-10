@@ -103,6 +103,9 @@ pub trait ScheduledJobRepository: Send + Sync {
     async fn list_scheduled_jobs(&self) -> Result<Vec<ScheduledJob>>;
     async fn get_scheduled_job(&self, id: &str) -> Result<Option<ScheduledJob>>;
     async fn set_scheduled_job_state(&self, id: &str, state: JobState) -> Result<()>;
+    /// Put an active job at the head of the durable due queue for the worker to claim.
+    /// Returns false when the job is inactive or already has an in-flight occurrence.
+    async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool>;
     async fn remove_scheduled_job(&self, id: &str) -> Result<bool>;
     async fn claim_due_occurrence(
         &self,

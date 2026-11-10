@@ -2,10 +2,10 @@
 
 import React, { useEffect, useState } from "react";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
-import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, previewCron, describeSchedule, ScheduledTask } from "@/lib/scheduled";
+import { listScheduledTasks, createScheduledTask, pauseTask, resumeTask, triggerTask, deleteTask, taskRuns, previewCron, describeSchedule, ScheduledTask } from "@/lib/scheduled";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { Plus, Pause, Play, Zap, Trash2, RefreshCw } from "lucide-react";
+import { Plus, Pause, Play, Zap, Trash2, RefreshCw, History } from "lucide-react";
 
 interface Draft {
   title: string;
@@ -37,6 +37,9 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
   const [saving, setSaving] = useState(false);
   /** Task id currently being mutated, so one row's buttons disable alone. */
   const [actingOn, setActingOn] = useState<string | null>(null);
+  const [runsFor, setRunsFor] = useState<string | null>(null);
+  const [runsByTask, setRunsByTask] = useState<Record<string, Array<Record<string, unknown>>>>({});
+  const [loadingRunsFor, setLoadingRunsFor] = useState<string | null>(null);
 
   const load = async () => {
     setLoading(true);
@@ -120,6 +123,23 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
       setError(errMsg(e));
     } finally {
       setActingOn(null);
+    }
+  };
+
+  const toggleRuns = async (id: string) => {
+    if (runsFor === id) {
+      setRunsFor(null);
+      return;
+    }
+    setRunsFor(id);
+    setLoadingRunsFor(id);
+    try {
+      const runs = await taskRuns(id);
+      setRunsByTask((current) => ({ ...current, [id]: runs }));
+    } catch (e) {
+      setError(errMsg(e));
+    } finally {
+      setLoadingRunsFor(null);
     }
   };
 
@@ -208,13 +228,17 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
               <p className="text-[11px] font-mono text-muted-foreground mt-1">
                 {describeSchedule(t)}{t.timezone ? ` • ${t.timezone}` : ""}{t.next_run ? ` • next: ${new Date(t.next_run).toLocaleString()}` : ""}
               </p>
+              {t.last_status && <p className="text-[11px] text-muted-foreground mt-1">Last run: <span className="font-medium text-foreground">{t.last_status}</span></p>}
               <div className="flex gap-2 mt-2.5 flex-wrap">
                 <Btn
                   variant="ghost"
                   disabled={actingOn === t.id}
-                  onClick={() => act(t.id, () => triggerTask(t.id), "Triggered — running now.")}
+                  onClick={() => act(t.id, () => triggerTask(t.id), "Queued — the agent will run shortly.")}
                 >
                   <Zap className="size-3.5" /> {actingOn === t.id ? "Working…" : "Run now"}
+                </Btn>
+                <Btn variant="ghost" onClick={() => toggleRuns(t.id)}>
+                  <History className="size-3.5" /> {runsFor === t.id ? "Hide runs" : "Run history"}
                 </Btn>
                 {t.status === "paused" ? (
                   <Btn
@@ -241,6 +265,22 @@ export function ScheduledSection(props: { bots: Array<{ name: string; display_na
                   <Trash2 className="size-3.5" /> Delete
                 </Btn>
               </div>
+              {runsFor === t.id && (
+                <div className="mt-3 border-t border-border/60 pt-3 space-y-2" aria-label={`Run history for ${t.title}`}>
+                  {loadingRunsFor === t.id ? <p className="text-xs text-muted-foreground">Loading run history…</p> :
+                    (runsByTask[t.id] ?? []).length === 0 ? <p className="text-xs text-muted-foreground">No runs recorded yet.</p> :
+                      (runsByTask[t.id] ?? []).map((run) => (
+                        <div key={String(run.id)} className="rounded-lg bg-muted/40 p-3">
+                          <div className="flex items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold">{String(run.status ?? "unknown")}</span>
+                            <time className="text-muted-foreground">{typeof run.started_at === "string" ? new Date(run.started_at).toLocaleString() : ""}</time>
+                          </div>
+                          {typeof run.detail === "string" && <p className="mt-1 text-xs whitespace-pre-wrap break-words">{run.detail}</p>}
+                          {typeof run.run_id === "string" && <p className="mt-1 text-[10px] font-mono text-muted-foreground">Agent run: {run.run_id}</p>}
+                        </div>
+                      ))}
+                </div>
+              )}
             </div>
           ))}
         </div>

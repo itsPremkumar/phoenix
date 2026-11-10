@@ -7337,6 +7337,61 @@ mod tests {
         assert!(body.contains("run-test"), "{body}");
         assert!(body.contains("verified result"), "{body}");
 
+        // Exercise the exact payload shape used by the frontend scheduled form.
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post("/api/scheduled-tasks")
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        r#"{"title":"UI shaped schedule","prompt":"return acceptance marker","schedule_type":"interval","schedule_spec":{"every_seconds":60},"timezone":"UTC"}"#,
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::CREATED);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        let created_job_id = body["id"]
+            .as_str()
+            .or_else(|| body["data"]["id"].as_str())
+            .expect("created scheduled job id")
+            .to_owned();
+        let created_job = repository
+            .scoped_to(&owner_a_id.to_string())
+            .get_scheduled_job(&created_job_id)
+            .await
+            .unwrap()
+            .expect("frontend schedule persisted");
+        assert_eq!(created_job.schedule_kind, "every");
+        assert_eq!(created_job.schedule_interval_seconds, Some(60));
+
+        let response = app
+            .clone()
+            .oneshot(
+                Request::post(format!("/api/scheduled-tasks/{created_job_id}/trigger"))
+                    .header(header::AUTHORIZATION, format!("Bearer {owner_a_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["queued"], true);
+        assert!(
+            repository
+                .scoped_to(&owner_a_id.to_string())
+                .list_scheduled_runs(&created_job_id, 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "the API queues work instead of forging a running row"
+        );
+
         let response = app
             .oneshot(
                 Request::get("/api/scheduled-jobs/http-owner-a/runs")

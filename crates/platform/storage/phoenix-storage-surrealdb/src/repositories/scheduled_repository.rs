@@ -250,6 +250,83 @@ impl ScheduledJobRepository for SurrealScheduledJobRepository {
         Ok(())
     }
 
+    async fn queue_scheduled_job_now(&self, id: &str, now: &str) -> Result<bool> {
+        if self.owner_id.is_some() && self.get_scheduled_job(id).await?.is_none() {
+            return Ok(false);
+        }
+        let now = Self::timestamp(now, "manual trigger")?;
+        let job_key = Self::id("scheduled_job", id);
+        let owner_id = self.owner_id.clone();
+        self.engine
+            .transaction(move |transaction| {
+                Box::pin(async move {
+                    let mut response = transaction
+                        .query("SELECT * FROM $id;")
+                        .bind(("id", value(job_key.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let jobs: Vec<ScheduledJobRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let Some(job) = jobs.into_iter().next() else {
+                        return Ok(false);
+                    };
+                    if job.state != JobState::Active.as_str()
+                        || owner_id
+                            .as_ref()
+                            .is_some_and(|owner| job.owner_id.as_deref() != Some(owner))
+                    {
+                        return Ok(false);
+                    }
+
+                    let mut response = transaction
+                        .query(
+                            "SELECT * FROM scheduled_run WHERE job_id = $id \
+                             AND status = 'running' LIMIT 1;",
+                        )
+                        .bind(("id", value(job_key.clone())))
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let active_runs: Vec<ScheduledRunRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    if !active_runs.is_empty() {
+                        return Ok(false);
+                    }
+
+                    let statement = if owner_id.is_some() {
+                        "UPDATE $id SET next_run_at = $now, updated_at = $now \
+                         WHERE state = 'active' AND owner_id = $owner RETURN AFTER;"
+                    } else {
+                        "UPDATE $id SET next_run_at = $now, updated_at = $now \
+                         WHERE state = 'active' RETURN AFTER;"
+                    };
+                    let mut query = transaction
+                        .query(statement)
+                        .bind(("id", value(job_key)))
+                        .bind(("now", value(now)));
+                    if let Some(owner) = owner_id {
+                        query = query.bind(("owner", value(owner)));
+                    }
+                    let mut response = query
+                        .await
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?
+                        .check()
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    let updated: Vec<ScheduledJobRecord> = response
+                        .take(0)
+                        .map_err(|error| crate::SurrealError::Query(error.to_string()))?;
+                    Ok(!updated.is_empty())
+                })
+            })
+            .await
+            .map_err(Self::error)
+    }
+
     async fn remove_scheduled_job(&self, id: &str) -> Result<bool> {
         let (statement, bindings) = match &self.owner_id {
             Some(owner_id) => (
@@ -685,6 +762,54 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(runs.len(), 1, "the ledger contains one occurrence");
+        assert_eq!(runs[0].status, "running");
+    }
+
+    #[tokio::test]
+    async fn manual_trigger_queues_for_worker_and_rejects_in_flight_runs() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let repository = SurrealScheduledJobRepository::new(engine);
+        let due = job("job-manual-trigger", "every", "2026-01-01T09:00:00Z");
+        repository.create_scheduled_job(&due).await.unwrap();
+
+        let now = "2026-01-01T09:00:00Z";
+        assert!(repository
+            .queue_scheduled_job_now(&due.id, now)
+            .await
+            .unwrap());
+        assert!(
+            repository
+                .list_scheduled_runs(&due.id, 10)
+                .await
+                .unwrap()
+                .is_empty(),
+            "queueing must not forge a running occurrence"
+        );
+        assert_eq!(
+            repository
+                .get_scheduled_job(&due.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .next_run_at,
+            now
+        );
+
+        let claimed = repository
+            .claim_due_occurrence(&due.id, now, Some("2026-01-01T09:01:00Z"))
+            .await
+            .unwrap()
+            .expect("the worker claims the queued manual trigger");
+        assert_eq!(claimed.instant, now);
+        assert!(
+            !repository
+                .queue_scheduled_job_now(&due.id, "2026-01-01T09:00:30Z")
+                .await
+                .unwrap(),
+            "a running job cannot accumulate a duplicate trigger"
+        );
+        let runs = repository.list_scheduled_runs(&due.id, 10).await.unwrap();
+        assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].status, "running");
     }
 
