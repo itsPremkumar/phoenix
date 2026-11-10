@@ -633,6 +633,62 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn concurrent_workers_claim_only_one_occurrence() {
+        let engine = SurrealEngine::open_in_memory().await.unwrap();
+        let first_repository = SurrealScheduledJobRepository::new(engine.clone());
+        let second_repository = SurrealScheduledJobRepository::new(engine);
+        let due = job("job-concurrent-claim", "every", "2026-01-01T09:00:00Z");
+        first_repository.create_scheduled_job(&due).await.unwrap();
+
+        let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(3));
+        let first = {
+            let barrier = barrier.clone();
+            let repository = first_repository.clone();
+            let job_id = due.id.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                repository
+                    .claim_due_occurrence(
+                        &job_id,
+                        "2026-01-01T09:00:00Z",
+                        Some("2026-01-01T09:01:00Z"),
+                    )
+                    .await
+            })
+        };
+        let second = {
+            let barrier = barrier.clone();
+            let repository = second_repository.clone();
+            let job_id = due.id.clone();
+            tokio::spawn(async move {
+                barrier.wait().await;
+                repository
+                    .claim_due_occurrence(
+                        &job_id,
+                        "2026-01-01T09:00:00Z",
+                        Some("2026-01-01T09:01:00Z"),
+                    )
+                    .await
+            })
+        };
+        barrier.wait().await;
+        let first = first.await.unwrap().unwrap();
+        let second = second.await.unwrap().unwrap();
+        assert_eq!(
+            usize::from(first.is_some()) + usize::from(second.is_some()),
+            1,
+            "exactly one concurrent worker may receive the claim"
+        );
+
+        let runs = first_repository
+            .list_scheduled_runs(&due.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(runs.len(), 1, "the ledger contains one occurrence");
+        assert_eq!(runs[0].status, "running");
+    }
+
+    #[tokio::test]
     async fn stale_claims_are_interrupted_once_and_recovery_respects_owner_scope() {
         let engine = SurrealEngine::open_in_memory().await.unwrap();
         let repository = SurrealScheduledJobRepository::new(engine);
