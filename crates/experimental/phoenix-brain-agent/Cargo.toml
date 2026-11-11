@@ -96,6 +96,7 @@ wacore-binary = { version = "0.7.0", default-features = false, features = ["serd
 
 # Phoenix tools & analysis
 phoenix-command-analysis = { path = "../../plugins/tools/phoenix-command-analysis" }
+phoenix-json-repair = { path = "../../plugins/agents/phoenix-json-repair" }
 
 # Phoenix shared storage engine: the SurrealDB backend that replaces the
 # upstream SQLite `db` module (see src/shim/db.rs).

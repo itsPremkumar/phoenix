@@ -28,6 +28,21 @@ pub fn parse_or_repair(raw: &str) -> Value {
     if let Ok(v) = serde_json::from_str::<Value>(raw) {
         return v;
     }
+    // Delegate to canonical phoenix_json_repair
+    if let Ok(v) = phoenix_json_repair::json_repair::<Value>(raw) {
+        tracing::warn!(
+            "[JSON_REPAIR] recovered partial args via phoenix_json_repair ({} bytes): {:?}",
+            raw.len(),
+            raw.chars()
+                .rev()
+                .take(80)
+                .collect::<String>()
+                .chars()
+                .rev()
+                .collect::<String>()
+        );
+        return v;
+    }
     if let Some(repaired) = try_repair(raw)
         && let Ok(v) = serde_json::from_str::<Value>(&repaired)
     {
