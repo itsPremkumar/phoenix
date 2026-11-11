@@ -12,6 +12,7 @@ param(
     [string]$StateDir = '',
     [string]$WorkingDir = '',
     [Parameter(Mandatory = $false)][string]$LogDir = "",
+    [Parameter(Mandatory = $false)][string]$IconPath = "",
     [Parameter(Mandatory = $false)][switch]$Quiet
 )
 
@@ -45,43 +46,32 @@ $runValue = 'PhoenixTray'
 
 function New-PhoenixIcon {
     param([bool]$Active)
-    $bmp = New-Object System.Drawing.Bitmap 32, 32
-    $graphics = [System.Drawing.Graphics]::FromImage($bmp)
-    $graphics.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $graphics.Clear([System.Drawing.Color]::Transparent)
+    # The icon is the project's own logo, written next to this script by the
+    # binary that launched it. It carries every size Windows asks for, so the
+    # notification area shows a crisp mark at whatever scale the desktop runs.
+    if (-not $IconPath -or -not (Test-Path -LiteralPath $IconPath)) {
+        throw "The Phoenix tray icon is missing at '$IconPath'."
+    }
+    $icon = New-Object System.Drawing.Icon($IconPath)
+    if ($Active) { return $icon }
 
-    $disc = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb(255, 24, 24, 27))
-    $graphics.FillEllipse($disc, 1, 1, 30, 30)
-
-    # A flame: outer body plus a brighter core, so the icon reads at 16 px too.
-    $bodyColor = if ($Active) { [System.Drawing.Color]::FromArgb(255, 249, 115, 22) } else { [System.Drawing.Color]::FromArgb(255, 120, 120, 128) }
-    $coreColor = if ($Active) { [System.Drawing.Color]::FromArgb(255, 253, 224, 71) } else { [System.Drawing.Color]::FromArgb(255, 160, 160, 168) }
-    $body = New-Object System.Drawing.SolidBrush $bodyColor
-    $core = New-Object System.Drawing.SolidBrush $coreColor
-
-    $graphics.FillPolygon($body, @(
-        (New-Object System.Drawing.Point 16, 3),
-        (New-Object System.Drawing.Point 24, 14),
-        (New-Object System.Drawing.Point 22, 24),
-        (New-Object System.Drawing.Point 16, 29),
-        (New-Object System.Drawing.Point 10, 24),
-        (New-Object System.Drawing.Point 8, 14)
-    ))
-    $graphics.FillPolygon($core, @(
-        (New-Object System.Drawing.Point 16, 12),
-        (New-Object System.Drawing.Point 20, 18),
-        (New-Object System.Drawing.Point 18, 24),
-        (New-Object System.Drawing.Point 16, 26),
-        (New-Object System.Drawing.Point 14, 24),
-        (New-Object System.Drawing.Point 12, 18)
-    ))
-
-    $handle = $bmp.GetHicon()
-    $icon = [System.Drawing.Icon]::FromHandle($handle)
-    $graphics.Dispose()
-    $bmp.Dispose()
-    $disc.Dispose(); $body.Dispose(); $core.Dispose()
-    return $icon
+    # The idle mark is the same bird, desaturated: the operator can see the
+    # state at a glance without the branding disappearing.
+    $source = $icon.ToBitmap()
+    $grey = New-Object System.Drawing.Bitmap $source.Width, $source.Height
+    for ($x = 0; $x -lt $source.Width; $x++) {
+        for ($y = 0; $y -lt $source.Height; $y++) {
+            $pixel = $source.GetPixel($x, $y)
+            $luminance = [int](0.299 * $pixel.R + 0.587 * $pixel.G + 0.114 * $pixel.B)
+            $grey.SetPixel($x, $y, [System.Drawing.Color]::FromArgb($pixel.A, $luminance, $luminance, $luminance))
+        }
+    }
+    $source.Dispose()
+    $icon.Dispose()
+    $handle = $grey.GetHicon()
+    $idle = [System.Drawing.Icon]::FromHandle($handle)
+    $grey.Dispose()
+    return $idle
 }
 
 $httpHandler = [System.Net.Http.HttpClientHandler]::new()

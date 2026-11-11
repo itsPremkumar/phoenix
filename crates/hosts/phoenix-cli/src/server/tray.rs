@@ -28,6 +28,12 @@ const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const RUN_VALUE: &str = "PhoenixTray";
 /// The tray host, embedded so the written copy always matches this binary.
 const SCRIPT: &str = include_str!("../../assets/tray.ps1");
+/// The Phoenix logo, embedded so the notification area shows the product's own
+/// mark rather than a drawn approximation of it.
+///
+/// The file carries the sizes Windows asks for (16 to 256), so the icon is crisp
+/// at whatever scale the desktop runs.
+const ICON: &[u8] = include_bytes!("../../assets/phoenix.ico");
 
 /// What `phoenix tray` was asked to do.
 #[derive(Debug, Clone, Copy, Default)]
@@ -323,6 +329,11 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     let script = dir.join("tray.ps1");
     std::fs::write(&script, SCRIPT)
         .with_context(|| format!("the tray host could not be written to {}", script.display()))?;
+    // The logo travels with the binary: the host is written next to the runtime
+    // state, and the icon is written next to the host.
+    let icon = dir.join("phoenix.ico");
+    std::fs::write(&icon, ICON)
+        .with_context(|| format!("the tray icon could not be written to {}", icon.display()))?;
 
     let log_dir = phoenix_supervisor::state::state_home().join("logs");
     let working_dir = std::env::current_dir()?;
@@ -332,7 +343,7 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
     // redirected to the tray logs; the outer Start-Process detaches it without
     // inheriting any of the launcher's handles.
     let mut host_command = format!(
-        "& {} -Exe {} -Port {} -UiUrl {} -StateDir {} -WorkingDir {} -LogDir {}",
+        "& {} -Exe {} -Port {} -UiUrl {} -StateDir {} -WorkingDir {} -LogDir {} -IconPath {}",
         ps_quote(&script.to_string_lossy()),
         ps_quote(&exe.to_string_lossy()),
         port,
@@ -340,6 +351,7 @@ fn launch_host(exe: &std::path::Path, port: u16, quiet: bool) -> Result<()> {
         ps_quote(&dir.to_string_lossy()),
         ps_quote(&working_dir.to_string_lossy()),
         ps_quote(&log_dir.to_string_lossy()),
+        ps_quote(&icon.to_string_lossy()),
     );
     if quiet {
         host_command.push_str(" -Quiet");
