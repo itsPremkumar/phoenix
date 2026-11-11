@@ -43,6 +43,7 @@ pub use repositories::audit_repository::SurrealAuditRepository;
 pub use repositories::automation::SurrealAutomationRepository;
 pub use repositories::autopilot_repository::SurrealAutopilotRepository;
 pub use repositories::batch_repository::SurrealBatchRepository;
+pub use repositories::board_repository::SurrealBoardRepository;
 pub use repositories::bot_config_repository::SurrealBotConfigRepository;
 pub use repositories::bot_repository::SurrealBotRepository;
 pub use repositories::capability_ledger::SurrealCapabilityLedger;

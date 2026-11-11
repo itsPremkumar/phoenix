@@ -1492,7 +1492,11 @@ impl MemoryService {
             id: MemoryId::new().to_string(),
             kind: memory_type.as_str().to_string(),
             scope,
-            workspace: request.workspace.clone().or_else(|| Some("main".into())),
+            // The canonical write path lands records in the `workspace` workspace
+            // (the same default the substrate writes and every read path filters
+            // by). The old `main` default made records written through the compat
+            // row path invisible to the default list and to retrieval.
+            workspace: request.workspace.clone().or_else(|| Some("workspace".into())),
             agent_id: request.agent_id.clone(),
             content,
             summary: request.summary.clone(),

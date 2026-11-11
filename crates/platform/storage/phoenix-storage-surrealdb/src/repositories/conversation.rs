@@ -1259,6 +1259,33 @@ impl ConversationRepository for SurrealConversationRepository {
         })
     }
 
+    async fn list_queued_messages(&self, id: ThreadId, limit: usize) -> Result<Vec<QueuedMessage>> {
+        if self.get_thread(id).await?.is_none() {
+            return Err(PhoenixError::NotFound {
+                entity: "thread",
+                id: id.to_string(),
+            });
+        }
+        let rows: Vec<QueuedMessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM queued_message WHERE thread_id = $thread AND owner_id = $owner \
+                 ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                vec![
+                    (
+                        "thread",
+                        crate::engine::value(RecordId::new("thread", id.to_string())),
+                    ),
+                    ("owner", crate::engine::value(self.owner_id.clone())),
+                    ("limit", crate::engine::value(limit.clamp(1, 500) as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::queued_row).collect())
+    }
+
     async fn take_queued_messages(&self, id: ThreadId) -> Result<Vec<QueuedMessage>> {
         if self.get_thread(id).await?.is_none() {
             return Err(PhoenixError::NotFound {

@@ -49,6 +49,8 @@ pub enum Command {
     Apply(ApplyArgs),
     /// List implemented capability flags.
     Features(FeaturesArgs),
+    /// Probe every surface — CLI, API, and the live service — and report what actually works.
+    Capabilities(CapabilitiesArgs),
     /// Diagnose the local environment, configuration, database, and workspace roots.
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
@@ -1900,6 +1902,17 @@ pub struct FeaturesArgs {
     /// Emit the report as JSON.
     #[arg(long)]
     pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CapabilitiesArgs {
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+    /// Also run the probes that cost model calls and wall time: one full agent turn
+    /// and an automation scheduled and watched while it fires.
+    #[arg(long)]
+    pub deep: bool,
 }
 
 #[derive(Debug, Args)]

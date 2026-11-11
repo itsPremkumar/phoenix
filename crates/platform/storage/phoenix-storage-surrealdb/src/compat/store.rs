@@ -27,6 +27,7 @@ where
 pub struct Repositories {
     pub autopilot: std::sync::Arc<dyn crate::autopilot::AutopilotRepository>,
     pub batches: std::sync::Arc<dyn crate::batches::BatchRepository>,
+    pub board: std::sync::Arc<dyn crate::BoardRepository>,
     pub effects: std::sync::Arc<dyn crate::effects::EffectsRepository>,
     pub jobs: std::sync::Arc<dyn crate::contracts::JobRepository>,
     pub agent_messages: std::sync::Arc<dyn crate::AgentMessageRepository>,
@@ -92,6 +93,8 @@ impl Repositories {
         Self {
             autopilot: self.autopilot.scoped_to(owner_id),
             batches: self.batches.scoped_to(owner_id),
+            // The board is installation scoped: agents coordinate across owners.
+            board: self.board.clone(),
             effects: self.effects.scoped_to(owner_id),
             jobs: self.jobs.scoped_to(owner_id),
             agent_messages: self.agent_messages.scoped_to(owner_id),
@@ -700,7 +703,16 @@ impl Store {
         from_agent: Option<&str>,
         content: &str,
     ) -> phoenix_core::Result<crate::board::BoardMessage> {
-        unavailable("post_board_message")
+        self.repositories
+            .board
+            .post_board_message(
+                thread_id.as_ref().map(|id| id.to_string()).as_deref(),
+                task_id.as_ref().map(|id| id.to_string()).as_deref(),
+                topic,
+                from_agent,
+                content,
+            )
+            .await
     }
     #[allow(unused_variables)]
     pub async fn list_board_messages(
@@ -709,11 +721,18 @@ impl Store {
         task_id: Option<phoenix_core::TaskId>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::board::BoardMessage>> {
-        unavailable("list_board_messages")
+        self.repositories
+            .board
+            .list_board_messages(
+                thread_id.as_ref().map(|id| id.to_string()).as_deref(),
+                task_id.as_ref().map(|id| id.to_string()).as_deref(),
+                limit,
+            )
+            .await
     }
     #[allow(unused_variables)]
     pub async fn mark_board_message_read(&self, id: &str) -> phoenix_core::Result<bool> {
-        unavailable("mark_board_message_read")
+        self.repositories.board.mark_board_message_read(id).await
     }
     #[allow(unused_variables)]
     pub async fn assign_project_member(
@@ -4675,7 +4694,10 @@ impl Store {
         thread_id: phoenix_core::ThreadId,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::queue::QueuedMessage>> {
-        unavailable("list_queued_messages")
+        self.repositories
+            .conversations
+            .list_queued_messages(thread_id, limit)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn take_queued_messages(
@@ -9004,6 +9026,16 @@ impl crate::ConversationRepository for Store {
         self.repositories
             .conversations
             .queue_message(id, content)
+            .await
+    }
+    async fn list_queued_messages(
+        &self,
+        id: phoenix_core::ThreadId,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::QueuedMessage>> {
+        self.repositories
+            .conversations
+            .list_queued_messages(id, limit)
             .await
     }
     async fn take_queued_messages(

@@ -15,7 +15,7 @@ use std::sync::Arc;
 use crate::{
     AgentMessageRepository, ApprovalRepository, ArtifactRepository, AssessmentRepository,
     AssistantRepository, AuditReadRepository, AutomationRepository, BotConfigRepository,
-    BotRepository, CapabilityLedger, CapabilityRepository, CompanyOsRepository,
+    BotRepository, BoardRepository, CapabilityLedger, CapabilityRepository, CompanyOsRepository,
     ContextWindowRepository, ConversationRepository, CronRepository, CrossSessionRepository,
     EstopRepository, EvolutionRepository, ExpertRepository, FileIntentRepository,
     GoalContractRepository, GoalRepository, GroupGraphRepository, IdentityRepository,
@@ -36,6 +36,7 @@ use crate::{
     SurrealCapabilityLedger, SurrealCapabilityRepository, SurrealCompanyOsRepository,
     SurrealConfig, SurrealContextWindowRepository, SurrealConversationRepository, SurrealCoreStore,
     SurrealCronRepository, SurrealCrossSessionRepository, SurrealEngine, SurrealEstopRepository,
+    SurrealBoardRepository,
     SurrealEvolutionRepository, SurrealExpertRepository, SurrealFileIntentRepository,
     SurrealGoalContractRepository, SurrealGoalRepository, SurrealGroupGraphRepository,
     SurrealIdentityRepository, SurrealLearningRepository, SurrealManagedSubagentRepository,
@@ -56,6 +57,8 @@ use crate::{
 pub struct SurrealRepositories {
     pub autopilot: Arc<dyn crate::autopilot::AutopilotRepository>,
     pub batches: Arc<dyn crate::batches::BatchRepository>,
+    /// Inter-agent coordination-board messages.
+    pub board: Arc<dyn BoardRepository>,
     pub effects: Arc<dyn crate::effects::EffectsRepository>,
     pub jobs: Arc<dyn crate::contracts::JobRepository>,
     /// The common database engine, useful for native SurrealQL and database features.
@@ -187,6 +190,7 @@ impl SurrealRepositories {
         crate::Repositories {
             autopilot: self.autopilot.clone(),
             batches: self.batches.clone(),
+            board: self.board.clone(),
             effects: self.effects.clone(),
             jobs: self.jobs.clone(),
             agent_messages: self.agent_messages.clone(),
@@ -282,6 +286,7 @@ impl SurrealRepositories {
                 engine.clone(),
                 owner_id.clone(),
             )),
+            board: Arc::new(SurrealBoardRepository::new(engine.clone())),
             effects: Arc::new(crate::SurrealEffectsRepository::new(
                 engine.clone(),
                 owner_id.clone(),
@@ -458,6 +463,8 @@ impl SurrealRepositories {
         Self {
             autopilot: self.autopilot.scoped_to(&owner_id),
             batches: self.batches.scoped_to(&owner_id),
+            // The board is installation scoped: agents coordinate across owners.
+            board: self.board.clone(),
             effects: self.effects.scoped_to(&owner_id),
             jobs: self.jobs.scoped_to(&owner_id),
             engine: self.engine.clone(),

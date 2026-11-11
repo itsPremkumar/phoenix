@@ -1107,6 +1107,27 @@ pub const COGNITION_SCHEMA: &[&str] = &[
         ON TABLE memory_blackboard FIELDS content
         FULLTEXT ANALYZER phoenix_prose BM25;
     "#,
+    // --------------------------------------------------- agent coordination board
+    r#"
+    DEFINE TABLE IF NOT EXISTS phoenix_board_message SCHEMAFULL
+        CHANGEFEED 30d
+        PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE phoenix_board_message TYPE string;
+    DEFINE FIELD IF NOT EXISTS thread_id ON TABLE phoenix_board_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS task_id ON TABLE phoenix_board_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS topic ON TABLE phoenix_board_message TYPE string
+        ASSERT string::len($value) > 0 AND string::len($value) <= 256;
+    DEFINE FIELD IF NOT EXISTS from_agent ON TABLE phoenix_board_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS content ON TABLE phoenix_board_message TYPE string
+        ASSERT string::len($value) > 0 AND string::len($value) <= 16384;
+    DEFINE FIELD IF NOT EXISTS status ON TABLE phoenix_board_message TYPE string
+        ASSERT $value IN ['open', 'read'];
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_board_message TYPE string;
+    DEFINE INDEX IF NOT EXISTS phoenix_board_message_record_id ON TABLE phoenix_board_message FIELDS record_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS phoenix_board_message_thread ON TABLE phoenix_board_message FIELDS thread_id;
+    DEFINE INDEX IF NOT EXISTS phoenix_board_message_task ON TABLE phoenix_board_message FIELDS task_id;
+    DEFINE INDEX IF NOT EXISTS phoenix_board_message_created ON TABLE phoenix_board_message FIELDS created_at;
+    "#,
     // -------------------------------------------------------- retrieval bandit
     r#"
     DEFINE TABLE IF NOT EXISTS memory_bandit SCHEMAFULL PERMISSIONS NONE;

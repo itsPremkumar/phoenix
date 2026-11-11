@@ -9,6 +9,7 @@ pub mod audit_repository;
 pub mod automation;
 pub mod autopilot_repository;
 pub mod batch_repository;
+pub mod board_repository;
 pub mod bot_config_repository;
 pub mod bot_repository;
 pub mod capability_ledger;

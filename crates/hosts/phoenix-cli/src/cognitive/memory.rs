@@ -376,8 +376,19 @@ async fn open_memory(config: &Config) -> Result<MemoryService> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
     let engine = phoenix_storage_surrealdb::SurrealEngine::open(&surreal).await?;
-    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> =
-        std::sync::Arc::new(phoenix_storage_surrealdb::SurrealMemoryStore::new(engine));
+    // The operator's commands read the same memory the service serves. With
+    // authentication off, the service scopes every record to the single
+    // local-operator owner; the commands must bind to that same owner or the
+    // repository refuses to answer.
+    use phoenix_storage_surrealdb::MemoryRepository as _;
+    let repository: std::sync::Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = {
+        let store = phoenix_storage_surrealdb::SurrealMemoryStore::new(engine);
+        if config.auth.enabled {
+            std::sync::Arc::new(store)
+        } else {
+            store.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+        }
+    };
     Ok(MemoryService::with_repository(repository)
         .with_configured_policy(&config.memory)
         // The embedder the configuration names makes the semantic half of hybrid
@@ -403,6 +414,13 @@ async fn open_memory_plugin_host(config: &Config, memory: &MemoryService) -> Res
             activation.enabled = true;
         }
         activation.grants.insert("services.register".into());
+        // The service host grants every permission a builtin memory plugin asks for;
+        // the operator's commands run the same plugins and need the same grants. A
+        // plugin that is not granted what it requests is refused at mount time, so
+        // `phoenix memory` would fail here where the service succeeds.
+        if manifest.requested_permissions.contains("routes.register") {
+            activation.grants.insert("routes.register".into());
+        }
         plugin_config.insert(manifest.id, activation);
         plugins.register(plugin)?;
     }

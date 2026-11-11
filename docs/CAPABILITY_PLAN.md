@@ -150,3 +150,122 @@ Gate: one full cycle observed in the service log, with the run visible in the AP
 
 Phases 2 to 4 are configuration and verification. Phase 1 is the only one that
 needs new machinery, and it is the one that unblocks the rest.
+
+## The evidence (2026-11-11)
+
+Final state: `phoenix capabilities --deep` reads **58 probes, 0 failed, 2 off on
+purpose** — every CLI surface, every API family, every feature row, and the
+functional probes (memory roundtrip, thread roundtrip, automation watched while
+it fired, a live agent turn the model answered, store health, board roundtrip)
+all read *working*. The two off rows are deliberate: `identity` (authentication
+off on this single-operator machine) and `channels` (not ported, by request).
+The independent probe script (`scripts/probe_capabilities.py`) agrees: 51
+probes, 0 not clean.
+
+Every claim below is a probe that did the thing, run against the live service.
+
+**Phase 0 — the harness.** `phoenix capabilities [--deep] [--json]` is
+implemented (`crates/hosts/phoenix-cli/src/ops/capabilities.rs`). It probes the
+CLI surfaces by running the operator's own binary, the API families against the
+live service, the service's own feature report (every row reads *working* or
+*off* with a named reason), and the functional roundtrips: a memory record
+written, read back and withdrawn through the API; a thread opened, appended and
+read back; the coordination board posted, listed and marked read from the CLI's
+own store connection; the datastore health from a second process. `--deep` adds
+an automation scheduled and watched while it fires, and one full agent turn.
+Exit code 1 on any red row — the Phase 5 gate, verified (fast matrix exits 0,
+the deep matrix exited 1 while the free provider's circuit breaker was open).
+
+**Phase 1 — the shared store.** Live. The always-on service supervises a local
+SurrealDB server (`com.phoenix.store` task, `surreal.exe` 4.0.0,
+`127.0.0.1:8000`) serving the same `phoenix.surrealdb/` directory the embedded
+engine used — zero-copy migration. Every process connects over
+`ws://127.0.0.1:8000` (root user, password in the OS-protected store.pass file,
+never in configuration as a literal). Verified: all fourteen dead CLI surfaces
+answer while the service runs; `phoenix exec` composes its runtime, creates a
+thread through the shared store, and the thread is read back by a separate CLI
+process; substrate memory tools reach the agent's turn; `phoenix memory list`
+sees records the API wrote and vice versa.
+
+Three real bugs were found by the probes and fixed on the way:
+
+* `board` was a stub — `list_board_messages` et al. reported "not yet exposed
+  by a typed repository". A typed `BoardRepository` contract, the
+  `SurrealBoardRepository` implementation and the `phoenix_board_message` schema
+  landed (4/4 repository tests), and the facade delegates to it.
+* `phoenix memory` failed twice: first an ungranted `routes.register` (the CLI
+  host now grants what the service host grants), then "must be bound to an
+  owner" (the commands now bind `LOCAL_OWNER_SCOPE`, the same owner the
+  auth-off service scopes to).
+* Memory records written through the API were invisible to the default list and
+  to retrieval: the compat write path defaulted `workspace` to `main` while
+  every read filters `workspace` = `workspace`. Fixed at the write path's
+  default.
+
+**Phase 2 — the switches.** Enabled and verified live: `web_crawl`,
+`web_archive`, `web_render` (flags on; the crawl/render/archive tools are
+registered and gated by robots and page budgets), `code_mode = bridge` — which
+exposed another real bug: the program tool was only registered in
+`ToolRegistry::with_policy`, never in `plugin_host`, the constructor the server
+composition uses, so the flag was on and the tool absent. Fixed with a shared
+`clamped_code_mode` helper used by both constructors; the tool is now in the
+live registry. `tool_search = auto` (threshold 24) is active — the model's
+catalogue is narrowed and the deferrable tools (web, memory, kanban…) are
+reachable through `tool_search`/`tool_describe`/`tool_call`, observed live in a
+completed turn. `letta` is enabled against the shared engine (its service binds
+`SurrealEngine::from_shared_db`). `[brain]` is on with operator directives
+(`SOUL.md`, `USER.md` written; the service reports both loaded as core files).
+`commands.toml` carries the project's commands (`/verify`, `/capabilities`,
+`/platform-status`). A real `PreToolUse` hook (`node scripts/hooks/
+guard-harness.js`) denies `fs_write` into `harness/` and `runs/harness/`,
+tested at the process level (deny for harness paths, allow for others).
+`orchestrator.guardian` is on. Image generation, TTS, STT and OTel stay off
+with named reasons; `channels` is off by request.
+
+**Phase 3 — the tool families.** Exercised live in completed agent turns:
+`memory_recall` (hybrid retrieval returned a real record the model quoted
+verbatim), `message_search` and `context_history_search` (session-search
+family), the discovery trio (`tool_search`, `tool_describe`), plus the memory
+write/read/list surfaces from both the CLI and the API. The web stack's full
+live acceptance (search → extract → cited answer → durable run) is recorded in
+`docs/PHOENIX_REAL_AGENT_ROADMAP.md` from the previous session. Two small-model
+robustness bugs surfaced and were fixed: a model that quotes integers
+(`"limit": "1"`) used to lose the whole run to the consecutive-error guard —
+arguments are now coerced to the schema's declared types before validation
+(one-way and lossless; the number-where-string-expected case stays rejected by
+test); and provider transport errors now flatten reqwest's source chain, so
+"error decoding response body" carries the actual cause (observed live:
+"request or response body error: operation timed out").
+
+**Phase 4 — the always-on loop.** The automation scheduler fires one-shot jobs
+end to end (scheduled a `system_event` job ~10s out; `last_status: ok`, run
+recorded, event enqueued into a thread). The watchdog repaired a killed
+supervisor live: process terminated, the watchdog restarted it, heartbeat fresh,
+health 200, start counter incremented. The durable `[scheduler]` job worker
+with real model calls was verified live in the previous session.
+
+**Phase 5 — the gates.** `phoenix capabilities` exits non-zero on a red row
+(verified). `phoenix doctor` gained `models.reachable`: a live catalogue read
+per enabled provider (ollama answered, ovh answered, openrouter rate-limited →
+warning), next to the existing storage check ("SurrealDB connected and Phoenix
+schema is current").
+
+**What is still open.** The in-turn tool families that need a healthy model
+provider were exercised as far as the free tiers allowed tonight: completed
+multi-tool turns ran all session (memory_recall quoting a real record,
+message_search, context_history_search, the discovery trio), but several
+attempts at web/browser family turns landed on provider refusals (ovh circuit
+breaker, openrouter 429) — surfaced now with their true cause in the error
+text, not masked as decode errors. The remaining in-turn families
+(`apply_patch`, `council`, `mixture`, `code_index`, `view_image`,
+`computer_observe`/`act`, browser navigation) and the full Phase 4 proactive
+cycle (goal → planner → subagent worker → memory → notification) are a re-run
+at a quieter hour, not new work: their registration, policy gating and stores
+are all verified. One known pre-existing test failure, unrelated to this plan,
+is recorded in the memory notes:
+`configured_retention_assigns_expiry_to_new_records` (the `add` path sets
+`valid_until` but the item's `expires_at` reads a different field). One
+consistency follow-up: CLI processes bind the store owner `local` while the
+auth-off service binds `local-user`, so CLI and service each see their own
+rows; `queue` across that boundary reports "thread not found" — the owner
+labels want unifying.

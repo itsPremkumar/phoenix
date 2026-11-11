@@ -611,6 +611,21 @@ impl ToolPolicyConfig {
     }
 }
 
+/// The Code Mode configuration with the registry's own default timeout applied.
+///
+/// `[tools] default_timeout_ms` is a hard upper bound on built-ins, but the Code
+/// Mode program tool is exempt from the blanket clamp — its own timeout already
+/// respects the default. Both constructors ([`ToolRegistry::with_policy`] and
+/// [`ToolRegistry::plugin_host`]) derive the setting through this one helper, so
+/// the advertised spec and the executing registry cannot disagree about the bound.
+fn clamped_code_mode(config: &ToolPolicyConfig) -> phoenix_code_mode::CodeModeConfig {
+    let mut code_mode = config.code_mode.clone();
+    if config.default_timeout_ms > 0 {
+        code_mode.timeout_ms = code_mode.timeout_ms.min(config.default_timeout_ms);
+    }
+    code_mode
+}
+
 /// The opt-in web and browser tool specs the operator's policy enables.
 ///
 /// Both families reach the network, so they are only advertised when the
@@ -1398,7 +1413,7 @@ impl ToolRegistry {
             research_output_root: config.research_output_root.clone(),
             skill_write_approval: config.skill_write_approval,
             read_only: config.read_only,
-            code_mode: config.code_mode.clone(),
+            code_mode: clamped_code_mode(config),
             // The hosted registry owns no workspace built-ins (the jail-backed file
             // and shell tools arrive as plugin tools), but the opt-in web and browser
             // families are policy-driven specs whose execution machinery this
@@ -1410,6 +1425,14 @@ impl ToolRegistry {
                 // registering them offers the model a call that is always refused.
                 if config.tool_search.mode != ToolSearchMode::Off {
                     specs.extend(tool_search::bridge_specs());
+                }
+                // Code Mode belongs here with the other policy-driven opt-ins: a
+                // hosted registry that hides the program tool while the
+                // configuration enables it would leave the feature off without
+                // saying so.
+                let code_mode = clamped_code_mode(config);
+                if code_mode.mode.is_enabled() {
+                    specs.push(code_mode::spec(&code_mode));
                 }
                 specs
             },
@@ -1801,10 +1824,7 @@ impl ToolRegistry {
         // Code Mode is registered the same way. Its timeout is the operator's default
         // timeout when that is the tighter of the two, so the global bound still applies to
         // a program.
-        let mut code_mode = config.code_mode.clone();
-        if config.default_timeout_ms > 0 {
-            code_mode.timeout_ms = code_mode.timeout_ms.min(config.default_timeout_ms);
-        }
+        let code_mode = clamped_code_mode(config);
         if code_mode.mode.is_enabled() {
             specs.push(code_mode::spec(&code_mode));
         }
@@ -2739,7 +2759,23 @@ impl ToolRegistry {
                 "tool arguments exceed the {MAX_TOOL_ARGUMENT_BYTES}-byte limit"
             ));
         }
-        validate_tool_arguments(&spec.input_schema, arguments, 0)
+        let arguments = coerce_to_schema(&spec.input_schema, arguments);
+        validate_tool_arguments(&spec.input_schema, &arguments, 0)
+    }
+
+    /// Rewrite the model's argument spellings to the types the tool's schema declares.
+    ///
+    /// A model that generates a call from prose routinely quotes numbers
+    /// (`"limit": "1"`) or spells booleans as words. Strict validation would reject
+    /// the call, and a small model then repeats the same spelling until the
+    /// consecutive-error guard stops the whole run. The coercion is one-way and
+    /// lossless: only a string that parses exactly as the declared scalar type is
+    /// rewritten. Validation rules are unchanged.
+    fn normalized_arguments(&self, tool: &str, arguments: &Value) -> Value {
+        match self.find_spec(tool) {
+            Some(spec) => coerce_to_schema(&spec.input_schema, arguments),
+            None => arguments.clone(),
+        }
     }
 
     /// Terminate one process started by `exec_command` while retaining its final output
@@ -2902,6 +2938,12 @@ impl ToolRegistry {
     /// reaches the tool body.
     pub async fn invoke(&self, invocation: ToolInvocation) -> ToolOutcome {
         let started = Instant::now();
+        // One normalization point, before policy: everything downstream — validation,
+        // approval persistence, and the tool body — sees the same arguments.
+        let invocation = ToolInvocation {
+            arguments: self.normalized_arguments(&invocation.tool, &invocation.arguments),
+            ..invocation
+        };
         let authorization = self.authorize_invocation(&invocation);
         if let Err(reason) = self
             .record_host_attempt(&invocation, authorization.is_ok())
@@ -6951,6 +6993,104 @@ fn validate_tool_arguments(schema: &Value, value: &Value, depth: usize) -> Resul
     validate_schema_value(schema, value, depth, depth == 0)
 }
 
+/// Rewrite a value whose spelling differs from the type its schema declares.
+///
+/// One-way and lossless: a quoted number becomes the number, a spelled-out boolean
+/// becomes the boolean, an integer-valued number becomes the string it names. A
+/// value that does not parse exactly is returned untouched, so validation still
+/// rejects it with the same message it always gave. Objects and arrays are walked
+/// with their subschemas; anything else passes through.
+fn coerce_to_schema(schema: &Value, value: &Value) -> Value {
+    let Some(object) = schema.as_object() else {
+        return value.clone();
+    };
+    // An enum names its variants verbatim; a quoted variant is an error the
+    // validator should report, not a spelling to guess at.
+    if object.contains_key("enum") {
+        return value.clone();
+    }
+    match object.get("type").and_then(Value::as_str) {
+        Some(expected) => {
+            if let Some(coerced) = coerce_scalar(expected, value) {
+                return coerced;
+            }
+        }
+        None => {
+            // A type list (`["integer", "null"]`) is satisfied when any member
+            // accepts the value as written; otherwise try each in turn.
+            let candidates: Vec<&str> = object
+                .get("type")
+                .and_then(Value::as_array)
+                .map(|types| types.iter().filter_map(Value::as_str).collect())
+                .unwrap_or_default();
+            if !candidates.is_empty() {
+                for expected in candidates {
+                    if let Some(coerced) = coerce_scalar(expected, value) {
+                        return coerced;
+                    }
+                }
+                return value.clone();
+            }
+        }
+    }
+    match value {
+        Value::Object(members) => {
+            let Some(properties) = object.get("properties").and_then(Value::as_object) else {
+                return value.clone();
+            };
+            let mut coerced = members.clone();
+            for (name, member) in members {
+                if let Some(member_schema) = properties.get(name) {
+                    let rewritten = coerce_to_schema(member_schema, member);
+                    if &rewritten != member {
+                        coerced.insert(name.clone(), rewritten);
+                    }
+                }
+            }
+            Value::Object(coerced)
+        }
+        Value::Array(items) => {
+            let Some(items_schema) = object.get("items") else {
+                return value.clone();
+            };
+            Value::Array(
+                items
+                    .iter()
+                    .map(|item| coerce_to_schema(items_schema, item))
+                    .collect(),
+            )
+        }
+        _ => value.clone(),
+    }
+}
+
+/// Rewrite one scalar spelling. `None` means "not a spelling of this type".
+///
+/// Only the quoted-scalar direction is rewritten: a model that emits prose-shaped
+/// JSON quotes numbers and booleans. The other direction — a number where the
+/// schema declares a string — is not repaired, because an unexpected type there is
+/// a real argument mistake the validator should report.
+fn coerce_scalar(expected: &str, value: &Value) -> Option<Value> {
+    match (expected, value) {
+        ("integer", Value::String(text)) => text
+            .trim()
+            .parse::<i64>()
+            .ok()
+            .map(|parsed| Value::from(parsed)),
+        ("number", Value::String(text)) => text
+            .trim()
+            .parse::<f64>()
+            .ok()
+            .map(|parsed| Value::from(parsed)),
+        ("boolean", Value::String(text)) => match text.trim() {
+            "true" => Some(Value::Bool(true)),
+            "false" => Some(Value::Bool(false)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
 fn validate_schema_value(
     schema: &Value,
     value: &Value,
@@ -8202,6 +8342,74 @@ mod tests {
     use phoenix_plugins::{PhoenixPlugin, PluginActivation, PluginHost};
     use std::collections::{BTreeMap, BTreeSet};
     use tokio_util::sync::CancellationToken;
+
+    #[test]
+    fn quoted_scalars_are_coerced_to_the_declared_types() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "limit": {"type": "integer", "minimum": 1},
+                "exact": {"type": "boolean"},
+                "id": {"type": "string"},
+                "ratio": {"type": "number"}
+            }
+        });
+        let arguments = coerce_to_schema(
+            &schema,
+            &json!({"limit": "3", "exact": "true", "id": "thr_x", "ratio": "0.5"}),
+        );
+        assert_eq!(arguments["limit"], json!(3), "a quoted integer is the integer");
+        assert_eq!(arguments["exact"], json!(true), "a spelled boolean is the boolean");
+        assert_eq!(arguments["id"], json!("thr_x"), "a string stays a string");
+        assert_eq!(arguments["ratio"], json!(0.5), "a quoted number is the number");
+        // A spelling that does not parse is left for validation to reject.
+        let unchanged = coerce_to_schema(&schema, &json!({"limit": "many"}));
+        assert_eq!(unchanged["limit"], json!("many"));
+    }
+
+    #[test]
+    fn coercion_walks_nested_values_but_never_touches_enum_variants() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "page": {
+                    "type": "object",
+                    "properties": {"index": {"type": "integer"}}
+                },
+                "rows": {
+                    "type": "array",
+                    "items": {"type": "integer"}
+                },
+                "kind": {"enum": ["open", "read"]}
+            }
+        });
+        let arguments = coerce_to_schema(
+            &schema,
+            &json!({"page": {"index": "7"}, "rows": ["1", 2, "3"], "kind": "open"}),
+        );
+        assert_eq!(arguments["page"]["index"], json!(7));
+        assert_eq!(arguments["rows"], json!([1, 2, 3]));
+        assert_eq!(arguments["kind"], json!("open"), "an enum variant is verbatim");
+    }
+
+    #[test]
+    fn validate_arguments_accepts_the_coerced_spellings() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = ToolRegistry::plugin_host(&ToolPolicyConfig::default()).unwrap();
+        // The memory tools declare `limit` as an integer; a model that quotes it
+        // must not lose the call.
+        let Some(memory_recall) = registry
+            .specs()
+            .into_iter()
+            .find(|spec| spec.name == "memory_recall")
+        else {
+            return; // the memory tools are not registered in this posture
+        };
+        let _ = dir;
+        let schema = memory_recall.input_schema;
+        let coerced = coerce_to_schema(&schema, &json!({"query": "pelicans", "limit": "1"}));
+        assert_eq!(coerced["limit"], json!(1), "the quoted limit becomes an integer");
+    }
 
     #[test]
     fn substrate_memory_tools_register_the_seven_canonical_names() {

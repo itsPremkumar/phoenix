@@ -112,6 +112,7 @@ async fn build_report(config_result: &Result<Config, ConfigError>, cwd: &Path) -
         check_workspace(config, cwd),
         check_storage(config, cwd).await,
         check_models(config),
+        check_models_reachable(config).await,
         check_server(config),
         check_identity(config, cwd).await,
         check_automations(config, cwd).await,
@@ -401,6 +402,96 @@ fn check_models(config: Option<&Config>) -> DoctorCheck {
             .remediation("Fix `default_model` or add the matching [[models]] entry."),
         },
     }
+}
+
+/// Probe the model providers live: a configured model whose provider cannot answer
+/// is an outage an operator wants to see here, not as the first failed task.
+async fn check_models_reachable(config: Option<&Config>) -> DoctorCheck {
+    let Some(config) = config else {
+        return DoctorCheck::new(
+            "models.reachable",
+            "models",
+            CheckStatus::Warning,
+            "skipped: configuration could not be loaded",
+        );
+    };
+    let enabled_providers: Vec<&phoenix_config::ProviderConfig> = config
+        .providers
+        .iter()
+        .filter(|provider| provider.enabled)
+        .collect();
+    if enabled_providers.is_empty() {
+        return DoctorCheck::new(
+            "models.reachable",
+            "models",
+            CheckStatus::Warning,
+            "no provider is enabled; every run would fail",
+        );
+    }
+    let router = match phoenix_models::build_router(config, None, None) {
+        Ok(router) => router,
+        Err(error) => {
+            return DoctorCheck::new(
+                "models.reachable",
+                "models",
+                CheckStatus::Fail,
+                "the model router could not be built from the configuration",
+            )
+            .detail(error.to_string());
+        }
+    };
+    // One round trip per provider; the probe is a catalogue read, not a completion,
+    // so it books no tokens. A slow provider is a warning, not a failure: the free
+    // tiers answer late under load.
+    let discovery = match tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        router.discover_provider_models(),
+    )
+    .await
+    {
+        Ok(discovery) => discovery,
+        Err(_) => {
+            return DoctorCheck::new(
+                "models.reachable",
+                "models",
+                CheckStatus::Warning,
+                "the providers did not answer the catalogue read within 20s",
+            )
+            .remediation("A provider that is up but slow still serves runs; rerun doctor when it answers.");
+        }
+    };
+    let mut reachable = Vec::new();
+    let mut unreachable = Vec::new();
+    for entry in &discovery {
+        if entry.ok {
+            reachable.push(format!("{} ({} models)", entry.provider, entry.models.len()));
+        } else {
+            unreachable.push(format!(
+                "{}: {}",
+                entry.provider,
+                entry.error.as_deref().unwrap_or("unreachable")
+            ));
+        }
+    }
+    let check = DoctorCheck::new("models.reachable", "models", CheckStatus::Ok, "")
+        .detail(format!("reachable: {}", reachable.join(", ")));
+    if unreachable.is_empty() {
+        return check.with_summary("every enabled provider answered its catalogue read");
+    }
+    if reachable.is_empty() {
+        return DoctorCheck::new(
+            "models.reachable",
+            "models",
+            CheckStatus::Fail,
+            "no enabled provider answered",
+        )
+        .detail(format!("unreachable: {}", unreachable.join("; ")))
+        .remediation("Check the provider status page or the API keys, or route runs through another provider.");
+    }
+    check
+        .with_status(CheckStatus::Warning)
+        .with_summary("some providers did not answer; runs route around them")
+        .detail(format!("unreachable: {}", unreachable.join("; ")))
 }
 
 async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {

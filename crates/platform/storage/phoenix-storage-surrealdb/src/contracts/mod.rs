@@ -15,6 +15,8 @@ pub mod automations;
 pub mod autopilot;
 pub mod batches;
 pub use crate::records::board;
+pub mod board_repository;
+pub use self::board_repository::BoardRepository;
 pub mod bot_config_repository;
 pub use crate::records::bot_led;
 pub mod bot_repository;

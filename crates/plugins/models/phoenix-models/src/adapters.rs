@@ -203,6 +203,7 @@ impl ProviderAdapter {
             })?;
         let status = response.status();
         let text = response.text().await.map_err(|error| {
+            let detail = transport_detail(&error);
             self.record_capture(
                 "provider-transport-completion",
                 path,
@@ -210,9 +211,9 @@ impl ProviderAdapter {
                 Some(status.as_u16()),
                 None,
                 started,
-                Some(error.to_string()),
+                Some(detail.clone()),
             );
-            phoenix_core::PhoenixError::provider(self.inner.id.clone(), error.to_string())
+            phoenix_core::PhoenixError::provider(self.inner.id.clone(), detail)
         })?;
         self.record_capture(
             "provider-transport-completion",
@@ -2050,6 +2051,22 @@ fn to_anthropic_messages(messages: &[Message]) -> (Option<String>, Vec<Value>) {
     (system, out)
 }
 
+/// The full cause chain of a transport error, as one line.
+///
+/// reqwest's own top-level message ("error decoding response body") does not say
+/// why; the useful diagnosis sits in the source chain (an incomplete message, a
+/// closed connection, a timeout). An operator reading a failed run sees one error
+/// line, so the chain is flattened into it.
+fn transport_detail(error: &reqwest::Error) -> String {
+    let mut text = error.to_string();
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        text.push_str(&format!(": {cause}"));
+        source = cause.source();
+    }
+    text
+}
+
 /// Stream SSE `data:` payloads from an HTTP byte stream.
 fn sse_data_lines(
     resp: reqwest::Response,
@@ -2062,7 +2079,7 @@ fn sse_data_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(nl) = buf.find('\n') {
@@ -2093,7 +2110,7 @@ fn sse_event_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(nl) = buf.find('\n') {
@@ -2126,7 +2143,7 @@ fn ndjson_lines(
         while let Some(chunk) = bytes.next().await {
             let chunk = match chunk {
                 Ok(c) => c,
-                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), e.to_string())); return; }
+                Err(e) => { yield Err(phoenix_core::PhoenixError::provider(provider.clone(), transport_detail(&e))); return; }
             };
             buf.push_str(&String::from_utf8_lossy(&chunk));
             while let Some(nl) = buf.find('\n') {

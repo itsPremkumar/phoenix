@@ -125,6 +125,13 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
             features::run(args.json)?;
             Ok(())
         }
+        Some(cli::Command::Capabilities(args)) => match ops::capabilities::run(args.json, args.deep).await {
+            Ok(0) => Ok(()),
+            Ok(code) => std::process::exit(code),
+            Err(error) => {
+                report(error);
+            }
+        },
         Some(cli::Command::Sandbox(args)) => match sandbox::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),

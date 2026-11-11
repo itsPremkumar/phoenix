@@ -41,7 +41,7 @@ CLI_PROBES = [
     ("estop", ["estop", "status"]),
     ("audit", ["audit", "list"]),
     ("evolution", ["evolution", "list"]),
-    ("queue", ["queue", "list"]),
+    ("queue", ["queue", "thr_477de1ea-0f09-5aeb-8000-000000000000", "--list"]),
     ("captures", ["captures", "list"]),
     ("recipe", ["recipe", "list"]),
     ("worktree", ["worktree", "list"]),

@@ -1178,6 +1178,14 @@ mod tests {
             unimplemented!()
         }
 
+        async fn list_queued_messages(
+            &self,
+            _: phoenix_core::ThreadId,
+            _: usize,
+        ) -> phoenix_core::Result<Vec<phoenix_storage_surrealdb::QueuedMessage>> {
+            unimplemented!()
+        }
+
         async fn take_queued_messages(
             &self,
             _: phoenix_core::ThreadId,
