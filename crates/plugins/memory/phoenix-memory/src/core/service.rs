@@ -809,33 +809,7 @@ pub use phoenix_models::embeddings::Embedder;
 
 /// Cosine similarity between two equal-length vectors.
 pub fn cosine(a: &[f32], b: &[f32]) -> f64 {
-    if a.len() != b.len() || a.is_empty() || a.len() > 8192 {
-        return 0.0;
-    }
-    if a.iter().chain(b).any(|value| !value.is_finite()) {
-        0.0
-    } else {
-        let dot: f64 = a
-            .iter()
-            .zip(b)
-            .map(|(x, y)| f64::from(*x) * f64::from(*y))
-            .sum();
-        let na: f64 = a
-            .iter()
-            .map(|value| f64::from(*value).powi(2))
-            .sum::<f64>()
-            .sqrt();
-        let nb: f64 = b
-            .iter()
-            .map(|value| f64::from(*value).powi(2))
-            .sum::<f64>()
-            .sqrt();
-        if na == 0.0 || nb == 0.0 {
-            0.0
-        } else {
-            (dot / (na * nb)).clamp(-1.0, 1.0)
-        }
-    }
+    phoenix_storage_surrealdb::records::memory_records::cosine(a, b)
 }
 
 /// A request to write one memory record.

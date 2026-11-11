@@ -394,21 +394,7 @@ pub(crate) fn newline() -> String {
 /// Cosine similarity between two vectors in `[-1, 1]`. Zero-norm or
 /// length-mismatched vectors score `0.0` (never merged, never linked).
 pub(crate) fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
-    if a.len() != b.len() || a.is_empty() {
-        return 0.0;
-    }
-    let mut dot = 0.0_f32;
-    let mut norm_a = 0.0_f32;
-    let mut norm_b = 0.0_f32;
-    for (x, y) in a.iter().zip(b.iter()) {
-        dot += x * y;
-        norm_a += x * x;
-        norm_b += y * y;
-    }
-    if norm_a <= 0.0 || norm_b <= 0.0 {
-        return 0.0;
-    }
-    (dot / (norm_a.sqrt() * norm_b.sqrt())).clamp(-1.0, 1.0)
+    crate::service::cosine(a, b) as f32
 }
 
 // ---------------------------------------------------------------------------
