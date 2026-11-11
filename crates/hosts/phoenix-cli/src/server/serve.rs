@@ -984,13 +984,16 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
-    let _ = &autopilot_engine;
     let mut extras = phoenix_api::Extras {
         automations: Some(automations),
         capture: capture_sink,
         graph,
         letta,
         memory_service,
+        // The goal autopilot. Without this the engine runs but cannot be reached:
+        // enrolling a goal is the one call that puts a goal under its care, and
+        // the route that makes the call could not find the engine.
+        autopilot: autopilot_engine.clone(),
         durable: durable_harness
             .clone()
             .map(|harness| phoenix_durable_api::DurableState::new(harness)),
