@@ -318,3 +318,9 @@ in the loop: the free provider rate-limits, and that token cap. The autopilot
 also had to be *reachable*: the engine was created and then discarded, so the
 one call that enrolls a goal could not find it.
 
+One pre-existing failure remains in the storage crate, and it is not part of
+this plan: `e2e_tier1_tier2` fails three of its tests — the two reconcile
+tests and the empty-content one. It was measured against the base commit's
+storage source, where the same three fail, so it predates the work here and is
+not weakened to make it pass.
+
