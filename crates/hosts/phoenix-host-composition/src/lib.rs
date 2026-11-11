@@ -1205,6 +1205,94 @@ pub async fn build_tooling_with(
             tracing::warn!(plugin = %id, "durable-style plugin has no config entry; skipping");
         }
     }
+    // The families the hosted registry does not own. The filesystem plugin keeps the
+    // filesystem surface, so the code index, the image viewer, the checkpoints, the
+    // mixture of models and the desktop control were built and gated but never
+    // registered: the model could not see them and could not call them. Each
+    // family is its own plugin with its own identity and its own configuration
+    // boundary, and it is registered only when the operator's policy offers it.
+    for (id, category, subcategory, family) in [
+        (
+            "phoenix.tools.code",
+            "tools",
+            "code",
+            phoenix_tools::builtins::CODE_FAMILY,
+        ),
+        (
+            "phoenix.tools.view",
+            "tools",
+            "view",
+            phoenix_tools::builtins::VIEW_FAMILY,
+        ),
+        (
+            "phoenix.tools.workspace",
+            "tools",
+            "workspace",
+            phoenix_tools::builtins::WORKSPACE_FAMILY,
+        ),
+        (
+            "phoenix.tools.session",
+            "tools",
+            "session",
+            phoenix_tools::builtins::SESSION_FAMILY,
+        ),
+        (
+            "phoenix.tools.skills",
+            "tools",
+            "skills",
+            phoenix_tools::builtins::SKILL_FAMILY,
+        ),
+        (
+            "phoenix.tools.agents",
+            "tools",
+            "agents",
+            phoenix_tools::builtins::AGENT_FAMILY,
+        ),
+        (
+            "phoenix.tools.research",
+            "tools",
+            "research",
+            phoenix_tools::builtins::RESEARCH_FAMILY,
+        ),
+        (
+            "phoenix.tools.checkpoint",
+            "tools",
+            "checkpoint",
+            phoenix_tools::builtins::CHECKPOINT_FAMILY,
+        ),
+        (
+            "phoenix.tools.models",
+            "tools",
+            "models",
+            phoenix_tools::builtins::MODELS_FAMILY,
+        ),
+        (
+            "phoenix.tools.computer",
+            "tools",
+            "computer",
+            phoenix_tools::builtins::COMPUTER_FAMILY,
+        ),
+    ] {
+        match phoenix_tools::builtins::BuiltinToolBundlePlugin::new(
+            id,
+            category,
+            subcategory,
+            family,
+            &tool_policy,
+        ) {
+            Ok(Some(bundle)) => {
+                let tools = bundle.tool_names();
+                add_builtin_family_plugin(&mut linked_plugins, &mut plugin_config, bundle)?;
+                tracing::info!(?tools, "the tool family is available");
+            }
+            // The family is off: the catalogue's own gate says why (no workspace,
+            // fewer than two models, no operator opt-in).
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, "the tool family could not be built");
+            }
+        }
+    }
     // Keep the mandatory audit capability outside profile-authored disable patches.
     linked_plugins.require(phoenix_storage_surrealdb::AuditRecorder::PLUGIN_ID)?;
     // Preserve the existing explicit operator priority, including normalized built-in grants.
@@ -1505,6 +1593,22 @@ fn add_builtin_tool_plugin(
     let activation = config.entry(manifest.id.clone()).or_default();
     // An absent config entry defaults to enabled, preserving the pre-plugin tool surface;
     // respect an operator's explicit disable just like every optional host plugin.
+    activation.grants.insert("tools.register".into());
+    plugins.register(Arc::new(plugin))
+}
+
+/// Register one of the built-in tool families.
+///
+/// The bundle is registered like every other tool bundle: the grant is the tool
+/// registration permission, and an absent configuration entry leaves the family
+/// enabled, so an operator's explicit disable still wins.
+fn add_builtin_family_plugin(
+    plugins: &mut phoenix_plugins::PluginSet,
+    config: &mut std::collections::BTreeMap<String, phoenix_plugins::PluginActivation>,
+    plugin: phoenix_tools::builtins::BuiltinToolBundlePlugin,
+) -> Result<(), phoenix_plugins::PluginError> {
+    let manifest = phoenix_plugins::PhoenixPlugin::manifest(&plugin);
+    let activation = config.entry(manifest.id.clone()).or_default();
     activation.grants.insert("tools.register".into());
     plugins.register(Arc::new(plugin))
 }

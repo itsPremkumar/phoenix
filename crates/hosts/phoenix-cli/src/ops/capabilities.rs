@@ -269,6 +269,7 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
     probe_cli_surfaces(&config, probe_thread.as_deref(), &mut rows).await;
     if let Some(service) = &service {
         probe_api_families(service, &mut rows).await;
+        probe_tool_families(service, &config, &mut rows).await;
         probe_feature_report(service, &config, &mut rows).await;
         probe_memory_roundtrip(service, &mut rows).await;
         probe_thread_roundtrip(service, &mut rows).await;
@@ -454,6 +455,138 @@ async fn probe_api_families(service: &Service, rows: &mut Vec<Row>) {
                     elapsed,
                 ));
             }
+        }
+    }
+}
+
+/// The tool families the model is expected to be able to call, and the tools
+/// that make each one up.
+///
+/// The switch that turns a family on is the operator's configuration. A family
+/// whose switch is off reads *off, on purpose*; a family whose switch is on but
+/// whose tools the live registry does not carry reads *FAIL* — that is the "the
+/// flag is on and the tool is absent" failure the harness exists to catch.
+const TOOL_FAMILIES: &[(&str, &[&str])] = &[
+    ("web", &["web_search", "web_extract"]),
+    ("browser", &["browser_navigate"]),
+    ("code", &["code_index"]),
+    ("view", &["view_image"]),
+    ("workspace", &["fs_stat", "fs_move", "text_hash", "time_now"]),
+    ("session", &["session_search", "update_plan"]),
+    ("skills", &["skill", "cronjob_manage"]),
+    ("agents", &["list_agents", "send_message"]),
+    ("research", &["deep_research"]),
+    ("checkpoints", &["checkpoint"]),
+    ("models", &["mixture", "council"]),
+    ("computer", &["computer_observe", "computer_act"]),
+];
+
+/// Whether the operator turned a tool family on, and why not when they did not.
+///
+/// The answer comes from the operator's configuration, not from the service: a
+/// family the operator never asked for is off on purpose, and a family they did
+/// ask for must be registered.
+fn tool_family_switch(config: &Config, family: &str) -> (bool, String) {
+    let has_workspace = !config.security.workspace_roots.is_empty();
+    match family {
+        "web" => (
+            config.tools.web || config.tools.web_search,
+            "the live web is off in [tools]".to_string(),
+        ),
+        "browser" => (
+            config.tools.browser,
+            "the browser is off in [tools]".to_string(),
+        ),
+        "code" => (
+            has_workspace,
+            "no workspace root is configured, so there is nothing to index".to_string(),
+        ),
+        "view" => (
+            has_workspace,
+            "no workspace root is configured, so there is nothing to view".to_string(),
+        ),
+        "workspace" => (
+            has_workspace,
+            "no workspace root is configured, so there is no workspace toolkit".to_string(),
+        ),
+        "session" => (true, String::new()),
+        "skills" => (true, String::new()),
+        "agents" => (true, String::new()),
+        "research" => (
+            config.tools.deep_research,
+            "the staged research pipeline is off in [tools]".to_string(),
+        ),
+        "checkpoints" => (
+            config.tools.checkpoints,
+            "the git shadow checkpoints are off in [tools]".to_string(),
+        ),
+        "models" => (
+            config.tools.mixture_models.len() >= 2,
+            "the mixture needs at least two models in [tools] mixture_models".to_string(),
+        ),
+        "computer" => (
+            config.tools.computer_control,
+            "the desktop control is off in [tools]".to_string(),
+        ),
+        _ => (false, format!("the {family} family is not known")),
+    }
+}
+
+/// Check that the tools the operator asked for are actually registered.
+///
+/// The service's own catalogue is the evidence: a tool the operator's
+/// configuration enables and the catalogue does not carry is a failure, because
+/// the model can never call it.
+async fn probe_tool_families(service: &Service, config: &Config, rows: &mut Vec<Row>) {
+    let started = Instant::now();
+    let catalogue = service.get_json("/api/tools").await;
+    let elapsed = started.elapsed();
+    let registered = catalogue
+        .as_ref()
+        .and_then(|value| {
+            value
+                .get("data")
+                .and_then(|data| data.as_array())
+                .map(|tools| {
+                    tools
+                        .iter()
+                        .filter_map(|tool| tool.get("name").and_then(|name| name.as_str()))
+                        .map(|name| name.to_string())
+                        .collect::<Vec<_>>()
+                })
+        })
+        .unwrap_or_default();
+
+    for (family, names) in TOOL_FAMILIES {
+        let (enabled, reason) = tool_family_switch(config, family);
+        if !enabled {
+            rows.push(Row::new("tools", family, Status::Off, reason, Duration::ZERO));
+            continue;
+        }
+        let missing = names
+            .iter()
+            .filter(|name| !registered.iter().any(|tool| tool == *name))
+            .copied()
+            .collect::<Vec<_>>();
+        if missing.is_empty() {
+            rows.push(Row::new(
+                "tools",
+                family,
+                Status::Ok,
+                format!("the service registers the {family} tools"),
+                elapsed,
+            ));
+        } else {
+            rows.push(Row::new(
+                "tools",
+                family,
+                Status::Fail,
+                format!(
+                    "the {family} tools are enabled but the service does not register {}",
+                    missing.join(", ")
+                ),
+                elapsed,
+            ));
         }
     }
 }

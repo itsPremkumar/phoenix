@@ -11,6 +11,7 @@ pub use phoenix_journal as bot_work_journal;
 pub use phoenix_multimodal::audio;
 pub use phoenix_multimodal::wake_word;
 pub mod capability;
+pub mod builtins;
 pub use phoenix_codeintel::code_exec;
 pub use phoenix_codeintel::code_graph;
 pub use phoenix_codeintel::code_index;
