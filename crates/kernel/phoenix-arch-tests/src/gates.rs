@@ -21,6 +21,12 @@
 //!   the workspace, pinned in `[workspace.dependencies]`. Ratcheted like the others:
 //!   the known skews are recorded, and a new one fails.
 //! * **G6 compat-shim burn-down** — the `crates/compat` shim count may only decrease.
+//! * **G7 one owner per concern** — a concern may not gain a second owner, and the
+//!   crate that owns it may not stop owning it. The concerns are named by the
+//!   symbols that mark them, so the gate is objective rather than a judgement.
+//! * **G8 no new unreachable crates** — a workspace member that nothing depends on
+//!   may not be added. The ones that exist today are recorded, and each has to be
+//!   wired up or removed.
 //!
 //! The baselines live in the `baselines` directory next to this crate as JSON, so a
 //! tightened gate is a diff a reviewer can read.
@@ -44,6 +50,10 @@
 //!   name `workspace`.
 //! * `g6-compat-shims.json` — `{"count": 49}`: how many shim crates live under
 //!   `crates/compat` today.
+//! * `g7-concern-owners.json` — `{"owners": {"provider wire formats": ["phoenix-agent-ai",
+//!   ...], ...}}`: the crates that define each concern's markers today.
+//! * `g8-unreachable-crates.json` — `{"crates": ["phoenix-agent-runtime", ...]}`: the
+//!   workspace members nothing depends on today.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -830,6 +840,532 @@ pub fn compat_count_finding(
     } else {
         None
     }
+}
+
+// ---------------------------------------------------------------------------
+// G7 — one owner per concern
+// ---------------------------------------------------------------------------
+
+/// A concern whose implementation must have a single owner.
+///
+/// A concern is named by the symbols that mark it. The marker is what makes the
+/// gate objective: the gate looks for the symbols, not for a judgement about the
+/// code. The owner is the crate the concern belongs to; the crates that shadow
+/// it today are recorded in the baseline, and each one has to go.
+#[derive(Debug, Clone, Copy)]
+pub struct Concern {
+    /// The concern's name, as `docs/CRATE_OWNERS.md` names it.
+    pub name: &'static str,
+    /// The crate that owns the concern.
+    pub owner: &'static str,
+    /// The symbols that mark the concern.
+    pub markers: &'static [&'static str],
+}
+
+/// The concerns the gate watches.
+///
+/// Each one is a concern the survey found owned more than once. The owner is
+/// where the concern belongs; the crates that also define the markers today are
+/// in the baseline and are the shadows the consolidation has to remove.
+pub const CONCERNS: &[Concern] = &[
+    Concern {
+        name: "provider wire formats",
+        owner: "phoenix-provider-types",
+        markers: &[
+            "format_messages",
+            "format_tools",
+            "convert_messages",
+            "convert_tools",
+        ],
+    },
+    Concern {
+        name: "agent wire vocabulary",
+        owner: "phoenix-agent-types",
+        markers: &[
+            "ThinkingLevel",
+            "StopReason",
+            "AssistantContent",
+            "ToolResultMessage",
+            "ProviderResponse",
+        ],
+    },
+    Concern {
+        name: "terminal theme",
+        owner: "phoenix-tui",
+        markers: &[
+            "UiTheme",
+            "ThemeId",
+            "ThemeMode",
+            "adapt_color_for_theme",
+            // The other terminal stack names its theme differently; both spellings
+            // mark the same concern.
+            "ThemeColor",
+            "ThemeBg",
+        ],
+    },
+    Concern {
+        name: "browser control",
+        owner: "phoenix-browser",
+        markers: &["BrowserConfig", "MAX_SCREENSHOT_BYTES", "PageInfo"],
+    },
+    Concern {
+        name: "html to text",
+        owner: "phoenix-web",
+        markers: &["html_to_text", "html_to_markdown"],
+    },
+    Concern {
+        name: "web search",
+        owner: "phoenix-web",
+        markers: &["SearchProvider", "SearchEngine", "SearchBackend"],
+    },
+    Concern {
+        name: "embedding trait",
+        owner: "phoenix-models",
+        markers: &["Embedder"],
+    },
+    Concern {
+        name: "deterministic embedder",
+        owner: "phoenix-storage-surrealdb",
+        markers: &["HashingEmbedding", "HashingEmbedder"],
+    },
+    Concern {
+        name: "rank fusion",
+        owner: "phoenix-memory",
+        markers: &["RRF_K", "rrf_fuse", "rrf_score", "reciprocal_rank_fusion"],
+    },
+    Concern {
+        name: "conversation compaction",
+        owner: "phoenix-agent",
+        markers: &["prune_tool_results", "deterministic_summary"],
+    },
+];
+
+/// The recorded G7 baseline: the files that define each concern's markers today.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ConcernBaseline {
+    /// The owning files per concern, grouped by the crate that owns them.
+    #[serde(default)]
+    pub owners: BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+}
+
+/// A concern whose owner changed in a way the baseline does not record.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ConcernViolation {
+    /// The concern's name.
+    pub concern: String,
+    /// The crate that now owns one of the concern's markers.
+    pub crate_name: String,
+    /// Why the baseline does not accept it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for ConcernViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the concern `{}` now has {} `{}`",
+            self.concern, self.reason, self.crate_name
+        )
+    }
+}
+
+/// The pattern that finds a marker in a source file.
+fn marker_pattern(marker: &str) -> Regex {
+    Regex::new(&format!(
+        r"\b(?:pub(?:\([^)]*\))?\s+)?(?:default\s+)?(?:async\s+)?(?:unsafe\s+)?(?:fn|struct|enum|trait|type|union|const)\s+{}\b",
+        regex::escape(marker)
+    ))
+    .expect("a marker pattern compiles")
+}
+
+/// The files that define each concern's markers, grouped by the owning crate.
+///
+/// The file is the unit, not the crate: a concern duplicated *inside* one crate
+/// — two CDP clients in `phoenix-browser`, two HTML→text converters in
+/// `phoenix-web` — is the same duplication as one spread across two crates,
+/// and a crate-level count would hide it.
+pub fn concern_owners(
+    root: &Path,
+    members: &[Member],
+) -> BTreeMap<String, BTreeMap<String, BTreeSet<String>>> {
+    let mut owners: BTreeMap<String, BTreeMap<String, BTreeSet<String>>> = BTreeMap::new();
+    for concern in CONCERNS {
+        let patterns = concern
+            .markers
+            .iter()
+            .map(|marker| marker_pattern(marker))
+            .collect::<Vec<_>>();
+        let mut found: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for member in members {
+            let member_root = root.join(&member.member_path);
+            for entry in walkdir::WalkDir::new(&member_root)
+                .into_iter()
+                .filter_map(Result::ok)
+            {
+                let path = entry.path();
+                if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+                    continue;
+                }
+                if path
+                    .components()
+                    .any(|component| component.as_os_str() == "target")
+                {
+                    continue;
+                }
+                let Ok(contents) = std::fs::read_to_string(path) else {
+                    continue;
+                };
+                if !patterns.iter().any(|pattern| pattern.is_match(&contents)) {
+                    continue;
+                }
+                let relative = path
+                    .strip_prefix(&member_root)
+                    .unwrap_or(path)
+                    .to_string_lossy()
+                    .replace('\\', "/");
+                found
+                    .entry(member.package.clone())
+                    .or_default()
+                    .insert(relative);
+            }
+        }
+        owners.insert(concern.name.to_string(), found);
+    }
+    owners
+}
+
+/// The G7 violations: an owner the baseline does not record, or a concern that lost its owner.
+///
+/// A crate that starts owning a concern is a new shadow. A crate that starts
+/// owning it in a *second file* is the same concern duplicated inside one crate.
+/// A concern whose canonical owner no longer owns it is a concern that lost its
+/// home — the failure mode a consolidation is most likely to cause.
+pub fn concern_findings(
+    baseline: &ConcernBaseline,
+    current: &BTreeMap<String, BTreeMap<String, BTreeSet<String>>>,
+) -> Vec<ConcernViolation> {
+    let mut found = Vec::new();
+    for concern in CONCERNS {
+        let crates = current.get(concern.name).cloned().unwrap_or_default();
+        let recorded = baseline.owners.get(concern.name);
+        for (crate_name, files) in &crates {
+            let known_files = recorded
+                .and_then(|owners| owners.get(crate_name))
+                .cloned()
+                .unwrap_or_default();
+            if known_files.is_empty() {
+                found.push(ConcernViolation {
+                    concern: concern.name.to_string(),
+                    crate_name: crate_name.clone(),
+                    reason: "a second owner".to_string(),
+                });
+                continue;
+            }
+            for file in files {
+                if !known_files.contains(file) {
+                    found.push(ConcernViolation {
+                        concern: concern.name.to_string(),
+                        crate_name: crate_name.clone(),
+                        reason: format!("a second copy in {file}"),
+                    });
+                }
+            }
+        }
+        if !crates.contains_key(concern.owner) {
+            found.push(ConcernViolation {
+                concern: concern.name.to_string(),
+                crate_name: concern.owner.to_string(),
+                reason: "no longer owns".to_string(),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
+// ---------------------------------------------------------------------------
+// G8 — no new unreachable crates
+// ---------------------------------------------------------------------------
+
+/// The recorded G8 baseline: the members nothing depends on.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreachableCrateBaseline {
+    /// The crates with no in-workspace consumer.
+    #[serde(default)]
+    pub crates: BTreeSet<String>,
+}
+
+/// A crate that has no consumer and the baseline does not record.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnreachableCrateViolation {
+    /// The crate nothing depends on.
+    pub crate_name: String,
+}
+
+impl std::fmt::Display for UnreachableCrateViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the crate `{}` has no consumer; wire it up or delete it",
+            self.crate_name
+        )
+    }
+}
+
+/// The members that no other member depends on.
+///
+/// The check is deliberately static and conservative: a crate that only another
+/// unreachable crate depends on still counts as reachable, because the plugin
+/// host loads a plugin by identity rather than by dependency.
+pub fn unreachable_crates(members: &[Member]) -> BTreeSet<String> {
+    let mut depended_on: BTreeSet<String> = BTreeSet::new();
+    for member in members {
+        for (_, key, spec) in member.manifest.all_dependencies() {
+            let name = spec.package_name(&key);
+            if name.starts_with("phoenix-") {
+                depended_on.insert(name);
+            }
+        }
+    }
+    members
+        .iter()
+        .filter(|member| !depended_on.contains(&member.package))
+        .map(|member| member.package.clone())
+        .collect()
+}
+
+/// The G8 violations: an unreachable crate the baseline does not record.
+pub fn unreachable_crate_findings(
+    baseline: &UnreachableCrateBaseline,
+    current: &BTreeSet<String>,
+) -> Vec<UnreachableCrateViolation> {
+    let mut found = Vec::new();
+    for crate_name in current {
+        if !baseline.crates.contains(crate_name) {
+            found.push(UnreachableCrateViolation {
+                crate_name: crate_name.clone(),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
+/// A crate that is built but mounted by nobody, and why that is acceptable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnwiredDeclaration {
+    /// The crate's package name.
+    pub name: String,
+    /// Whether it holds a feature nobody else has, or a copy.
+    pub reason: String,
+    /// The explanation a reviewer reads.
+    pub detail: String,
+}
+
+/// The manifest that declares the unwired crates.
+pub const UNWIRED_MANIFEST: &str = "unwired-crates.toml";
+
+/// Read the declarations of the unwired crates.
+///
+/// A crate without a consumer is not dead code waiting to be swept up: it is a
+/// feature that was written and never wired in. Deleting one loses that work, so
+/// the list is explicit, with a reason, and a reviewer can read it.
+pub fn declared_unwired(manifest_path: &Path) -> Result<Vec<UnwiredDeclaration>, GateError> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        crates: Vec<RawCrate>,
+    }
+    #[derive(Deserialize)]
+    struct RawCrate {
+        name: String,
+        #[serde(default)]
+        reason: String,
+        #[serde(default)]
+        detail: String,
+    }
+    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
+        GateError::Io(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    let raw: Raw = toml::from_str(&contents).map_err(|error| {
+        GateError::Parse(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    Ok(raw
+        .crates
+        .into_iter()
+        .map(|entry| UnwiredDeclaration {
+            name: entry.name,
+            reason: entry.reason,
+            detail: entry.detail,
+        })
+        .collect())
+}
+
+/// The G8 findings: an unreachable crate nobody declared.
+pub fn undeclared_unwired_findings(
+    current: &BTreeSet<String>,
+    declared: &[UnwiredDeclaration],
+) -> Vec<UnreachableCrateViolation> {
+    let mut found = Vec::new();
+    for crate_name in current {
+        if !declared
+            .iter()
+            .any(|entry| &entry.name == crate_name)
+        {
+            found.push(UnreachableCrateViolation {
+                crate_name: crate_name.clone(),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
+// ---------------------------------------------------------------------------
+// G9 — every compat shim resolves
+// ---------------------------------------------------------------------------
+
+/// A compat shim and the module it re-exports.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ShimTarget {
+    /// The shim's package name.
+    pub shim: String,
+    /// The crate the shim re-exports.
+    pub target_crate: String,
+    /// The module the shim re-exports.
+    pub module: Option<String>,
+}
+
+/// A compat shim whose re-export no longer resolves.
+///
+/// A shim is a name that keeps old code compiling. If the module behind it is
+/// gone, the name resolves to nothing and the shim is a lie — so this is an
+/// absolute check, not a ratchet: a shim that does not resolve is wrong at once,
+/// whether it appeared today or a year ago.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct UnresolvedShim {
+    /// The shim's package name.
+    pub shim: String,
+    /// The crate and module it pointed at.
+    pub target: String,
+}
+
+impl std::fmt::Display for UnresolvedShim {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the compat shim `{}` re-exports `{}`, which is not there",
+            self.shim, self.target
+        )
+    }
+}
+
+/// The re-export every compat shim publishes.
+pub fn compat_shim_targets(
+    repo_root: &Path,
+    members: &[Member],
+) -> Vec<ShimTarget> {
+    let compat = repo_root.join("crates").join("compat");
+    let mut targets = Vec::new();
+    for entry in walkdir::WalkDir::new(&compat)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        let manifest = entry.path().join("Cargo.toml");
+        let lib = entry.path().join("src").join("lib.rs");
+        if !manifest.is_file() || !lib.is_file() {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(&lib) else {
+            continue;
+        };
+        let Some(name) = member_package_name(&manifest) else {
+            continue;
+        };
+        for found in Regex::new(r"pub\s+use\s+([a-z0-9_]+)(?:::([a-z0-9_]+))?\s*::\*;")
+            .expect("the shim pattern compiles")
+            .captures_iter(&contents)
+        {
+            targets.push(ShimTarget {
+                shim: name.clone(),
+                target_crate: found.get(1).map(|value| value.as_str().to_string()).unwrap_or_default(),
+                module: found.get(2).map(|value| value.as_str().to_string()),
+            });
+        }
+    }
+    let _ = members;
+    targets.sort();
+    targets
+}
+
+/// The package name a manifest declares.
+fn member_package_name(manifest: &Path) -> Option<String> {
+    let contents = std::fs::read_to_string(manifest).ok()?;
+    Regex::new(r#"(?m)^name\s*=\s*"([^"]+)""#)
+        .ok()?
+        .captures(&contents)
+        .and_then(|found| found.get(1).map(|value| value.as_str().to_string()))
+}
+
+/// The G9 findings: shims whose re-export is gone.
+pub fn unresolved_shim_findings(
+    repo_root: &Path,
+    members: &[Member],
+) -> Vec<UnresolvedShim> {
+    let mut found = Vec::new();
+    for target in compat_shim_targets(repo_root, members) {
+        let Some(member) = members
+            .iter()
+            .find(|member| member.package == target.target_crate)
+        else {
+            // The shim re-exports something outside the workspace; that is not a
+            // crate this gate owns.
+            continue;
+        };
+        let root = repo_root.join(&member.member_path).join("src");
+        let Some(module) = target.module.as_deref() else {
+            // The whole crate is re-exported; the crate itself is the check.
+            if !root.join("lib.rs").is_file() {
+                found.push(UnresolvedShim {
+                    shim: target.shim.clone(),
+                    target: target.target_crate.clone(),
+                });
+            }
+            continue;
+        };
+        let as_file = root.join(format!("{module}.rs"));
+        let as_dir = root.join(module).join("mod.rs");
+        if as_file.is_file() || as_dir.is_file() {
+            continue;
+        }
+        // The module may be declared inline in the crate root.
+        let Ok(root_contents) = std::fs::read_to_string(root.join("lib.rs")) else {
+            found.push(UnresolvedShim {
+                shim: target.shim.clone(),
+                target: format!("{}::{}", target.target_crate, module),
+            });
+            continue;
+        };
+        let declared = Regex::new(&format!(
+            r"(?m)^\s*pub\s+mod\s+{module}\b"
+        ))
+        .expect("a module pattern compiles")
+        .is_match(&root_contents);
+        if !declared {
+            found.push(UnresolvedShim {
+                shim: target.shim.clone(),
+                target: format!("{}::{}", target.target_crate, module),
+            });
+        }
+    }
+    found.sort();
+    found
 }
 
 #[cfg(test)]

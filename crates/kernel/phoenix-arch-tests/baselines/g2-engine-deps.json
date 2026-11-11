@@ -3,7 +3,6 @@
     "phoenix-agent",
     "phoenix-api",
     "phoenix-artifact",
-    "phoenix-attachment-store",
     "phoenix-bot",
     "phoenix-channels",
     "phoenix-checkpoint",

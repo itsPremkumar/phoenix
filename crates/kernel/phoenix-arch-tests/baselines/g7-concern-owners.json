@@ -1,0 +1,99 @@
+{
+  "owners": {
+    "agent wire vocabulary": {
+      "phoenix-acp": [
+        "src/protocol.rs"
+      ],
+      "phoenix-agent-runtime": [
+        "src/stream.rs",
+        "src/types.rs"
+      ],
+      "phoenix-agent-types": [
+        "src/ai/mod.rs"
+      ],
+      "phoenix-provider-types": [
+        "src/formats/google.rs"
+      ]
+    },
+    "browser control": {
+      "phoenix-browser": [
+        "src/browser.rs",
+        "src/lib.rs"
+      ]
+    },
+    "conversation compaction": {
+      "phoenix-agent": [
+        "src/compaction.rs"
+      ]
+    },
+    "deterministic embedder": {
+      "phoenix-graph-engine": [
+        "src/embed.rs"
+      ],
+      "phoenix-memory": [
+        "src/retrieval/retrieval.rs"
+      ],
+      "phoenix-storage-surrealdb": [
+        "src/support/hashing_embedding.rs"
+      ]
+    },
+    "embedding trait": {
+      "phoenix-models": [
+        "src/embeddings.rs"
+      ]
+    },
+    "html to text": {
+      "phoenix-web": [
+        "src/extract.rs",
+        "src/web_extract.rs"
+      ]
+    },
+    "provider wire formats": {
+      "phoenix-agent-ai": [
+        "src/providers/anthropic/convert.rs",
+        "src/providers/bedrock/convert.rs",
+        "src/providers/google_shared.rs",
+        "src/providers/openai_completions/convert.rs"
+      ],
+      "phoenix-agent-sdk": [
+        "src/bindings.rs"
+      ],
+      "phoenix-provider-types": [
+        "src/formats/anthropic.rs",
+        "src/formats/databricks.rs",
+        "src/formats/google.rs",
+        "src/formats/openai.rs",
+        "src/formats/snowflake.rs"
+      ]
+    },
+    "rank fusion": {
+      "phoenix-graph-engine": [
+        "src/hybrid_rag.rs",
+        "src/search.rs"
+      ],
+      "phoenix-memory": [
+        "src/letta/search.rs",
+        "src/retrieval/retrieval.rs"
+      ],
+      "phoenix-storage-surrealdb": [
+        "src/records/memory_search.rs"
+      ]
+    },
+    "terminal theme": {
+      "phoenix-agent-terminal-ui": [
+        "src/theme.rs"
+      ],
+      "phoenix-tui": [
+        "src/palette/ids.rs",
+        "src/palette/themes.rs",
+        "src/style/theme_mode.rs"
+      ]
+    },
+    "web search": {
+      "phoenix-web": [
+        "src/search/mod.rs",
+        "src/web_search.rs"
+      ]
+    }
+  }
+}

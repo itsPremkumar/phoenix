@@ -1,5 +1,7 @@
 # Build output
 /target/
+# The writable TEMP the tests use on this machine
+/.tmp/
 /dist/
 /apps/frontend/dist/
 /apps/frontend/node_modules/

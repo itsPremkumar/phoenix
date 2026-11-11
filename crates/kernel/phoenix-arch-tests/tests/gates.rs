@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use phoenix_arch_tests::gates::{
-    self, CompatCountBaseline, EngineDepBaseline, SurrealFilesBaseline, SurrealVersionsBaseline,
-    UnusedDepsBaseline,
+    self, CompatCountBaseline, ConcernBaseline, EngineDepBaseline, SurrealFilesBaseline,
+    SurrealVersionsBaseline, UnreachableCrateBaseline, UnusedDepsBaseline,
 };
 use phoenix_arch_tests::repo_root;
 
@@ -95,5 +95,78 @@ fn g6_compat_shim_count_only_shrinks() {
     assert!(
         finding.is_none(),
         "the compat shim count grew: {finding:?} — shims are burned down, not added"
+    );
+}
+
+#[test]
+fn g7_no_concern_gains_a_second_owner() {
+    let baseline: ConcernBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g7-concern-owners.json"))
+            .expect("the G7 baseline is committed"),
+    )
+    .expect("the G7 baseline parses");
+    let current = gates::concern_owners(&repo_root(), &members());
+    let findings = gates::concern_findings(&baseline, &current);
+    assert!(
+        findings.is_empty(),
+        "a concern gained a second owner, or lost the one it had: {findings:?}"
+    );
+}
+
+#[test]
+fn g8_no_new_unreachable_crates() {
+    let baseline: UnreachableCrateBaseline = serde_json::from_str(
+        &std::fs::read_to_string(gates::baselines_dir().join("g8-unreachable-crates.json"))
+            .expect("the G8 baseline is committed"),
+    )
+    .expect("the G8 baseline parses");
+    let current = gates::unreachable_crates(&members());
+    let findings = gates::unreachable_crate_findings(&baseline, &current);
+    assert!(
+        findings.is_empty(),
+        "new crates nothing depends on: {findings:?}"
+    );
+}
+
+#[test]
+fn g8_every_unwired_crate_is_declared_with_a_reason() {
+    // A crate without a consumer is a feature that was written and never wired
+    // in. Deleting one loses that work, so every one of them is declared, with a
+    // reason, in a manifest a reviewer can read.
+    let manifest = repo_root()
+        .join("crates")
+        .join("kernel")
+        .join("phoenix-arch-tests")
+        .join(gates::UNWIRED_MANIFEST);
+    let declared = gates::declared_unwired(&manifest).expect("the unwired manifest parses");
+    let current = gates::unreachable_crates(&members());
+    let findings = gates::undeclared_unwired_findings(&current, &declared);
+    assert!(
+        findings.is_empty(),
+        "a crate nothing mounts is not declared in the manifest: {findings:?}"
+    );
+    for entry in &declared {
+        assert!(
+            !entry.reason.trim().is_empty(),
+            "the declaration for `{}` has no reason",
+            entry.name
+        );
+        assert!(
+            !entry.detail.trim().is_empty(),
+            "the declaration for `{}` has no explanation",
+            entry.name
+        );
+    }
+}
+
+#[test]
+fn g9_every_compat_shim_resolves() {
+    // A shim is a name that keeps old code compiling. If the module behind it is
+    // gone, the name resolves to nothing — so this check is absolute, not a
+    // ratchet: a shim that does not resolve is wrong the moment it appears.
+    let findings = gates::unresolved_shim_findings(&repo_root(), &members());
+    assert!(
+        findings.is_empty(),
+        "a compat shim points at a module that is not there: {findings:?}"
     );
 }

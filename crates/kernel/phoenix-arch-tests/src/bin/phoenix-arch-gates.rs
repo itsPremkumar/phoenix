@@ -10,8 +10,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::process::ExitCode;
 
 use phoenix_arch_tests::gates::{
-    self, CompatCountBaseline, EngineDepBaseline, SurrealFilesBaseline, SurrealVersionsBaseline,
-    UnusedDepsBaseline,
+    self, CompatCountBaseline, ConcernBaseline, EngineDepBaseline, SurrealFilesBaseline,
+    SurrealVersionsBaseline, UnreachableCrateBaseline, UnusedDepsBaseline,
 };
 use phoenix_arch_tests::repo_root;
 
@@ -141,6 +141,29 @@ fn update_baselines(
     }
     println!("  G6: {count} compat shims");
 
+    let owners = gates::concern_owners(root, members);
+    let baseline = ConcernBaseline { owners };
+    if !write_baseline(&baselines.join("g7-concern-owners.json"), &baseline) {
+        return ExitCode::from(2);
+    }
+    println!(
+        "  G7: {} concern(s), {} owning file(s) in total",
+        baseline.owners.len(),
+        baseline
+            .owners
+            .values()
+            .map(|crates| crates.values().map(BTreeSet::len).sum::<usize>())
+            .sum::<usize>()
+    );
+
+    let unreachable = gates::unreachable_crates(members);
+    let baseline = UnreachableCrateBaseline {
+        crates: unreachable.clone(),
+    };
+    if !write_baseline(&baselines.join("g8-unreachable-crates.json"), &baseline) {
+        return ExitCode::from(2);
+    }
+    println!("  G8: {} crate(s) have no consumer", unreachable.len());
     ExitCode::SUCCESS
 }
 
@@ -203,9 +226,45 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
+    let owners = gates::concern_owners(root, members);
+    let Ok(baseline) =
+        load_baseline::<ConcernBaseline>(&baselines.join("g7-concern-owners.json"), "G7")
+    else {
+        return ExitCode::from(2);
+    };
+    for finding in gates::concern_findings(&baseline, &owners) {
+        violations.push(finding.to_string());
+    }
+
+    let unreachable = gates::unreachable_crates(members);
+    let Ok(baseline) = load_baseline::<UnreachableCrateBaseline>(
+        &baselines.join("g8-unreachable-crates.json"),
+        "G8",
+    ) else {
+        return ExitCode::from(2);
+    };
+    for finding in gates::unreachable_crate_findings(&baseline, &unreachable) {
+        violations.push(finding.to_string());
+    }
+    // Every crate without a consumer has to be declared, with a reason. A crate
+    // that nothing mounts is a feature that was written and never wired in;
+    // deleting it loses that work, so the list is explicit.
+    let manifest = root.join("crates").join("kernel").join("phoenix-arch-tests");
+    match gates::declared_unwired(&manifest.join(gates::UNWIRED_MANIFEST)) {
+        Ok(declared) => {
+            for finding in gates::undeclared_unwired_findings(&unreachable, &declared) {
+                violations.push(finding.to_string());
+            }
+        }
+        Err(error) => {
+            eprintln!("could not read the unwired-crate manifest: {error}");
+            return ExitCode::from(2);
+        }
+    }
+
     if violations.is_empty() {
         println!(
-            "architecture gates G2-G6 green: no new violations across {} workspace members",
+            "architecture gates G2-G8 green: no new violations across {} workspace members",
             members.len()
         );
         return ExitCode::SUCCESS;

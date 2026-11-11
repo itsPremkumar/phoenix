@@ -7687,13 +7687,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-agent-graph-store"
-version = "0.1.0"
-dependencies = [
- "phoenix-graph-engine",
-]
-
-[[package]]
 name = "phoenix-agent-runtime"
 version = "0.1.0"
 dependencies = [
@@ -7779,13 +7772,6 @@ dependencies = [
  "socket2",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "phoenix-ansi-escape"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
 ]
 
 [[package]]
@@ -7899,20 +7885,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-async-utils"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
-name = "phoenix-attachment-store"
-version = "0.1.0"
-dependencies = [
- "phoenix-storage-surrealdb",
-]
-
-[[package]]
 name = "phoenix-automations"
 version = "0.1.0"
 dependencies = [
@@ -7989,17 +7961,6 @@ dependencies = [
  "uuid",
  "zip 2.6.1",
 ]
-
-[[package]]
-name = "phoenix-build-info"
-version = "0.1.0"
-dependencies = [
- "phoenix-runtime",
-]
-
-[[package]]
-name = "phoenix-bwrap"
-version = "0.1.0"
 
 [[package]]
 name = "phoenix-channels"
@@ -8136,13 +8097,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "phoenix-codegraph"
-version = "0.1.0"
-dependencies = [
- "phoenix-graph-engine",
 ]
 
 [[package]]
@@ -8930,13 +8884,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-install-context"
-version = "0.1.0"
-dependencies = [
- "phoenix-runtime",
-]
-
-[[package]]
 name = "phoenix-jobs"
 version = "0.1.0"
 dependencies = [
@@ -9002,13 +8949,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-keyring-store"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -9116,20 +9056,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-mcp-guidance"
-version = "0.1.0"
-dependencies = [
- "phoenix-mcp",
-]
-
-[[package]]
-name = "phoenix-mcp-servers"
-version = "0.1.0"
-dependencies = [
- "phoenix-mcp",
-]
-
-[[package]]
 name = "phoenix-memory"
 version = "0.1.0"
 dependencies = [
@@ -9189,13 +9115,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-model-catalog"
-version = "0.1.0"
-dependencies = [
- "phoenix-models",
 ]
 
 [[package]]
@@ -9357,13 +9276,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-palette"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
 name = "phoenix-persistence"
 version = "0.1.0"
 dependencies = [
@@ -9441,13 +9353,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-process-hardening"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -9540,13 +9445,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-rag"
-version = "0.1.0"
-dependencies = [
- "phoenix-graph-engine",
-]
-
-[[package]]
 name = "phoenix-recipes"
 version = "0.1.0"
 dependencies = [
@@ -9599,13 +9497,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-roaming"
-version = "0.1.0"
-dependencies = [
- "phoenix-runtime",
 ]
 
 [[package]]
@@ -9821,13 +9712,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-skill-evolution"
-version = "0.1.0"
-dependencies = [
- "phoenix-evolution",
-]
-
-[[package]]
 name = "phoenix-skills"
 version = "0.1.0"
 dependencies = [
@@ -10011,13 +9895,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-swarms"
-version = "0.1.0"
-dependencies = [
- "phoenix-swarm",
-]
-
-[[package]]
 name = "phoenix-tcp-tunnel"
 version = "0.1.0"
 dependencies = [
@@ -10034,27 +9911,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "url",
-]
-
-[[package]]
-name = "phoenix-terminal-detection"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-terminal-tool-display"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-terminal-workspace"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
 ]
 
 [[package]]
@@ -10167,20 +10023,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-tui-permissions"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-tui-render"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
 name = "phoenix-tui-session"
 version = "0.1.0"
 dependencies = [
@@ -10190,34 +10032,6 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "phoenix-tui-session-picker"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-tui-style"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-tui-usage-overlay"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
-]
-
-[[package]]
-name = "phoenix-tui-visual-debug"
-version = "0.1.0"
-dependencies = [
- "phoenix-tui",
 ]
 
 [[package]]
@@ -10231,13 +10045,6 @@ dependencies = [
  "tokio",
  "tracing",
  "windows-sys 0.61.2",
-]
-
-[[package]]
-name = "phoenix-update-core"
-version = "0.1.0"
-dependencies = [
- "phoenix-runtime",
 ]
 
 [[package]]

@@ -71,38 +71,50 @@ permanent.*
 
 **Gate:** `cargo test -p phoenix-arch-tests`; the harness reads one more row.
 
-## Phase 1 — Burn the dead names
+## Phase 1 — Burn the dead names, and record what is merely unwired
 
-*The lowest-risk phase and the biggest immediate clarity: 50 crates and 593
-files that nothing loads.*
+*The lowest-risk phase: the names and the files that carry nothing.*
 
-1. Delete the **28 compat shims with no consumer**, and lower the G6 baseline
-   to match.
-2. For the **21 shims that still have consumers**: move the shim's own `tests/`
-   and `examples/` into the canonical crate first. Today `phoenix-model-catalog`
-   holds 1,163 lines of tests and `phoenix-tui-render` holds 898 — testing the
-   *shim* while the canonical crate has no test directory at all. The tests
-   move, then the consumers move onto the canonical crate, then the shim goes.
-3. Delete the **50 dead crates** (no Cargo consumer, absent from the live
-   122-plugin inventory). For each, first confirm with the plan's own evidence
-   that nothing loads it by id: `phoenix-lsp`, `phoenix-jobs`, `phoenix-guard`,
-   `phoenix-agent-runtime`, `phoenix-agent-engine`, `phoenix-agent-telemetry`,
-   `phoenix-agent-sdk`, `phoenix-rig-agent`, `phoenix-context-management`,
-   `phoenix-json-repair`, `phoenix-agent-terminal-ui`, `phoenix-http-client`,
-   `phoenix-session-query/insight/projection`, `phoenix-message-history`, and
-   the rest.
-4. Deal with the **222 uncompiled files** in `phoenix-memory/advanced-source/`:
-   either wire them in or delete them. Uncompiled source is a trap — it looks
-   like an implementation and is not one.
-5. Fold the two genuine file duplicates: `shell_scan.rs` (identical in
-   `phoenix-brain-agent` and `phoenix-command-analysis`) and the Tauri schema
-   pair.
+**What the audit changed.** The plan originally proposed deleting the 50 crates
+that nothing loads. A per-crate audit of their public symbols against the whole
+tree showed that is **wrong for 44 of them**. Most are not duplicates: they hold
+features no other crate has.
 
-**Gate:** G6 and G8 baselines drop; `cargo build` is green; the harness is
-unchanged at 69 probes, 0 failed.
+| | Crates | Public symbols | Symbols found nowhere else |
+| --- | --- | --- | --- |
+| Genuine copies | 4 | 84 | 6 |
+| Unwired features | 42 | ~5,900 | ~4,700 |
 
-**Risk:** low. The blast radius is the workspace manifest and the consumers of
-21 shims.
+`phoenix-lsp` is 21 symbols of language-server support, 13 of them unique.
+`phoenix-agent-terminal-ui` is a whole second terminal UI, 1,871 symbols, 1,738
+of them unique. Deleting them would not remove duplication; it would remove
+work. So Phase 1 does what the measurement supports:
+
+1. **Delete the 28 compat shims with no consumer.** Each one is a single
+   `pub use …::*;` line, so its public surface *is* the canonical module's
+   public surface. Verified mechanically: 27 re-export a module that is still in
+   the tree, and the 28th (`phoenix-bwrap`) had no code at all — the `bwrap`
+   binary it named is still built by `phoenix-security`.
+2. **Move the tests that belong to the canonical crate.** `phoenix-model-catalog`
+   carried 1,163 lines of catalogue tests and `phoenix-tui-render` carried 898
+   lines of examples and tests, while the canonical crates had no `tests/`
+   directory at all. The tests move first; the shim goes second.
+3. **Delete the 225 uncompiled source files** in `phoenix-memory/advanced-source/`.
+   They were in neither `Cargo.toml` nor `lib.rs`, so they were never built — and
+   one of them was a fourth copy of the rank-fusion code.
+4. **Flip the 21 remaining shims' consumers onto the canonical crate and delete
+   the shim.** G9 proves each one resolves, so this is mechanical.
+5. **Record the unwired crates instead of deleting them.**
+   `crates/kernel/phoenix-arch-tests/unwired-crates.toml` lists every crate that
+   nothing mounts, with the reason and an explanation. G8 checks that the list
+   covers them all, so a new unwired crate fails the gate until someone says why
+   it is acceptable. The knowledge is kept; the hole is named.
+
+**Gate:** G6 drops from 49 to 0, G8's declared list is complete, the workspace
+builds, and the harness is unchanged at 69 probes, 0 failed.
+
+**Risk:** low. Every deletion is a re-export or an uncompiled file, and each one
+is checked against the tree before it goes.
 
 ## Phase 2 — One provider stack
 

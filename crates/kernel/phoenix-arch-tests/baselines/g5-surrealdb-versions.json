@@ -3,6 +3,7 @@
     "=4.0.0": [
       "phoenix-api",
       "phoenix-cli",
+      "phoenix-evolution",
       "phoenix-graph-engine",
       "phoenix-memory",
       "phoenix-rig-agent",

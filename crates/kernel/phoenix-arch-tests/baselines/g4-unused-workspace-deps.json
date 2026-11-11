@@ -13,10 +13,8 @@
     "phoenix-agent-eye": [
       "phoenix-core"
     ],
-    "phoenix-agent-graph-store": [],
     "phoenix-agent-sdk": [],
     "phoenix-agent-terminal-ui": [],
-    "phoenix-ansi-escape": [],
     "phoenix-api": [
       "phoenix-a2a",
       "phoenix-browser",
@@ -25,8 +23,6 @@
       "phoenix-swarm"
     ],
     "phoenix-artifact": [],
-    "phoenix-async-utils": [],
-    "phoenix-attachment-store": [],
     "phoenix-automations": [],
     "phoenix-bash": [
       "phoenix-core"
@@ -34,17 +30,16 @@
     "phoenix-bot": [],
     "phoenix-brain": [],
     "phoenix-browser": [],
-    "phoenix-build-info": [],
     "phoenix-channels": [],
     "phoenix-checkpoint": [],
     "phoenix-cli": [
+      "phoenix-company-workspace",
       "phoenix-cron",
       "phoenix-durable-core",
       "phoenix-durable-storage",
       "phoenix-hooks"
     ],
     "phoenix-code-mode": [],
-    "phoenix-codegraph": [],
     "phoenix-codeintel": [],
     "phoenix-company": [],
     "phoenix-company-workspace": [],
@@ -100,11 +95,9 @@
     "phoenix-host-composition": [],
     "phoenix-http-client": [],
     "phoenix-identity": [],
-    "phoenix-install-context": [],
     "phoenix-jobs": [],
     "phoenix-journal": [],
     "phoenix-kanban": [],
-    "phoenix-keyring-store": [],
     "phoenix-learning": [
       "phoenix-config",
       "phoenix-core"
@@ -112,11 +105,8 @@
     "phoenix-letta": [],
     "phoenix-lsp": [],
     "phoenix-mcp": [],
-    "phoenix-mcp-guidance": [],
-    "phoenix-mcp-servers": [],
     "phoenix-memory": [],
     "phoenix-messages": [],
-    "phoenix-model-catalog": [],
     "phoenix-models": [],
     "phoenix-multimodal": [],
     "phoenix-observability": [],
@@ -126,7 +116,6 @@
     "phoenix-orchestrator": [
       "phoenix-runtime"
     ],
-    "phoenix-palette": [],
     "phoenix-persistence": [],
     "phoenix-pipeline": [],
     "phoenix-plugin-sdk": [],
@@ -134,20 +123,17 @@
     "phoenix-proactive": [
       "phoenix-config"
     ],
-    "phoenix-process-hardening": [],
     "phoenix-projects": [],
     "phoenix-providers": [],
     "phoenix-python": [
       "phoenix-core"
     ],
     "phoenix-questions": [],
-    "phoenix-rag": [],
     "phoenix-recipes": [
       "phoenix-core"
     ],
     "phoenix-research": [],
     "phoenix-rig-agent": [],
-    "phoenix-roaming": [],
     "phoenix-runtime": [
       "phoenix-config",
       "phoenix-core",
@@ -164,7 +150,6 @@
     "phoenix-session-projection": [],
     "phoenix-session-query": [],
     "phoenix-settings": [],
-    "phoenix-skill-evolution": [],
     "phoenix-skills": [
       "phoenix-core"
     ],
@@ -178,10 +163,6 @@
       "phoenix-config",
       "phoenix-trust"
     ],
-    "phoenix-swarms": [],
-    "phoenix-terminal-detection": [],
-    "phoenix-terminal-tool-display": [],
-    "phoenix-terminal-workspace": [],
     "phoenix-todo": [],
     "phoenix-tools": [
       "phoenix-config",
@@ -189,14 +170,7 @@
     ],
     "phoenix-trust": [],
     "phoenix-tui": [],
-    "phoenix-tui-permissions": [],
-    "phoenix-tui-render": [],
     "phoenix-tui-session": [],
-    "phoenix-tui-session-picker": [],
-    "phoenix-tui-style": [],
-    "phoenix-tui-usage-overlay": [],
-    "phoenix-tui-visual-debug": [],
-    "phoenix-update-core": [],
     "phoenix-utils": [
       "phoenix-core"
     ],
