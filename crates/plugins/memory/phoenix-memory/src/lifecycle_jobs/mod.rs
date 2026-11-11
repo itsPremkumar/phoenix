@@ -378,10 +378,7 @@ pub(crate) fn clamp01(value: f64) -> f64 {
 
 /// Truncate to at most `max_chars` characters on a char boundary.
 pub(crate) fn truncate_chars(text: &str, max_chars: usize) -> String {
-    if text.chars().count() <= max_chars {
-        return text.to_string();
-    }
-    text.chars().take(max_chars).collect()
+    phoenix_utils::text::truncate_chars_plain(text, max_chars)
 }
 
 /// The line feed as a string, built without escape sequences (this

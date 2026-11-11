@@ -178,6 +178,7 @@ depends_on = [
 
 [crates.phoenix-evals]
 depends_on = [
+    "phoenix-agent-types",
     "phoenix-core",
     "phoenix-storage-surrealdb",
 ]
@@ -263,6 +264,7 @@ depends_on = [
     "phoenix-core",
     "phoenix-models",
     "phoenix-storage-surrealdb",
+    "phoenix-utils",
 ]
 
 [crates.phoenix-models]
@@ -271,6 +273,7 @@ depends_on = [
     "phoenix-core",
     "phoenix-observability",
     "phoenix-security",
+    "phoenix-utils",
 ]
 
 [crates.phoenix-observability]
@@ -290,6 +293,7 @@ depends_on = [
     "phoenix-models",
     "phoenix-runtime",
     "phoenix-storage-surrealdb",
+    "phoenix-utils",
 ]
 
 [crates.phoenix-pipeline]

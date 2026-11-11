@@ -317,11 +317,7 @@ pub fn validate_char_budget(text: &str, max_chars: usize, field: &str) -> Result
 /// Truncate to at most `max` characters on a char boundary, appending an
 /// ellipsis when the text was cut.
 pub fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max).collect();
-    format!("{cut}…")
+    phoenix_utils::text::truncate_chars_ellipsis(text, max)
 }
 
 /// Render the bounded text preview of a trigger from its structured payload:

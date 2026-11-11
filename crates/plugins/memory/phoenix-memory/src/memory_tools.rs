@@ -134,11 +134,7 @@ pub fn clamp_limit(limit: Option<usize>, default: usize, max: usize) -> usize {
 /// Truncate to at most `max` characters on a char boundary, appending an
 /// ellipsis when the text was cut (pure).
 pub fn truncate_chars(text: &str, max: usize) -> String {
-    if text.chars().count() <= max {
-        return text.to_string();
-    }
-    let cut: String = text.chars().take(max).collect();
-    format!("{cut}…")
+    phoenix_utils::text::truncate_chars_ellipsis(text, max)
 }
 
 /// Validate the optional `pillar` argument against the substrate's five trust

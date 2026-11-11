@@ -9029,6 +9029,7 @@ dependencies = [
  "phoenix-provider-types",
  "phoenix-security",
  "phoenix-storage-surrealdb",
+ "phoenix-utils",
  "pkcs8 0.11.0",
  "rand 0.8.8",
  "rcgen",
@@ -9066,6 +9067,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugin-sdk",
+ "phoenix-utils",
  "phoenix-voice",
  "reqwest 0.12.28",
  "serde",
@@ -9082,6 +9084,7 @@ name = "phoenix-notify"
 version = "0.1.0"
 dependencies = [
  "dirs 7.0.0",
+ "phoenix-sanitization",
  "regex",
  "serde",
  "serde_json",

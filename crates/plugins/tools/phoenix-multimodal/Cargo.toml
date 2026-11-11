@@ -12,6 +12,7 @@ base64.workspace = true
 phoenix-core.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-models.workspace = true
+phoenix-utils.workspace = true
 phoenix-voice.workspace = true
 phoenix-browser.workspace = true
 reqwest.workspace = true

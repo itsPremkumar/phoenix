@@ -87,6 +87,10 @@ impl ImageRequest {
 
     /// The multipart body the provider receives for an edit. The returned content type
     /// carries the boundary.
+    ///
+    /// Framing delegates to the workspace-canonical
+    /// [`phoenix_utils::multipart::multipart_body`]; the field order and the
+    /// quote-stripped filename match what this method always produced.
     pub fn multipart_body(&self) -> Result<(String, Vec<u8>)> {
         let Some(source) = &self.source else {
             return Err(PhoenixError::Invalid(
@@ -94,41 +98,21 @@ impl ImageRequest {
             ));
         };
         let boundary = format!("phoenix-{}", uuid::Uuid::new_v4());
-        let mut body = Vec::new();
-        for (name, value) in [
+        let n = self.count.max(1).to_string();
+        let mut fields: Vec<(&str, &str)> = vec![
             ("model", self.model.as_str()),
             ("prompt", self.prompt.as_str()),
-        ] {
-            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-            body.extend_from_slice(
-                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
-            );
-            body.extend_from_slice(value.as_bytes());
-            body.extend_from_slice(b"\r\n");
-        }
-        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        body.extend_from_slice(b"Content-Disposition: form-data; name=\"n\"\r\n\r\n");
-        body.extend_from_slice(self.count.max(1).to_string().as_bytes());
-        body.extend_from_slice(b"\r\n");
+            ("n", n.as_str()),
+        ];
         if let Some(size) = &self.size {
-            body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-            body.extend_from_slice(b"Content-Disposition: form-data; name=\"size\"\r\n\r\n");
-            body.extend_from_slice(size.as_bytes());
-            body.extend_from_slice(b"\r\n");
+            fields.push(("size", size.as_str()));
         }
-        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        body.extend_from_slice(
-            format!(
-                "Content-Disposition: form-data; name=\"image\"; filename=\"{}\"\r\n",
-                source.file_name.replace('"', "")
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(format!("Content-Type: {}\r\n\r\n", source.media_type).as_bytes());
-        body.extend_from_slice(&source.bytes);
-        body.extend_from_slice(b"\r\n");
-        body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-        Ok((format!("multipart/form-data; boundary={boundary}"), body))
+        let file_name = source.file_name.replace('"', "");
+        Ok(phoenix_utils::multipart::multipart_body(
+            &boundary,
+            &fields,
+            Some(("image", &file_name, &source.media_type, &source.bytes)),
+        ))
     }
 }
 

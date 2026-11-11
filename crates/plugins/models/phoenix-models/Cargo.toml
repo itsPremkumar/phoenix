@@ -31,6 +31,7 @@ hmac.workspace = true
 hex.workspace = true
 # providers module (former phoenix-providers)
 phoenix-provider-types.workspace = true
+phoenix-utils.workspace = true
 anyhow.workspace = true
 async-stream.workspace = true
 async-trait.workspace = true

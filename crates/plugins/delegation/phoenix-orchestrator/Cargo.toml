@@ -8,6 +8,7 @@ license.workspace = true
 
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
+phoenix-utils.workspace = true
 async-trait.workspace = true
 phoenix-agent.workspace = true
 phoenix-core.workspace = true

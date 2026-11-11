@@ -119,34 +119,14 @@ pub fn tts_body(model: &str, text: &str, voice: &str) -> Value {
 }
 
 /// Build a multipart form body. The returned content type carries the boundary.
+///
+/// Delegates to the workspace-canonical [`phoenix_utils::multipart::multipart_body`].
 pub fn multipart_body(
     boundary: &str,
     fields: &[(&str, &str)],
     file: Option<(&str, &str, &str, &[u8])>,
 ) -> (String, Vec<u8>) {
-    let mut body = Vec::new();
-    for (name, value) in fields {
-        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        body.extend_from_slice(
-            format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
-        );
-        body.extend_from_slice(value.as_bytes());
-        body.extend_from_slice(b"\r\n");
-    }
-    if let Some((name, file_name, media_type, bytes)) = file {
-        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
-        body.extend_from_slice(
-            format!(
-                "Content-Disposition: form-data; name=\"{name}\"; filename=\"{file_name}\"\r\n"
-            )
-            .as_bytes(),
-        );
-        body.extend_from_slice(format!("Content-Type: {media_type}\r\n\r\n").as_bytes());
-        body.extend_from_slice(bytes);
-        body.extend_from_slice(b"\r\n");
-    }
-    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
-    (format!("multipart/form-data; boundary={boundary}"), body)
+    phoenix_utils::multipart::multipart_body(boundary, fields, file)
 }
 
 fn client() -> Result<reqwest::Client, String> {

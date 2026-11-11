@@ -16,10 +16,15 @@
 //!   over the observed turn interval.
 //! - [`home_dir`] — home-directory resolution built on `absolute_path`.
 //! - [`rustls_provider`] — the shared rustls crypto provider installation.
+//! - [`text`] — character-safe truncation helpers (the canonical
+//!   `truncate_chars` variants).
+//! - [`multipart`] — canonical `multipart/form-data` body framing.
 
 pub mod absolute_path;
 pub mod async_utils;
 pub mod concurrency;
 pub mod critical_path;
 pub mod home_dir;
+pub mod multipart;
 pub mod rustls_provider;
+pub mod text;

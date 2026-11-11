@@ -904,8 +904,11 @@ fn read_bounded(path: &Path) -> Result<Option<Vec<u8>>, String> {
     Ok(Some(bytes))
 }
 
+/// Truncate to at most `limit` characters on a char boundary; delegates to
+/// the canonical plain truncation in `phoenix-utils` (shorter text passes
+/// through unchanged, so the take-only form is equivalent).
 fn truncate_chars(value: &str, limit: usize) -> String {
-    value.chars().take(limit).collect()
+    phoenix_utils::text::truncate_chars_plain(value, limit)
 }
 
 fn unix_now() -> i64 {
