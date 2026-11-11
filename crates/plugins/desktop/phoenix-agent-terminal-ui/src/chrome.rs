@@ -21,21 +21,13 @@ pub const PRIME_COMPACT_BUTTERFLY_LOGO: &str = concat!(
 
 /// Truncate a plain string to a visible width (cut on grapheme
 /// boundaries, appending the ellipsis).
+///
+/// Delegates to the crate-canonical [`crate::width::truncate_to_width`]
+/// (grapheme-aware, and an ellipsis wider than the budget is clipped
+/// instead of overflowing it); the local char-loop copy this used to be is
+/// retired so the two call shapes cannot drift.
 fn truncate_to_width(value: &str, max_width: usize, ellipsis: &str) -> String {
-    if str_width(value) <= max_width {
-        return value.to_string();
-    }
-    if max_width == 0 {
-        return String::new();
-    }
-    let mut out = String::new();
-    for ch in value.chars() {
-        if str_width(&out) + crate::width::char_width(ch) > max_width {
-            break;
-        }
-        out.push(ch);
-    }
-    format!("{out}{ellipsis}")
+    crate::width::truncate_to_width(value, max_width, ellipsis)
 }
 
 /// Where a session runs; drives labels that depend on persistence.

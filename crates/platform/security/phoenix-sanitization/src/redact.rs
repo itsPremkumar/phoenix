@@ -396,7 +396,7 @@ fn key_is_sensitive(raw: &str) -> bool {
 /// Punctuation and case transitions become `_`, so `oauth.token`,
 /// `accessToken`, and `APIKey` share the same matching surface as
 /// `oauth_token`, `access_token`, and `api_key`.
-pub(crate) fn normalize_sensitive_key(raw: &str) -> String {
+pub fn normalize_sensitive_key(raw: &str) -> String {
     let mut normalized = String::with_capacity(raw.len());
     let mut chars = raw.chars().peekable();
     let mut previous = None;
@@ -553,7 +553,7 @@ const CREDENTIAL_VALUE_PREFIXES: &[&str] = &[
 /// headers, and long opaque alphanumeric runs. False for short literals,
 /// version strings, identifiers, property/call/env references, and the
 /// redaction placeholder itself.
-pub(crate) fn value_looks_like_credential(value: &str) -> bool {
+pub fn value_looks_like_credential(value: &str) -> bool {
     let value = value
         .trim()
         .trim_matches(|c| matches!(c, '"' | '\'' | ',' | ';'));
