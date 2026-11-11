@@ -2550,7 +2550,11 @@ fn substrate_record_to_item(
         last_reinforced_at: None,
         created_at: record.created_at.clone().unwrap_or_default(),
         updated_at: record.created_at.clone().unwrap_or_default(),
-        expires_at: record.valid_until,
+        // The retention expiry is stored in its own field. A record written before
+        // the field was read back only carries the validity window, so the window
+        // is the fallback: a record that was written with an expiry must still
+        // report one.
+        expires_at: record.expires_at.or(record.valid_until),
         content_hash: None,
         embedded: record.embedding.is_some(),
     })

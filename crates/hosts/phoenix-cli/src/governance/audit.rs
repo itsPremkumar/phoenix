@@ -22,7 +22,7 @@ pub async fn run(args: AuditArgs) -> Result<()> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
     let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let repository: Arc<dyn AuditReadRepository> = Arc::clone(&repositories.audit);
     match args.command {
         AuditSubcommand::List { limit, kind, json } => {

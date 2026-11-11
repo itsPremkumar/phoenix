@@ -11740,7 +11740,7 @@ mod tests {
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local")
             .await
             .unwrap();
-        let store = repositories.store_for_owner("local");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let thread = phoenix_core::ThreadId::new();
         store.create_thread(thread, None, None).await.unwrap();
         store

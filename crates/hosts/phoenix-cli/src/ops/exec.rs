@@ -354,10 +354,10 @@ pub(crate) async fn open_store(
         };
         cleanup_path = Some(temp_dir);
     }
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local")
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
         .await
         .map_err(|e| anyhow::anyhow!("{e}"))?;
-    let store = repositories.store_for_owner("local");
+    let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     Ok((store, cleanup_path))
 }
 

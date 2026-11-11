@@ -647,8 +647,8 @@ mod tests {
             password: None,
         };
         {
-            let repositories = SurrealRepositories::open(&config, "local").await.unwrap();
-            let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner("local")));
+            let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+            let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
             registry
                 .create_experiment("exp-1", &target, "{}", None, None)
                 .await
@@ -660,8 +660,8 @@ mod tests {
             drop(registry);
             repositories.engine.shutdown().await.unwrap();
         }
-        let repositories = SurrealRepositories::open(&config, "local").await.unwrap();
-        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner("local")));
+        let repositories = SurrealRepositories::open(&config, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+        let registry = CandidateRegistry::new(Arc::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)));
         let record = registry.experiment("exp-1").await.unwrap().unwrap();
         assert_eq!(record.target.name, "release");
         let versions = registry.versions(&target).await.unwrap();

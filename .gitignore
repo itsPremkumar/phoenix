@@ -45,6 +45,7 @@ phoenix.surrealdb.v3_backup/
 
 # Local git worktrees and reference checkouts — never commit
 /.worktrees/
+/.phoenix-worktrees/
 /goose-reference/
 # Local test-runner output
 test-*.txt

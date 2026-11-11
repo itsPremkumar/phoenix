@@ -143,7 +143,7 @@ impl EvolutionRegistry {
             username: None,
             password: None,
         };
-        let repos = SurrealRepositories::open(&cfg, "local")
+        let repos = SurrealRepositories::open(&cfg, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
             .map_err(|e| RegistryError::Store(e.to_string()))?;
         let engine = Arc::new(repos.engine);

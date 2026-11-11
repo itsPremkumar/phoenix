@@ -33,8 +33,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();
     let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
-    let store = repositories.store_for_owner("local");
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();
@@ -415,7 +415,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 repositories.engine.clone(),
                 config.memory.cognition.clone(),
                 phoenix_cognition::OwnerScope {
-                    owner_id: "local".into(),
+                    owner_id: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.into(),
                     scope: config.memory.scope_name(),
                 },
                 "default",
@@ -2030,7 +2030,7 @@ fn spawn_memory_lifecycle(
     );
     let workspace = config.memory.scope_name();
     let owners = if config.memory.maintenance_owners.is_empty() {
-        vec!["local".to_string()]
+        vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()]
     } else {
         config.memory.maintenance_owners.clone()
     };

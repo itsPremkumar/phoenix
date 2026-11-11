@@ -1722,7 +1722,7 @@ mod tests {
             .await
             .unwrap();
         let projects = phoenix_projects::ProjectService::new(Arc::new(
-            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner("local")),
+            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)),
         ));
         let canonical = projects
             .create_project(
@@ -1782,7 +1782,7 @@ mod tests {
             .await
             .unwrap();
         let projects = phoenix_projects::ProjectService::new(Arc::new(
-            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner("local")),
+            phoenix_projects::SurrealProjectStore::new(repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)),
         ));
         let canonical = projects
             .create_project("local", "Existing project", "", None)

@@ -130,7 +130,7 @@ async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decis
     let models = phoenix_models::build_router(&config, None, None).unwrap();
     let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
     let app = crate::router_with_extras(
-        repositories.store_for_owner("local"),
+        repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,
@@ -261,7 +261,7 @@ async fn transcript_results_keep_call_identity_and_use_only_owner_scoped_matchin
     let models = phoenix_models::build_router(&config, None, None).unwrap();
     let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
     let app = crate::router_with_extras(
-        repositories.store_for_owner("local"),
+        repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE),
         config,
         models,
         tools,

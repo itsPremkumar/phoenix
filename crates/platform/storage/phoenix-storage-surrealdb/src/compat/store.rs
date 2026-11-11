@@ -165,7 +165,7 @@ pub struct Store {
 
 impl Store {
     pub fn from_repositories(repositories: Repositories) -> Self {
-        Self::from_repositories_for_owner(repositories, "local")
+        Self::from_repositories_for_owner(repositories, crate::LOCAL_OWNER_SCOPE)
     }
     pub fn from_repositories_for_owner(
         repositories: Repositories,
@@ -5204,10 +5204,10 @@ impl Store {
             password: None,
         };
         let open_fut = async {
-            let repos = crate::SurrealRepositories::open(&cfg, "local")
+            let repos = crate::SurrealRepositories::open(&cfg, crate::LOCAL_OWNER_SCOPE)
                 .await
                 .map_err(|e| phoenix_core::PhoenixError::Internal(e.to_string()))?;
-            Ok(repos.store_for_owner("local"))
+            Ok(repos.store_for_owner(crate::LOCAL_OWNER_SCOPE))
         };
         if let Ok(handle) = tokio::runtime::Handle::try_current() {
             if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread {

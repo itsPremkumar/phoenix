@@ -306,6 +306,64 @@ impl SurrealEngine {
                     SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
                 })?;
         }
+        // The repair runs after the schema: the tables it works on are the ones
+        // the schema declares, and a table that does not exist cannot hold a row.
+        self.migrate_local_owner_scope().await?;
+        Ok(())
+    }
+
+    /// Fold the ad-hoc `local` owner label into the canonical local operator scope.
+    ///
+    /// The server composition and the operator's own commands bound the store with
+    /// the literal `local`, while the API resolved the local, authentication-disabled
+    /// operator to [`crate::LOCAL_OWNER_SCOPE`]. Two labels for one operator means two
+    /// disjoint sets of rows: a thread the automation created was invisible to
+    /// `/api/threads`, and the API's threads were invisible to `phoenix threads
+    /// list`. The repair rewrites every owner-scoped table, so the records written
+    /// under either label end up under one.
+    ///
+    /// The statement is idempotent and runs on every open: once the rows have moved,
+    /// it matches nothing. Only rows under the legacy label are touched — a row
+    /// owned by a real principal keeps its owner.
+    async fn migrate_local_owner_scope(&self) -> SurrealResult<()> {
+        const LEGACY_LABEL: &str = "local";
+
+        let info: surrealdb::types::Value = self
+            .db
+            .query("INFO FOR DB;")
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .check()
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
+
+        // The tables that exist right now. `INFO FOR DB` reports a table's name and
+        // its `DEFINE TABLE` statement, not its fields, so the field list comes
+        // from the schema and the table list comes from the store.
+        let existing: Vec<String> = match info.get("tables") {
+            surrealdb::types::Value::Object(tables) => tables
+                .clone()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect(),
+            _ => return Ok(()),
+        };
+
+        for table in schema::owner_scoped_tables() {
+            if !existing.iter().any(|name| name == &table) {
+                continue;
+            }
+            let statement = format!("UPDATE {table} SET owner_id = $owner WHERE owner_id = $legacy;");
+            self.execute_with(
+                &statement,
+                vec![
+                    ("owner", value(crate::LOCAL_OWNER_SCOPE)),
+                    ("legacy", value(LEGACY_LABEL)),
+                ],
+            )
+            .await?;
+        }
         Ok(())
     }
 

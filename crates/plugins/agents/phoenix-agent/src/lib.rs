@@ -967,8 +967,8 @@ impl AgentRunner {
             middleware,
             origin: phoenix_tools::Origin::LoopRun,
             letta,
-            letta_owner: "local".to_string(),
-            actor_owner: "local-user".to_string(),
+            letta_owner: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
+            actor_owner: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
             dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
             cognition: None,
             cognition_context,
@@ -12204,7 +12204,7 @@ mod tests {
         let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local")
             .await
             .unwrap();
-        let store = repositories.store_for_owner("local");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let alice = store.scoped_to("alice");
         let thread = ThreadId::new();
         alice.create_thread(thread, None, None).await.unwrap();

@@ -526,7 +526,8 @@ async fn check_identity(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 }
             };
         let repositories = match phoenix_storage_surrealdb::SurrealRepositories::open(
-            &surreal, "local",
+            &surreal,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
         {
@@ -700,7 +701,8 @@ async fn check_automations(config: Option<&Config>, cwd: &Path) -> DoctorCheck {
                 }
             };
         let repositories = match phoenix_storage_surrealdb::SurrealRepositories::open(
-            &surreal, "local",
+            &surreal,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         )
         .await
         {

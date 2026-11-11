@@ -7214,7 +7214,7 @@ fn default_memory_consolidation_interval_hours() -> u64 {
     24
 }
 fn default_memory_maintenance_owners() -> Vec<String> {
-    vec!["local".to_string()]
+    vec![phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()]
 }
 fn default_memory_embedding_timeout_ms() -> u64 {
     30_000

@@ -13,7 +13,7 @@ async fn repository(config: &Config) -> Result<Arc<dyn CrossSessionRepository>> 
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
     let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     Ok(Arc::clone(&repositories.cross_session))
 }
 

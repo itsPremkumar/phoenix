@@ -21,6 +21,9 @@ Sixty-four probes across the CLI, the API and the running service (2026-11-10):
 | Features that are off | `deep_research` (now on), image generation, code mode, tool tiering, web crawl / render / archive, Letta, hooks, guardian, brain directives, OTLP, MCP servers. |
 | Never verified | The agent's tool families beyond shell, filesystem and web; the browser; the proactive loop end to end. |
 
+That was the state before the shared store landed. The current state is in
+[the evidence](#the-evidence-2026-11-11) below.
+
 ### The one root cause
 
 Every one of those failures is the same sentence:
@@ -250,22 +253,33 @@ per enabled provider (ollama answered, ovh answered, openrouter rate-limited →
 warning), next to the existing storage check ("SurrealDB connected and Phoenix
 schema is current").
 
-**What is still open.** The in-turn tool families that need a healthy model
-provider were exercised as far as the free tiers allowed tonight: completed
-multi-tool turns ran all session (memory_recall quoting a real record,
-message_search, context_history_search, the discovery trio), but several
-attempts at web/browser family turns landed on provider refusals (ovh circuit
-breaker, openrouter 429) — surfaced now with their true cause in the error
-text, not masked as decode errors. The remaining in-turn families
-(`apply_patch`, `council`, `mixture`, `code_index`, `view_image`,
-`computer_observe`/`act`, browser navigation) and the full Phase 4 proactive
-cycle (goal → planner → subagent worker → memory → notification) are a re-run
-at a quieter hour, not new work: their registration, policy gating and stores
-are all verified. One known pre-existing test failure, unrelated to this plan,
-is recorded in the memory notes:
-`configured_retention_assigns_expiry_to_new_records` (the `add` path sets
-`valid_until` but the item's `expires_at` reads a different field). One
-consistency follow-up: CLI processes bind the store owner `local` while the
-auth-off service binds `local-user`, so CLI and service each see their own
-rows; `queue` across that boundary reports "thread not found" — the owner
-labels want unifying.
+**What is still open.** Two real defects were found by the follow-up pass and are
+fixed; the rest is verification that needs a quieter provider hour.
+
+* **The owner label was split.** The server composition and the operator's
+  commands bound the store with the literal `local`, while the API resolved the
+  local, authentication-disabled operator to `LOCAL_OWNER_SCOPE` (`local-user`).
+  Two labels for one operator means two disjoint sets of rows: a query showed 42
+  threads under `local-user` and 19 under `local`, with **no overlap**, so
+  `phoenix threads list` and `/api/threads` never showed the same thread and
+  `queue` across the boundary reported "thread not found". Everything now binds
+  `LOCAL_OWNER_SCOPE`, and the storage layer carries an idempotent repair that
+  rewrites the rows written under the old label on every open. The repair reads
+  the owner-scoped table list from the schema itself, so a table that gains an
+  owner field is covered without a second list to keep in step.
+* **The retention expiry was dropped on read.** The substrate wrote `expires_at`
+  and `valid_until` as two different things — the retention expiry and the
+  validity window — but the read struct had no `expires_at` field and answered
+  with the validity window, so every retained record read back with no expiry at
+  all. The field is read now, with the validity window as the fallback for
+  records written before it.
+
+The remaining in-turn families (`council`, `mixture`, `code_index`,
+`view_image`, `computer_observe`/`act`, browser navigation) are **not registered
+in the hosted registry at all** — the hosted registry starts from the opt-in
+web and browser specs, and the rest of the built-in catalogue is built by the
+filesystem plugin, which exposes nine filesystem tools and keeps the rest. The
+implementations and their policy gates exist; the registration does not. That
+and the full Phase 4 proactive cycle (goal → planner → subagent worker → memory
+→ notification) are the open work.
+

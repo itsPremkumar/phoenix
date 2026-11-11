@@ -16,7 +16,7 @@ pub async fn run(args: JobsArgs) -> Result<()> {
     let surreal = phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)
         .map_err(anyhow::Error::msg)?;
     let repositories =
-        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local").await?;
+        phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let scheduler = Scheduler::with_repository(
         Arc::clone(&repositories.scheduled_jobs),
         crate::setup::scheduler_config(&config),

@@ -266,8 +266,8 @@ pub const SCHEMA: &[&str] = &[
     "#,
     // Additive owner scoping and model-history receipts for existing inboxes.
     r#"
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_peer TYPE string DEFAULT 'local';
-    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_message TYPE string DEFAULT 'local';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_peer TYPE string DEFAULT 'local-user';
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE session_message TYPE string DEFAULT 'local-user';
     DEFINE FIELD IF NOT EXISTS transcript_message_id ON TABLE session_message TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS transcript_run_id ON TABLE session_message TYPE option<string>;
     DEFINE INDEX OVERWRITE session_peer_name ON TABLE session_peer COLUMNS owner_id, name UNIQUE;
@@ -3943,6 +3943,42 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(PROACTIVE_SCHEMA);
     out.extend_from_slice(crate::execution_schema::EXECUTION_SCHEMA);
     out
+}
+
+/// The tables that carry an owner label.
+///
+/// The list is read from the schema statements themselves rather than kept
+/// beside them, so a table that declares an `owner_id` field is owner-scoped by
+/// construction and the repairs that work on owner labels cover exactly those
+/// tables. A field that merely ends in `owner_id` (`conversation_owner_id`) is a
+/// different thing and is not one of them.
+pub fn owner_scoped_tables() -> Vec<String> {
+    let mut tables: Vec<String> = Vec::new();
+    for statement in all_statements() {
+        for clause in statement.split(';') {
+            let clause = clause.trim();
+            let Some(rest) = clause.strip_prefix("DEFINE FIELD") else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let rest = rest
+                .strip_prefix("IF NOT EXISTS")
+                .or_else(|| rest.strip_prefix("OVERWRITE"))
+                .unwrap_or(rest)
+                .trim_start();
+            if rest.split_whitespace().next() != Some("owner_id") {
+                continue;
+            }
+            let Some((_, after)) = rest.split_once(" ON TABLE ") else {
+                continue;
+            };
+            let table = after.trim_start().split_whitespace().next().unwrap_or_default();
+            if !table.is_empty() && !tables.iter().any(|existing| existing == table) {
+                tables.push(table.to_string());
+            }
+        }
+    }
+    tables
 }
 
 /// Durable schema for Phoenix's evidence-backed proactive agenda. These tables

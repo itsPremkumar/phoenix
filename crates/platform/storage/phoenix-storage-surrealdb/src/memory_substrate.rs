@@ -285,6 +285,16 @@ pub struct MemoryRecord {
     /// What used to be true, until (RFC3339); `None` means still true.
     #[serde(default)]
     pub valid_until: Option<String>,
+    /// When the record expires (RFC3339).
+    ///
+    /// This is the retention expiry, and it is a different thing from
+    /// `valid_until`: a fact can stop being true while the record that holds it
+    /// lives on, and a record can expire while the fact it holds is still true.
+    /// The substrate stores both, so a reader that wants the expiry must be able
+    /// to ask for it — dropping it here made every retained record look like it
+    /// had no expiry at all.
+    #[serde(default)]
+    pub expires_at: Option<String>,
     /// The record this one replaced (its Phoenix record id), when the
     /// tri-temporal chain is set.
     #[serde(default)]
@@ -376,6 +386,7 @@ impl Default for MemoryRecord {
             asserted_at: None,
             valid_from: None,
             valid_until: None,
+            expires_at: None,
             supersedes: None,
             trigger_when: None,
             steps: None,

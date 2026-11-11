@@ -229,7 +229,7 @@ async fn newest_thread_from_store(config: &Config) -> Option<String> {
         &config.database.surreal,
     )
     .ok()?;
-    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, "local")
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
         .await
         .ok()?;
     let threads = repositories.conversations.list_threads(1).await.ok()?;
