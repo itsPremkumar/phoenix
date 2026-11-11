@@ -2114,12 +2114,12 @@ impl Config {
         // silently falling back to the conservative one: an operator who wrote
         // `acceptEdits` and got `default` would have no way to tell.
         if let Some(raw) = self.permissions.default_mode.as_deref() {
-            if phoenix_trust::SessionMode::parse(raw).is_none() {
+            if phoenix_security::trust::SessionMode::parse(raw).is_none() {
                 errs.push(ValidationError {
                     path: "permissions.default_mode".into(),
                     message: format!(
                         "`{raw}` is not a permission mode; use one of: {}",
-                        phoenix_trust::SessionMode::all()
+                        phoenix_security::trust::SessionMode::all()
                             .iter()
                             .map(|mode| mode.as_str())
                             .collect::<Vec<_>>()
@@ -2143,7 +2143,7 @@ impl Config {
         }
         // The cross-session messaging policy. The same rule: an unrecognised inbound
         // policy is a configuration error, not a silent change of behaviour.
-        if phoenix_trust::InboundPolicy::parse(&self.messaging.cross_session_inbound).is_none() {
+        if phoenix_security::trust::InboundPolicy::parse(&self.messaging.cross_session_inbound).is_none() {
             errs.push(ValidationError {
                 path: "messaging.cross_session_inbound".into(),
                 message: "must be one of accept, ask or refuse".into(),
@@ -6524,9 +6524,9 @@ impl Config {
     /// The answer is `None` when the configuration names no mode, and `None` also when
     /// it names a mode that cannot be set from a settings file: the two widening modes
     /// are refused, and the refusal is reported by the caller rather than hidden here.
-    pub fn permissions_default_mode(&self) -> Option<phoenix_trust::SessionMode> {
+    pub fn permissions_default_mode(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
-        let mode = phoenix_trust::SessionMode::parse(raw)?;
+        let mode = phoenix_security::trust::SessionMode::parse(raw)?;
         if !mode.settable_from_settings() {
             return None;
         }
@@ -6538,9 +6538,9 @@ impl Config {
     /// The second half of the answer matters: a configuration that names
     /// `bypassPermissions` is not the same as a configuration that names nothing, and
     /// the operator should be told which one they wrote.
-    pub fn permissions_default_mode_request(&self) -> Option<phoenix_trust::SessionMode> {
+    pub fn permissions_default_mode_request(&self) -> Option<phoenix_security::trust::SessionMode> {
         let raw = self.permissions.default_mode.as_deref()?;
-        phoenix_trust::SessionMode::parse(raw)
+        phoenix_security::trust::SessionMode::parse(raw)
     }
 
     /// The risk ceiling the `auto` mode approves unattended.
@@ -6558,10 +6558,10 @@ impl Config {
     /// [`Config::validate`] at load time, so the fallback here is only reached when the
     /// configuration was never validated. The expiry falls back to the trust layer's
     /// default.
-    pub fn messaging_policy(&self) -> phoenix_trust::MessagingPolicy {
-        let mut policy = phoenix_trust::MessagingPolicy::default();
+    pub fn messaging_policy(&self) -> phoenix_security::trust::MessagingPolicy {
+        let mut policy = phoenix_security::trust::MessagingPolicy::default();
         if let Some(inbound) =
-            phoenix_trust::InboundPolicy::parse(&self.messaging.cross_session_inbound)
+            phoenix_security::trust::InboundPolicy::parse(&self.messaging.cross_session_inbound)
         {
             policy.inbound = inbound;
         }
@@ -7627,7 +7627,7 @@ mod tests {
         );
         assert_eq!(
             config.permissions_default_mode_request(),
-            Some(phoenix_trust::SessionMode::BypassPermissions)
+            Some(phoenix_security::trust::SessionMode::BypassPermissions)
         );
         assert_eq!(config.permissions_default_mode(), None);
     }
@@ -7652,7 +7652,7 @@ mod tests {
         config.messaging.isolate_peer_machines = true;
         config.messaging.dialog_expiry_minutes = Some(9);
         let policy = config.messaging_policy();
-        assert_eq!(policy.inbound, phoenix_trust::InboundPolicy::Ask);
+        assert_eq!(policy.inbound, phoenix_security::trust::InboundPolicy::Ask);
         assert!(policy.isolate_peer_machines);
         assert_eq!(policy.expiry_seconds(), 540);
     }

@@ -12,7 +12,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_brain::safety::WriteOptions;
+use phoenix_memory::brain::safety::WriteOptions;
 use phoenix_storage_surrealdb::NewBrainProposal;
 
 use crate::AppState;
@@ -74,13 +74,13 @@ pub struct PutFile {
 
 /// The brain directory, resolved from the configuration.
 fn brain_root(state: &AppState) -> std::path::PathBuf {
-    phoenix_brain::resolve_root(&state.config.brain.root)
+    phoenix_memory::brain::resolve_root(&state.config.brain.root)
 }
 
 /// The directive files the agent sees.
 async fn list_files(State(state): State<AppState>) -> Response {
     let root = brain_root(&state);
-    let context = phoenix_brain::discover(
+    let context = phoenix_memory::brain::discover(
         &root,
         &state.config.brain.core_files,
         &state.config.brain.contextual_files,
@@ -117,12 +117,12 @@ async fn list_files(State(state): State<AppState>) -> Response {
 /// One directive file.
 async fn get_file(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);
-    match phoenix_brain::load_brain_file(&root, &name) {
+    match phoenix_memory::brain::load_brain_file(&root, &name) {
         Ok(content) => Json(json!({
             "name": name,
             "content": content,
             "bytes": content.len(),
-            "digest": phoenix_brain::content_digest(&content),
+            "digest": phoenix_memory::brain::content_digest(&content),
         }))
         .into_response(),
         Err(error) => (
@@ -147,7 +147,7 @@ async fn put_file(
         cleanup_intent: body.cleanup_intent,
         ..WriteOptions::default()
     };
-    match phoenix_brain::safety::write_brain_file(&root, &name, &body.content, options) {
+    match phoenix_memory::brain::safety::write_brain_file(&root, &name, &body.content, options) {
         Ok(outcome) => {
             let role = if state
                 .config
@@ -190,8 +190,8 @@ async fn put_file(
         }
         Err(error) => {
             let status = match error {
-                phoenix_brain::SafetyError::ShrinkRefused { .. } => StatusCode::CONFLICT,
-                phoenix_brain::SafetyError::InvalidName(_) => StatusCode::BAD_REQUEST,
+                phoenix_memory::brain::SafetyError::ShrinkRefused { .. } => StatusCode::CONFLICT,
+                phoenix_memory::brain::SafetyError::InvalidName(_) => StatusCode::BAD_REQUEST,
                 _ => StatusCode::BAD_REQUEST,
             };
             (status, Json(json!({"error": error.to_string()}))).into_response()
@@ -202,7 +202,7 @@ async fn put_file(
 /// Write the brain templates into the directory, without overwriting anything.
 async fn seed(State(state): State<AppState>) -> Response {
     let root = brain_root(&state);
-    match phoenix_brain::seed_templates(&root) {
+    match phoenix_memory::brain::seed_templates(&root) {
         Ok(report) => Json(json!({
             "root": root.display().to_string(),
             "created": report.created,
@@ -220,7 +220,7 @@ async fn seed(State(state): State<AppState>) -> Response {
 /// The backups of a directive file.
 async fn list_backups(State(state): State<AppState>, Path(name): Path<String>) -> Response {
     let root = brain_root(&state);
-    let backups = phoenix_brain::safety::list_backups(&root, &name);
+    let backups = phoenix_memory::brain::safety::list_backups(&root, &name);
     Json(json!({
         "name": name,
         "backups": backups.iter().map(|backup| json!({

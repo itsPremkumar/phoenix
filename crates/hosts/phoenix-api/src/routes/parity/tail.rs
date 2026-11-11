@@ -19,7 +19,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use phoenix_core::{GoalId, GoalState, ThreadId};
-use phoenix_identity::{Action, Principal, Resource};
+use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_storage_surrealdb::{OwnedResource, Ownership, SwarmRepository, TaskRepository};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation};
 
@@ -680,7 +680,7 @@ async fn free_catalog(
     }
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(Resource::Models, Action::Read),
+        phoenix_security::identity::Permission::new(Resource::Models, Action::Read),
     ) {
         return crate::api_error(
             axum::http::StatusCode::FORBIDDEN,

@@ -79,7 +79,7 @@ pub async fn show(id: &str) -> Result<()> {
     println!(
         "mode:   {} ({})",
         mode,
-        phoenix_trust::SessionMode::parse(&mode)
+        phoenix_security::trust::SessionMode::parse(&mode)
             .map(|mode| mode.label())
             .unwrap_or("an unknown posture")
     );

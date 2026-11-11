@@ -6,7 +6,8 @@ publish = false
 description = "Direct tool-call timing instrumentation (ported from codex-rs)"
 
 [dependencies]
-phoenix-utils-critical-path = { path = "../../../compat/runtime/phoenix-utils-critical-path" }
+phoenix-utils.workspace = true
+
 
 [lib]
 doctest = false

@@ -12,7 +12,7 @@ use axum::response::{
 use axum::routing::get;
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, PhoenixError, RunId, TaskId, ThreadId};
-use phoenix_identity::{Action, Permission, Principal, Resource};
+use phoenix_security::identity::{Action, Permission, Principal, Resource};
 use phoenix_models::PublicDiagnostic;
 use phoenix_storage_surrealdb::{
     EventRow, OwnedResource, Ownership, OwnershipRepository, RunRepository, RunRow,

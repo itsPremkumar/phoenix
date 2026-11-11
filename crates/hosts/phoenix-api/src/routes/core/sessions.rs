@@ -115,8 +115,8 @@ async fn register_peer(
     let mode = body
         .mode
         .as_deref()
-        .and_then(phoenix_trust::SessionMode::parse)
-        .unwrap_or(phoenix_trust::SessionMode::Default);
+        .and_then(phoenix_security::trust::SessionMode::parse)
+        .unwrap_or(phoenix_security::trust::SessionMode::Default);
     let peer = phoenix_storage_surrealdb::SessionPeerRow {
         id: format!("peer-{name}"),
         session_id: body.session_id.clone(),
@@ -266,7 +266,7 @@ async fn list_modes(State(state): State<AppState>) -> Response {
     let configured = state.config.permissions_default_mode_request();
     let settable = state.config.permissions_default_mode();
     Json(json!({
-        "modes": phoenix_trust::SessionMode::all()
+        "modes": phoenix_security::trust::SessionMode::all()
             .iter()
             .map(|mode| json!({
                 "id": mode.as_str(),

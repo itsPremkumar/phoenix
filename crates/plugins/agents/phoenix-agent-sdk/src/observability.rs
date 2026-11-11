@@ -17,7 +17,7 @@ use std::{
     time::Instant,
 };
 
-use phoenix_providers::conversation::message::Message;
+use phoenix_models::providers::conversation::message::Message;
 use rmcp::model::Tool;
 
 use crate::bindings::{GooseError, GooseStreamError, Usage};

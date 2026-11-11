@@ -4,7 +4,7 @@ use axum::extract::State;
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::{Json, Router};
-use phoenix_identity::{Action, Principal, Resource};
+use phoenix_security::identity::{Action, Principal, Resource};
 use serde::Deserialize;
 use serde_json::json;
 use sha2::Digest;

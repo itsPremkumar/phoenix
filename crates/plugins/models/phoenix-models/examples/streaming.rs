@@ -2,7 +2,7 @@ use std::env;
 
 use anyhow::Result;
 use futures::StreamExt;
-use phoenix_providers::{
+use phoenix_models::providers::{
     api_client::{ApiClient, AuthMethod},
     base::Provider,
     conversation::message::Message,

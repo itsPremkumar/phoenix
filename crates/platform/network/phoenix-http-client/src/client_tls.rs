@@ -8,7 +8,7 @@ use std::io;
 use std::sync::Arc;
 
 #[cfg(windows)]
-use phoenix_utils_rustls_provider::ensure_rustls_crypto_provider;
+use phoenix_utils::rustls_provider::ensure_rustls_crypto_provider;
 #[cfg(windows)]
 use rustls::ClientConfig;
 #[cfg(windows)]

@@ -13,22 +13,22 @@ phoenix-agent.workspace = true
 phoenix-channels.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-a2a.workspace = true
-phoenix-automations.workspace = true
+
 phoenix-core.workspace = true
-phoenix-cron.workspace = true
-phoenix-brain.workspace = true
-phoenix-checkpoint.workspace = true
-phoenix-continuity.workspace = true
+
+
+
+
 phoenix-config.workspace = true
 phoenix-contracts.workspace = true
-phoenix-epistemic.workspace = true
-phoenix-cognition.workspace = true
+
+
 phoenix-company.workspace = true
 phoenix-evolution.workspace = true
 phoenix-fleet.workspace = true
 phoenix-governance.workspace = true
-phoenix-identity.workspace = true
-phoenix-letta.workspace = true
+
+
 phoenix-models.workspace = true
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
@@ -49,7 +49,7 @@ phoenix-sandbox.workspace = true
 phoenix-security.workspace = true
 phoenix-superagent.workspace = true
 phoenix-swarm.workspace = true
-phoenix-trust.workspace = true
+
 phoenix-tools.workspace = true
 phoenix-vitals.workspace = true
 phoenix-voice.workspace = true

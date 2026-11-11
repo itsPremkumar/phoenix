@@ -17,7 +17,7 @@ pub mod server;
 pub use plugin::ApiPlugin;
 
 // Domain plugin re-exports:
-pub use phoenix_cognition::{self as cognition_plugin, CognitionPlugin};
+pub use phoenix_memory::cognition_engine::{self as cognition_plugin, CognitionPlugin};
 pub use phoenix_company::{self as company_plugin, CompanyPlugin};
 pub use phoenix_evolution::{self as evolution_plugin, EvolutionPlugin};
 pub use phoenix_fleet::{self as fleet_plugin, FleetPlugin};
@@ -46,7 +46,7 @@ use phoenix_agent::runs_surface::message_json;
 use phoenix_agent::AgentRunner;
 use phoenix_config::Config;
 use phoenix_core::{ApprovalId, GoalId, PhoenixError, RunId, TaskId, ThreadId};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_memory::{MemoryKind, MemoryService};
 use phoenix_models::ModelRouter;
 use phoenix_plugins::PluginStatus;
@@ -276,7 +276,7 @@ pub struct AppState {
     /// Identity and authorization.
     pub(crate) auth: AuthService,
     /// The persisted automation scheduler.
-    pub(crate) automations: phoenix_automations::AutomationService,
+    pub(crate) automations: phoenix_scheduler::automations::AutomationService,
     /// The provider traffic capture, when one is enabled.
     pub(crate) capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     /// The stateful-agent layer, when it is enabled.
@@ -284,7 +284,7 @@ pub struct AppState {
     /// It is optional because it opens its own store and its own memory
     /// repository. An installation that did not turn it on does not get one, and
     /// the routes that need it answer "unavailable" rather than pretending.
-    pub(crate) letta: Option<phoenix_letta::LettaService>,
+    pub(crate) letta: Option<phoenix_memory::letta::LettaService>,
     /// The graph-engineering engine, when it is enabled.
     ///
     /// Optional for the same reason: an installation that did not turn it on
@@ -634,7 +634,7 @@ pub fn router_with_plugin_status(
         model_router,
         tools,
         plugin_statuses,
-        phoenix_automations::AutomationService::new(std::sync::Arc::new(store)),
+        phoenix_scheduler::automations::AutomationService::new(std::sync::Arc::new(store)),
     )
 }
 
@@ -649,7 +649,7 @@ pub fn router_with_automations(
     model_router: ModelRouter,
     tools: ToolRegistry,
     plugin_statuses: Vec<PluginStatus>,
-    automations: phoenix_automations::AutomationService,
+    automations: phoenix_scheduler::automations::AutomationService,
 ) -> Router {
     router_with_extras(
         store,
@@ -744,11 +744,11 @@ pub struct Extras {
     /// Failed startup inventory entries have no live instance and therefore no health row.
     pub plugin_health_checker: Option<phoenix_plugins::PluginHealthChecker>,
     /// The automation service the scheduler uses.
-    pub automations: Option<phoenix_automations::AutomationService>,
+    pub automations: Option<phoenix_scheduler::automations::AutomationService>,
     /// The provider traffic capture, when one is enabled.
     pub capture: Option<std::sync::Arc<dyn phoenix_models::CaptureSink>>,
     /// The stateful-agent layer, when it is enabled.
-    pub letta: Option<phoenix_letta::LettaService>,
+    pub letta: Option<phoenix_memory::letta::LettaService>,
     /// The graph-engineering engine, when it is enabled.
     pub graph: Option<std::sync::Arc<phoenix_graph_engine::GraphEngine>>,
     /// The memory service mounted by the active plugin host. When supplied, API routes and the
@@ -1577,7 +1577,7 @@ pub fn router_with_extras(
         models: model_router,
         auth,
         automations: extras.automations.unwrap_or_else(|| {
-            phoenix_automations::AutomationService::new(std::sync::Arc::new(store.clone()))
+            phoenix_scheduler::automations::AutomationService::new(std::sync::Arc::new(store.clone()))
         }),
         capture: extras.capture,
         letta: extras.letta,
@@ -2277,9 +2277,9 @@ async fn vitals(State(state): State<AppState>) -> Response {
 async fn models(State(state): State<AppState>, principal: Principal) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Models,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Models,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return api_error(StatusCode::FORBIDDEN, "model read permission is required");
@@ -2374,9 +2374,9 @@ async fn model_detail(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Models,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Models,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return api_error(StatusCode::FORBIDDEN, "model read permission is required");
@@ -3490,8 +3490,8 @@ async fn cancel_run(
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Cancel,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Cancel,
     ) {
         return response;
     }
@@ -3522,8 +3522,8 @@ async fn cancel_thread_run(
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Cancel,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Cancel,
     ) {
         return response;
     }
@@ -3569,8 +3569,8 @@ async fn resume_thread_run(
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Execute,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Execute,
     ) {
         return response;
     }
@@ -3613,8 +3613,8 @@ async fn resume_interrupted_run(
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Execute,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Execute,
     ) {
         return response;
     }
@@ -3644,8 +3644,8 @@ async fn list_pending_approvals(State(state): State<AppState>, principal: Princi
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Approvals,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -3663,8 +3663,8 @@ async fn list_resumable_approvals(State(state): State<AppState>, principal: Prin
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Approvals,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -3697,8 +3697,8 @@ async fn decide_approval(
     if let Err(response) = routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Approvals,
-        phoenix_identity::Action::Write,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Action::Write,
     ) {
         return response;
     }
@@ -3733,14 +3733,14 @@ async fn resume_approval(
     Path(raw_id): Path<String>,
 ) -> Response {
     for resource in [
-        phoenix_identity::Resource::Approvals,
-        phoenix_identity::Resource::Runs,
+        phoenix_security::identity::Resource::Approvals,
+        phoenix_security::identity::Resource::Runs,
     ] {
         if let Err(response) = routes::browser::require_permission(
             &state,
             &principal,
             resource,
-            phoenix_identity::Action::Execute,
+            phoenix_security::identity::Action::Execute,
         ) {
             return response;
         }
@@ -3946,9 +3946,9 @@ async fn stream_thread_run(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Runs,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Runs,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return api_error(StatusCode::FORBIDDEN, "run read permission is required");
@@ -3993,17 +3993,17 @@ async fn control_thread_run_stream(
     headers: HeaderMap,
 ) -> Response {
     let action = if control.action.is_some() {
-        phoenix_identity::Action::Execute
+        phoenix_security::identity::Action::Execute
     } else {
-        phoenix_identity::Action::Read
+        phoenix_security::identity::Action::Read
     };
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(phoenix_identity::Resource::Runs, action),
+        phoenix_security::identity::Permission::new(phoenix_security::identity::Resource::Runs, action),
     ) {
         return api_error(
             StatusCode::FORBIDDEN,
-            if action == phoenix_identity::Action::Execute {
+            if action == phoenix_security::identity::Action::Execute {
                 "run cancellation permission is required"
             } else {
                 "run read permission is required"
@@ -6556,9 +6556,9 @@ async fn start_thread_run(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Threads,
-            phoenix_identity::Action::Execute,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Threads,
+            phoenix_security::identity::Action::Execute,
         ),
     ) {
         return api_error(
@@ -6653,9 +6653,9 @@ async fn wait_thread_run(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Threads,
-            phoenix_identity::Action::Execute,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Threads,
+            phoenix_security::identity::Action::Execute,
         ),
     ) {
         return api_error(
@@ -6828,9 +6828,9 @@ async fn stream_message(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Threads,
-            phoenix_identity::Action::Execute,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Threads,
+            phoenix_security::identity::Action::Execute,
         ),
     ) {
         return api_error(

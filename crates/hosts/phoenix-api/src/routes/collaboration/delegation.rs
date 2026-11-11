@@ -13,7 +13,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::json;
 

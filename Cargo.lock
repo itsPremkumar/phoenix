@@ -7579,14 +7579,10 @@ dependencies = [
  "futures-util",
  "hex",
  "phoenix-apply-patch",
- "phoenix-brain",
- "phoenix-cognition",
  "phoenix-config",
  "phoenix-core",
- "phoenix-execpolicy",
  "phoenix-hooks",
  "phoenix-learning",
- "phoenix-letta",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
@@ -7707,7 +7703,7 @@ dependencies = [
  "base64 0.22.1",
  "futures",
  "phoenix-context-management",
- "phoenix-providers",
+ "phoenix-models",
  "phoenix-sdk-types",
  "rmcp",
  "serde_json",
@@ -7792,29 +7788,20 @@ dependencies = [
  "phoenix-a2a",
  "phoenix-agent",
  "phoenix-apply-patch",
- "phoenix-automations",
  "phoenix-bot",
- "phoenix-brain",
  "phoenix-browser",
  "phoenix-channels",
- "phoenix-checkpoint",
- "phoenix-cognition",
  "phoenix-company",
  "phoenix-config",
- "phoenix-continuity",
  "phoenix-contracts",
  "phoenix-core",
- "phoenix-cron",
  "phoenix-durable-api",
- "phoenix-epistemic",
  "phoenix-evals",
  "phoenix-evolution",
  "phoenix-fleet",
  "phoenix-governance",
  "phoenix-graph-engine",
- "phoenix-identity",
  "phoenix-learning",
- "phoenix-letta",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-models",
@@ -7833,7 +7820,6 @@ dependencies = [
  "phoenix-superagent",
  "phoenix-swarm",
  "phoenix-tools",
- "phoenix-trust",
  "phoenix-vitals",
  "phoenix-voice",
  "phoenix-workforce",
@@ -7878,20 +7864,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-artifact"
-version = "0.1.0"
-dependencies = [
- "phoenix-storage-surrealdb",
-]
-
-[[package]]
-name = "phoenix-automations"
-version = "0.1.0"
-dependencies = [
- "phoenix-scheduler",
-]
-
-[[package]]
 name = "phoenix-bash"
 version = "0.1.0"
 dependencies = [
@@ -7925,13 +7897,6 @@ dependencies = [
  "tokio",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-brain"
-version = "0.1.0"
-dependencies = [
- "phoenix-memory",
 ]
 
 [[package]]
@@ -7984,13 +7949,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-checkpoint"
-version = "0.1.0"
-dependencies = [
- "phoenix-storage-surrealdb",
-]
-
-[[package]]
 name = "phoenix-cli"
 version = "0.1.0"
 dependencies = [
@@ -8011,21 +7969,13 @@ dependencies = [
  "phoenix-agent",
  "phoenix-api",
  "phoenix-apply-patch",
- "phoenix-automations",
  "phoenix-bot",
- "phoenix-brain",
  "phoenix-browser",
  "phoenix-channels",
- "phoenix-checkpoint",
- "phoenix-codeintel",
- "phoenix-cognition",
  "phoenix-company",
  "phoenix-company-workspace",
- "phoenix-concurrency",
  "phoenix-config",
- "phoenix-continuity",
  "phoenix-core",
- "phoenix-cron",
  "phoenix-decisions",
  "phoenix-durable-agent",
  "phoenix-durable-api",
@@ -8034,24 +7984,20 @@ dependencies = [
  "phoenix-durable-storage",
  "phoenix-evals",
  "phoenix-evolution",
- "phoenix-execpolicy",
  "phoenix-fleet",
  "phoenix-governance",
  "phoenix-graph-engine",
  "phoenix-harness",
  "phoenix-hooks",
  "phoenix-host-composition",
- "phoenix-identity",
  "phoenix-kanban",
  "phoenix-learning",
- "phoenix-letta",
  "phoenix-mcp",
  "phoenix-memory",
  "phoenix-messages",
  "phoenix-models",
  "phoenix-observability",
  "phoenix-orchestrator",
- "phoenix-persistence",
  "phoenix-plugins",
  "phoenix-proactive",
  "phoenix-projects",
@@ -8059,7 +8005,6 @@ dependencies = [
  "phoenix-runtime",
  "phoenix-sandbox",
  "phoenix-scheduler",
- "phoenix-secrets",
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage-surrealdb",
@@ -8068,9 +8013,9 @@ dependencies = [
  "phoenix-supervisor",
  "phoenix-swarm",
  "phoenix-tools",
- "phoenix-trust",
  "phoenix-tui",
  "phoenix-tui-session",
+ "phoenix-utils",
  "phoenix-vitals",
  "phoenix-voice",
  "phoenix-workforce",
@@ -8097,20 +8042,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-util",
-]
-
-[[package]]
-name = "phoenix-codeintel"
-version = "0.1.0"
-dependencies = [
- "phoenix-graph-engine",
-]
-
-[[package]]
-name = "phoenix-cognition"
-version = "0.1.0"
-dependencies = [
- "phoenix-memory",
 ]
 
 [[package]]
@@ -8179,13 +8110,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-concurrency"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
 name = "phoenix-config"
 version = "0.1.0"
 dependencies = [
@@ -8197,7 +8121,6 @@ dependencies = [
  "phoenix-sandbox",
  "phoenix-security",
  "phoenix-storage-surrealdb",
- "phoenix-trust",
  "serde",
  "serde_json",
  "serde_yaml",
@@ -8225,13 +8148,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-continuity"
-version = "0.1.0"
-dependencies = [
- "phoenix-storage-surrealdb",
-]
-
-[[package]]
 name = "phoenix-contracts"
 version = "0.1.0"
 dependencies = [
@@ -8255,7 +8171,7 @@ dependencies = [
 name = "phoenix-core-plugin-common"
 version = "0.1.0"
 dependencies = [
- "phoenix-utils-absolute-path",
+ "phoenix-utils",
  "semver",
  "serde",
  "serde_json",
@@ -8273,13 +8189,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "phoenix-cron"
-version = "0.1.0"
-dependencies = [
- "phoenix-scheduler",
 ]
 
 [[package]]
@@ -8323,7 +8232,7 @@ dependencies = [
 name = "phoenix-direct-tool-timing"
 version = "0.1.0"
 dependencies = [
- "phoenix-utils-critical-path",
+ "phoenix-utils",
 ]
 
 [[package]]
@@ -8479,13 +8388,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-epistemic"
-version = "0.1.0"
-dependencies = [
- "phoenix-memory",
-]
-
-[[package]]
 name = "phoenix-evals"
 version = "0.1.0"
 dependencies = [
@@ -8539,13 +8441,6 @@ dependencies = [
  "tokio-util",
  "tracing",
  "uuid",
-]
-
-[[package]]
-name = "phoenix-execpolicy"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -8693,7 +8588,6 @@ dependencies = [
  "parking_lot",
  "phoenix-code-mode",
  "phoenix-core",
- "phoenix-identity",
  "phoenix-models",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
@@ -8799,40 +8693,34 @@ dependencies = [
  "phoenix-agent",
  "phoenix-bot",
  "phoenix-channels",
- "phoenix-codeintel",
- "phoenix-cognition",
  "phoenix-company",
  "phoenix-company-workspace",
- "phoenix-concurrency",
  "phoenix-config",
- "phoenix-continuity",
  "phoenix-core",
  "phoenix-decisions",
  "phoenix-evolution",
- "phoenix-execpolicy",
  "phoenix-fleet",
  "phoenix-goals-core",
  "phoenix-governance",
  "phoenix-graph-engine",
  "phoenix-kanban",
  "phoenix-learning",
- "phoenix-letta",
  "phoenix-memory",
  "phoenix-messages",
  "phoenix-models",
  "phoenix-orchestrator",
- "phoenix-persistence",
  "phoenix-plugins",
  "phoenix-proactive",
  "phoenix-projects",
  "phoenix-sandbox",
  "phoenix-scheduler",
+ "phoenix-security",
  "phoenix-storage-surrealdb",
  "phoenix-subagents",
  "phoenix-superagent",
  "phoenix-swarm",
  "phoenix-tools",
- "phoenix-trust",
+ "phoenix-utils",
  "phoenix-vitals",
  "phoenix-workforce",
  "tempfile",
@@ -8853,7 +8741,7 @@ dependencies = [
  "native-tls",
  "opentelemetry",
  "opentelemetry_sdk",
- "phoenix-utils-rustls-provider",
+ "phoenix-utils",
  "reqwest 0.12.28",
  "rustls",
  "rustls-native-certs",
@@ -8874,13 +8762,6 @@ dependencies = [
  "url",
  "windows-sys 0.59.0",
  "zstd 0.13.4",
-]
-
-[[package]]
-name = "phoenix-identity"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -8985,13 +8866,6 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
-]
-
-[[package]]
-name = "phoenix-letta"
-version = "0.1.0"
-dependencies = [
- "phoenix-memory",
 ]
 
 [[package]]
@@ -9248,10 +9122,10 @@ dependencies = [
  "phoenix-agent",
  "phoenix-config",
  "phoenix-core",
- "phoenix-cron",
  "phoenix-models",
  "phoenix-plugin-sdk",
  "phoenix-runtime",
+ "phoenix-scheduler",
  "phoenix-storage-surrealdb",
  "phoenix-tools",
  "serde",
@@ -9273,13 +9147,6 @@ dependencies = [
  "futures",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "phoenix-persistence"
-version = "0.1.0"
-dependencies = [
- "phoenix-storage-surrealdb",
 ]
 
 [[package]]
@@ -9407,13 +9274,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-providers"
-version = "0.1.0"
-dependencies = [
- "phoenix-models",
-]
-
-[[package]]
 name = "phoenix-python"
 version = "0.1.0"
 dependencies = [
@@ -9515,8 +9375,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-observability",
  "phoenix-security",
- "phoenix-utils-absolute-path",
- "phoenix-utils-home-dir",
+ "phoenix-utils",
  "semver",
  "serde",
  "serde_json",
@@ -9587,13 +9446,6 @@ dependencies = [
  "schemars 1.2.3",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "phoenix-secrets"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -9758,8 +9610,8 @@ dependencies = [
  "chrono-tz",
  "parking_lot",
  "phoenix-core",
- "phoenix-identity",
  "phoenix-plugin-sdk",
+ "phoenix-security",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -9875,7 +9727,7 @@ dependencies = [
  "phoenix-core",
  "phoenix-models",
  "phoenix-plugins",
- "phoenix-trust",
+ "phoenix-security",
  "rand 0.8.8",
  "regex",
  "reqwest 0.12.28",
@@ -9939,23 +9791,17 @@ dependencies = [
  "hex",
  "phoenix-agent-eye",
  "phoenix-apply-patch",
- "phoenix-artifact",
- "phoenix-automations",
  "phoenix-bash",
- "phoenix-brain",
  "phoenix-browser",
- "phoenix-checkpoint",
  "phoenix-code-mode",
- "phoenix-codeintel",
  "phoenix-computer",
  "phoenix-config",
  "phoenix-core",
- "phoenix-cron",
  "phoenix-decisions",
  "phoenix-documents",
  "phoenix-environments",
- "phoenix-execpolicy",
  "phoenix-filesystem",
+ "phoenix-graph-engine",
  "phoenix-groupchat",
  "phoenix-hooks",
  "phoenix-journal",
@@ -9974,7 +9820,6 @@ dependencies = [
  "phoenix-security",
  "phoenix-skills",
  "phoenix-storage-surrealdb",
- "phoenix-trust",
  "phoenix-unified-exec",
  "phoenix-web",
  "regex",
@@ -9992,13 +9837,6 @@ dependencies = [
  "url",
  "uuid",
  "walkdir",
-]
-
-[[package]]
-name = "phoenix-trust"
-version = "0.1.0"
-dependencies = [
- "phoenix-security",
 ]
 
 [[package]]
@@ -10083,34 +9921,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "phoenix-utils-absolute-path"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
-name = "phoenix-utils-critical-path"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
-name = "phoenix-utils-home-dir"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
-name = "phoenix-utils-rustls-provider"
-version = "0.1.0"
-dependencies = [
- "phoenix-utils",
-]
-
-[[package]]
 name = "phoenix-vitals"
 version = "0.1.0"
 dependencies = [
@@ -10135,8 +9945,8 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "chrono",
- "phoenix-identity",
  "phoenix-plugin-sdk",
+ "phoenix-security",
  "reqwest 0.12.28",
  "serde",
  "serde_json",

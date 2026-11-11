@@ -709,12 +709,12 @@ async fn execute_turn(
     let cognition_enabled = config.memory.cognition.enabled
         && config
             .plugins
-            .get(phoenix_cognition::CognitionPlugin::ID)
+            .get(phoenix_memory::cognition_engine::CognitionPlugin::ID)
             .is_none_or(|activation| activation.enabled);
     let (cognition_plugins, cognition_unavailable) = if cognition_enabled {
-        match phoenix_cognition::service_from_config(config, "local", "default").await {
+        match phoenix_memory::cognition_engine::service_from_config(config, "local", "default").await {
             Ok(Some(service)) => (
-                Some(phoenix_cognition::CognitionPlugin::builtin_plugins(
+                Some(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
                     service,
                 )?),
                 None,
@@ -736,7 +736,7 @@ async fn execute_turn(
             .map_err(|error| anyhow::anyhow!("cannot assemble tools: {error}"))?;
     if let Some(reason) = cognition_unavailable {
         tools = tools
-            .with_unavailable_plugin(phoenix_cognition::CognitionPlugin::ID, reason)
+            .with_unavailable_plugin(phoenix_memory::cognition_engine::CognitionPlugin::ID, reason)
             .map_err(|error| anyhow::anyhow!("cannot record cognition plugin failure: {error}"))?;
     }
     let reviewer = setup::guardian_approval_reviewer(config, &models);

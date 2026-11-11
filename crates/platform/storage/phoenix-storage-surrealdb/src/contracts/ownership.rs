@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::Result;
-use phoenix_identity::UserId;
+use phoenix_security::identity::UserId;
 
 pub const LEGACY_OWNER: &str = "__legacy__";
 
@@ -72,7 +72,7 @@ pub trait OwnershipRepository: Send + Sync {
         &self,
         resource: OwnedResource,
         id: &str,
-        principal: &phoenix_identity::Principal,
+        principal: &phoenix_security::identity::Principal,
     ) -> Result<Ownership>;
     async fn set_resource_owner(
         &self,

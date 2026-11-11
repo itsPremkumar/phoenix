@@ -29,7 +29,7 @@ use axum::routing::get;
 use axum::Router;
 use base64::Engine as _;
 use futures_util::{SinkExt, StreamExt};
-use phoenix_identity::{Action, Principal, Resource};
+use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_tools::wake_word::{FrameEvent, WakeWordConfig, WakeWordSession};
 use serde_json::{json, Value};
 

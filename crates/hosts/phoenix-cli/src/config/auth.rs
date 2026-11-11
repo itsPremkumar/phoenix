@@ -142,7 +142,7 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
             let who = require_session(identity.as_ref()).await?;
             let id = revoke_args
                 .token_id
-                .parse::<phoenix_identity::TokenId>()
+                .parse::<phoenix_security::identity::TokenId>()
                 .map_err(|error| format!("invalid token identifier: {error}"))?;
             let revoked = identity.revoke_personal_access_token(id, who.id).await?;
             if revoked {
@@ -172,11 +172,11 @@ pub async fn run(args: &AuthArgs) -> Result<i32, Box<dyn std::error::Error>> {
 /// The principal behind the stored session, if there is one.
 async fn require_session(
     identity: &dyn IdentityRepository,
-) -> Result<phoenix_identity::Principal, Box<dyn std::error::Error>> {
+) -> Result<phoenix_security::identity::Principal, Box<dyn std::error::Error>> {
     let Some((email, token)) = crate::login::load_session()? else {
         return Err("not signed in — run `phoenix auth login` first".into());
     };
-    let hash = phoenix_identity::hash_token(&token);
+    let hash = phoenix_security::identity::hash_token(&token);
     let session = identity
         .get_session_by_token_hash(&hash)
         .await?
@@ -192,11 +192,11 @@ async fn require_session(
     let roles = user
         .roles
         .iter()
-        .filter_map(|role| role.parse::<phoenix_identity::Role>().ok())
+        .filter_map(|role| role.parse::<phoenix_security::identity::Role>().ok())
         .collect();
-    Ok(phoenix_identity::Principal {
+    Ok(phoenix_security::identity::Principal {
         id: user.id,
-        kind: phoenix_identity::PrincipalKind::Session,
+        kind: phoenix_security::identity::PrincipalKind::Session,
         email: Some(user.email),
         display_name: user.display_name,
         roles,

@@ -15,7 +15,7 @@ use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 use super::{
     bad, conflict, journal, ledger_for, load, map_error, mutate_with_state, not_found, ok,

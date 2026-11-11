@@ -13,10 +13,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_automations::{
+use phoenix_scheduler::automations::{
     AutomationJob, AutomationRun, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -86,7 +86,7 @@ pub struct CreateBody {
     /// The contract is checked against the job before the job is armed, so a contract
     /// that cannot be satisfied is refused at creation rather than discovered at 3am.
     #[serde(default)]
-    pub spec: Option<phoenix_automations::ExecutionSpec>,
+    pub spec: Option<phoenix_scheduler::automations::ExecutionSpec>,
 }
 
 /// Body of `PATCH /api/automations/{id}`.
@@ -332,7 +332,7 @@ async fn run_now(State(state): State<AppState>, Path(id): Path<String>) -> Respo
 async fn enable(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.automations.set_enabled(&id, true).await {
         Ok(job) => Json(job_json(&job)).into_response(),
-        Err(phoenix_automations::AutomationError::NotFound(_)) => {
+        Err(phoenix_scheduler::automations::AutomationError::NotFound(_)) => {
             api_error(StatusCode::NOT_FOUND, "automation not found")
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
@@ -342,7 +342,7 @@ async fn enable(State(state): State<AppState>, Path(id): Path<String>) -> Respon
 async fn disable(State(state): State<AppState>, Path(id): Path<String>) -> Response {
     match state.automations.set_enabled(&id, false).await {
         Ok(job) => Json(job_json(&job)).into_response(),
-        Err(phoenix_automations::AutomationError::NotFound(_)) => {
+        Err(phoenix_scheduler::automations::AutomationError::NotFound(_)) => {
             api_error(StatusCode::NOT_FOUND, "automation not found")
         }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),

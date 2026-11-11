@@ -28,26 +28,26 @@ tracing-subscriber.workspace = true
 async-trait.workspace = true
 base64.workspace = true
 phoenix-agent.workspace = true
-phoenix-cognition.workspace = true
+
 phoenix-acp.workspace = true
 phoenix-api.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-automations.workspace = true
-phoenix-checkpoint.workspace = true
+
+
 phoenix-config.workspace = true
-phoenix-brain.workspace = true
-phoenix-cron.workspace = true
+
+
 phoenix-channels.workspace = true
 phoenix-decisions.workspace = true
 phoenix-browser.workspace = true
 phoenix-voice.workspace = true
 phoenix-core.workspace = true
-phoenix-execpolicy.workspace = true
+
 phoenix-evolution.workspace = true
 phoenix-evals.workspace = true
 phoenix-harness.workspace = true
-phoenix-identity.workspace = true
-phoenix-letta.workspace = true
+
+
 phoenix-memory.workspace = true
 phoenix-models.workspace = true
 phoenix-vitals.workspace = true
@@ -62,7 +62,7 @@ phoenix-durable-core.workspace = true
 phoenix-durable-plugin.workspace = true
 phoenix-durable-storage.workspace = true
 phoenix-sandbox.workspace = true
-phoenix-secrets.workspace = true
+
 phoenix-skills.workspace = true
 phoenix-learning.workspace = true
 phoenix-scheduler.workspace = true
@@ -77,10 +77,10 @@ phoenix-tui-session.workspace = true
 phoenix-security.workspace = true
 phoenix-graph-engine.workspace = true
 phoenix-superagent.workspace = true
-phoenix-continuity.workspace = true
-phoenix-concurrency.workspace = true
+
+phoenix-utils.workspace = true
 phoenix-proactive.workspace = true
-phoenix-persistence.workspace = true
+
 phoenix-governance.workspace = true
 phoenix-bot.workspace = true
 phoenix-kanban.workspace = true
@@ -90,12 +90,12 @@ phoenix-workforce.workspace = true
 phoenix-fleet.workspace = true
 phoenix-company.workspace = true
 phoenix-company-workspace.workspace = true
-phoenix-codeintel.workspace = true
+
 phoenix-supervisor.workspace = true
 phoenix-subagents = { workspace = true, features = ["surreal"] }
 phoenix-swarm.workspace = true
 phoenix-tools.workspace = true
-phoenix-trust.workspace = true
+
 anyhow.workspace = true
 async-stream.workspace = true
 chrono.workspace = true

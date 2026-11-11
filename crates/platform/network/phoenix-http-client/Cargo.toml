@@ -6,6 +6,7 @@ publish = false
 description = "Hardened HTTP client with TLS, proxy and telemetry support (ported from codex-rs)"
 
 [dependencies]
+phoenix-utils.workspace = true
 bytes = { workspace = true }
 futures = "0.3"
 http = { workspace = true }
@@ -13,7 +14,7 @@ http-body = "1"
 httpdate = "0.3"
 native-tls = "0.2"
 opentelemetry = "0.30"
-phoenix-utils-rustls-provider = { path = "../../../compat/runtime/phoenix-utils-rustls-provider" }
+
 reqwest = { workspace = true, features = ["rustls-tls", "rustls-tls-native-roots", "stream", "cookies", "http2"] }
 rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
 rustls-native-certs = "0.8"

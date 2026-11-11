@@ -19,8 +19,8 @@ use axum::http::HeaderMap;
 use chrono::{Duration, Utc};
 use phoenix_config::Config;
 use phoenix_core::{PhoenixError, Result};
-use phoenix_identity::token::{hash_token, sign, verify};
-use phoenix_identity::{
+use phoenix_security::identity::token::{hash_token, sign, verify};
+use phoenix_security::identity::{
     hash_password, PasswordError, Permission, Principal, PrincipalKind, RbacPolicy, Role,
     SessionId, TokenClaims, TokenId, TokenKind, UserId,
 };
@@ -195,7 +195,7 @@ impl AuthService {
                 match identity.kv_get(SIGNING_KEY_KV).await? {
                     Some(existing) => Ok(existing),
                     None => {
-                        let generated = phoenix_identity::token::generate_signing_key();
+                        let generated = phoenix_security::identity::token::generate_signing_key();
                         identity.kv_set(SIGNING_KEY_KV, &generated).await?;
                         Ok(generated)
                     }
@@ -288,7 +288,7 @@ impl AuthService {
             let claims = verify(
                 token,
                 self.signing_key().await?.as_bytes(),
-                phoenix_identity::token::now_secs(),
+                phoenix_security::identity::token::now_secs(),
             )?;
             return match claims.kind {
                 TokenKind::Session => self.resolve_session(token).await,
@@ -448,7 +448,7 @@ impl AuthService {
             .get_user_by_email(email)
             .await?
             .ok_or_else(|| PhoenixError::from(AuthError::InvalidCredentials))?;
-        if !phoenix_identity::verify_password(&user.password_hash, password) {
+        if !phoenix_security::identity::verify_password(&user.password_hash, password) {
             return Err(AuthError::InvalidCredentials.into());
         }
         if !user.is_active() {
@@ -459,8 +459,8 @@ impl AuthService {
         let claims = TokenClaims {
             sub: user.id.to_string(),
             kind: TokenKind::Session,
-            iat: phoenix_identity::token::now_secs(),
-            exp: phoenix_identity::token::now_secs() + self.session_ttl.num_seconds(),
+            iat: phoenix_security::identity::token::now_secs(),
+            exp: phoenix_security::identity::token::now_secs() + self.session_ttl.num_seconds(),
             jti: session.to_string(),
             roles: user.roles.clone(),
             scopes: Vec::new(),
@@ -504,7 +504,7 @@ impl AuthService {
                     entity: "user",
                     id: principal.id.to_string(),
                 })?;
-        if !phoenix_identity::verify_password(&user.password_hash, current_password) {
+        if !phoenix_security::identity::verify_password(&user.password_hash, current_password) {
             return Err(AuthError::WrongPassword.into());
         }
         let hash = hash_password(new_password)
@@ -527,8 +527,8 @@ impl AuthService {
         let claims = TokenClaims {
             sub: principal.id.to_string(),
             kind: TokenKind::PersonalAccessToken,
-            iat: phoenix_identity::token::now_secs(),
-            exp: phoenix_identity::token::now_secs()
+            iat: phoenix_security::identity::token::now_secs(),
+            exp: phoenix_security::identity::token::now_secs()
                 + expires_in_days.unwrap_or(365).max(1) * 24 * 60 * 60,
             jti: id.to_string(),
             roles: Vec::new(),
@@ -578,7 +578,7 @@ pub(crate) fn bearer_token(headers: &HeaderMap) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_identity::Resource;
+    use phoenix_security::identity::Resource;
     use tempfile::tempdir;
 
     async fn service(allow_registration: bool) -> (AuthService, tempfile::TempDir) {
@@ -690,11 +690,11 @@ mod tests {
         // The scope narrows what the token may do.
         assert!(service.allows(
             &resolved,
-            Permission::new(Resource::Threads, phoenix_identity::Action::Read)
+            Permission::new(Resource::Threads, phoenix_security::identity::Action::Read)
         ));
         assert!(!service.allows(
             &resolved,
-            Permission::new(Resource::Tasks, phoenix_identity::Action::Execute)
+            Permission::new(Resource::Tasks, phoenix_security::identity::Action::Execute)
         ));
     }
 

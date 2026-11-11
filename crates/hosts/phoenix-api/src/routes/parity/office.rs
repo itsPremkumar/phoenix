@@ -23,7 +23,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 
 use super::{
@@ -700,8 +700,8 @@ async fn multimodal_capabilities(State(state): State<AppState>, principal: Princ
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -805,8 +805,8 @@ async fn queue_ocr(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Create,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Create,
     ) {
         return response;
     }
@@ -1029,8 +1029,8 @@ async fn queue_stt(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Create,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Create,
     ) {
         return response;
     }
@@ -1175,8 +1175,8 @@ async fn queue_tts(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Create,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Create,
     ) {
         return response;
     }
@@ -1347,8 +1347,8 @@ async fn list_multimodal_requests(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -1380,8 +1380,8 @@ async fn get_multimodal_request(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -1405,8 +1405,8 @@ async fn list_multimodal_request_events(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -1503,8 +1503,8 @@ async fn queue_image(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Create,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Create,
     ) {
         return response;
     }

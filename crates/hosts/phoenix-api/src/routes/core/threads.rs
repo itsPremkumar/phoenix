@@ -1234,9 +1234,9 @@ async fn create_suggestion(
     };
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Threads,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Threads,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return api_error(StatusCode::FORBIDDEN, "thread read permission is required");
@@ -2276,7 +2276,7 @@ async fn get_mode(
         Err(error) => return thread_error(error),
     };
     let mode =
-        phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default);
+        phoenix_security::trust::SessionMode::parse(&raw).unwrap_or(phoenix_security::trust::SessionMode::Default);
     Json(json!({
         "thread_id": id.to_string(),
         "mode": mode.as_str(),
@@ -2302,12 +2302,12 @@ async fn set_mode(
     let Some(requested) = body.get("mode").and_then(Value::as_str) else {
         return api_error(StatusCode::BAD_REQUEST, "`mode` is required");
     };
-    let Some(mode) = phoenix_trust::SessionMode::parse(requested) else {
+    let Some(mode) = phoenix_security::trust::SessionMode::parse(requested) else {
         return api_error(
             StatusCode::BAD_REQUEST,
             &format!(
                 "`{requested}` is not a permission mode; use one of: {}",
-                phoenix_trust::SessionMode::all()
+                phoenix_security::trust::SessionMode::all()
                     .iter()
                     .map(|mode| mode.as_str())
                     .collect::<Vec<_>>()

@@ -120,7 +120,7 @@ pub async fn mode(json: bool) -> Result<()> {
     let config = Config::load().unwrap_or_default();
     if json {
         let payload = serde_json::json!({
-            "modes": phoenix_trust::SessionMode::all()
+            "modes": phoenix_security::trust::SessionMode::all()
                 .iter()
                 .map(|mode| serde_json::json!({
                     "id": mode.as_str(),
@@ -137,7 +137,7 @@ pub async fn mode(json: bool) -> Result<()> {
         return Ok(());
     }
     println!("{:<20} {:<32} {}", "MODE", "LABEL", "SETTABLE");
-    for mode in phoenix_trust::SessionMode::all() {
+    for mode in phoenix_security::trust::SessionMode::all() {
         println!(
             "{:<20} {:<32} {}",
             mode.as_str(),

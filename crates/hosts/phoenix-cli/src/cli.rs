@@ -13,11 +13,11 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 ///
 /// The names are the ones the modes are known by everywhere else, so a mode written on
 /// the command line, in a settings file and in the API is the same word everywhere.
-fn parse_permission_mode(value: &str) -> Result<phoenix_trust::SessionMode, String> {
-    phoenix_trust::SessionMode::parse(value).ok_or_else(|| {
+fn parse_permission_mode(value: &str) -> Result<phoenix_security::trust::SessionMode, String> {
+    phoenix_security::trust::SessionMode::parse(value).ok_or_else(|| {
         format!(
             "`{value}` is not a permission mode; use one of: {}",
-            phoenix_trust::SessionMode::all()
+            phoenix_security::trust::SessionMode::all()
                 .iter()
                 .map(|mode| mode.as_str())
                 .collect::<Vec<_>>()
@@ -2636,7 +2636,7 @@ pub struct ExecArgs {
         global = true,
         value_parser = parse_permission_mode
     )]
-    pub permission_mode: Option<phoenix_trust::SessionMode>,
+    pub permission_mode: Option<phoenix_security::trust::SessionMode>,
 
     /// The name other sessions address this one by.
     ///

@@ -15,7 +15,7 @@
 //!   resources. It may read them, because it is the local operator's own automation, but it
 //!   can never take ownership of them.
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::{OwnedResource, Ownership, OwnershipRepository};
 
 /// The resource a request path refers to.

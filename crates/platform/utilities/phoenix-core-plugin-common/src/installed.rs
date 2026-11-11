@@ -1,6 +1,6 @@
 //! Read-only installed-version selection and persisted installation identity.
 
-use phoenix_utils_absolute_path::AbsolutePathBuf;
+use phoenix_utils::absolute_path::AbsolutePathBuf;
 use semver::Version;
 use serde::Deserialize;
 use serde::Serialize;

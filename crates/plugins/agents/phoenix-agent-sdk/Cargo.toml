@@ -20,7 +20,7 @@ uniffi = [
     "dep:phoenix-context-management",
     "dep:thiserror",
     "dep:anyhow",
-    "dep:phoenix-providers",
+    "dep:phoenix-models",
     "dep:futures",
     "dep:serde_json",
     "dep:tokio",
@@ -35,7 +35,7 @@ agent-client-protocol-schema = "1"
 
 uniffi = { version = "0.32", features = ["cli"], optional = true }
 thiserror = { version = "2", optional = true }
-phoenix-providers = { version = "0.1.0", path = "../../../compat/models/phoenix-providers", features = ["rustls-tls"], optional = true }
+phoenix-models = { workspace = true, features = ["rustls-tls"], optional = true }
 phoenix-context-management = { version = "0.1.0", path = "../phoenix-context-management", optional = true }
 futures = { version = "0.3", optional = true }
 serde_json = { version = "1", optional = true }

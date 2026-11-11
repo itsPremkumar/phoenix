@@ -42,9 +42,9 @@ async fn discover_models(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Models,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Models,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return crate::api_error(StatusCode::FORBIDDEN, "model read permission is required");
@@ -92,9 +92,9 @@ async fn refresh_models(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Providers,
-            phoenix_identity::Action::Admin,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Providers,
+            phoenix_security::identity::Action::Admin,
         ),
     ) {
         return crate::api_error(
@@ -237,9 +237,9 @@ fn discovery_supported_fields() -> Value {
 async fn moa_status(State(state): State<AppState>, principal: Principal) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Models,
-            phoenix_identity::Action::Read,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Models,
+            phoenix_security::identity::Action::Read,
         ),
     ) {
         return crate::api_error(StatusCode::FORBIDDEN, "model read permission is required");
@@ -284,9 +284,9 @@ async fn run_moa(
 ) -> Response {
     if !state.auth.allows(
         &principal,
-        phoenix_identity::Permission::new(
-            phoenix_identity::Resource::Models,
-            phoenix_identity::Action::Execute,
+        phoenix_security::identity::Permission::new(
+            phoenix_security::identity::Resource::Models,
+            phoenix_security::identity::Action::Execute,
         ),
     ) {
         return crate::api_error(

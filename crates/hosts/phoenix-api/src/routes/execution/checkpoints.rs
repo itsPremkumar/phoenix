@@ -3,7 +3,7 @@
 use axum::extract::{Path, State};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_continuity::checkpoint_routes::{
+use phoenix_storage_surrealdb::continuity::checkpoint_routes::{
     self as engine_routes, CheckpointRouteState, CreateCheckpoint,
 };
 

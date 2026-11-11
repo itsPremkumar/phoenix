@@ -62,7 +62,7 @@ use axum::extract::{Path, State};
 use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_identity::{Action, Principal, Resource};
+use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage_surrealdb::{GroupEventRow, GroupMessageRow, GroupPresenceRow, GroupRow};
 use serde::Deserialize;

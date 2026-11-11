@@ -6,7 +6,8 @@ publish = false
 description = "Shared plugin contract types (ported from codex-rs core-plugin-common)"
 
 [dependencies]
-phoenix-utils-absolute-path = { path = "../../../compat/runtime/phoenix-utils-absolute-path" }
+phoenix-utils.workspace = true
+
 semver = "1"
 serde = { workspace = true, features = ["derive"] }
 thiserror = { workspace = true }

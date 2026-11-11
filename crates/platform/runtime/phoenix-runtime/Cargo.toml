@@ -7,14 +7,15 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+phoenix-utils.workspace = true
 phoenix-apply-patch.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
 phoenix-observability.workspace = true
 phoenix-security.workspace = true
 # install_context / build_info modules (former phoenix-install-context / phoenix-build-info)
-phoenix-utils-absolute-path.workspace = true
-phoenix-utils-home-dir.workspace = true
+
+
 chrono.workspace = true
 serde.workspace = true
 serde_json.workspace = true

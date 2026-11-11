@@ -14,7 +14,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_cron::CronSchedule;
+use phoenix_scheduler::cron::CronSchedule;
 use phoenix_storage_surrealdb::{
     CronJobRow, CronJobUpdate, CronRepository, NewCronJob, StoreCronRepository,
 };

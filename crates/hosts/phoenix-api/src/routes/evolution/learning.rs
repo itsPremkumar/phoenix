@@ -15,7 +15,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_epistemic::Confidence;
+use phoenix_memory::epistemics::Confidence;
 use phoenix_storage_surrealdb::FeedbackKind;
 
 use crate::AppState;

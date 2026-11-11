@@ -2,23 +2,23 @@
 #![allow(unused_imports, unused_variables, dead_code)]
 
 pub use phoenix_agent_eye as agent_eye;
-pub use phoenix_artifact as artifact_verify;
-pub use phoenix_automations::automations;
-pub use phoenix_brain::brain_tools;
+pub use phoenix_storage_surrealdb::artifact as artifact_verify;
+pub use phoenix_scheduler::automations::automations;
+pub use phoenix_memory::brain::brain_tools;
 pub use phoenix_browser::browser;
-pub use phoenix_codeintel::ast_grep;
+pub use phoenix_graph_engine::codeintel::ast_grep;
 pub use phoenix_journal as bot_work_journal;
 pub use phoenix_multimodal::audio;
 pub use phoenix_multimodal::wake_word;
 pub mod capability;
 pub mod builtins;
-pub use phoenix_codeintel::code_exec;
-pub use phoenix_codeintel::code_graph;
-pub use phoenix_codeintel::code_index;
+pub use phoenix_graph_engine::codeintel::code_exec;
+pub use phoenix_graph_engine::codeintel::code_graph;
+pub use phoenix_graph_engine::codeintel::code_index;
 pub mod code_mode;
 pub use phoenix_computer as computer;
 pub use phoenix_computer::computer_windows;
-pub use phoenix_cron::cron_tool;
+pub use phoenix_scheduler::cron::cron_tool;
 pub use phoenix_decisions::decisions;
 pub use phoenix_documents::documents;
 pub use phoenix_groupchat as group_chat;
@@ -29,14 +29,14 @@ pub mod invocation_guard;
 pub use phoenix_kanban as kanban;
 pub mod lifecycle;
 pub mod process;
-pub use phoenix_codeintel::repo_map;
-pub use phoenix_codeintel::repo_twin;
+pub use phoenix_graph_engine::codeintel::repo_map;
+pub use phoenix_graph_engine::codeintel::repo_twin;
 pub mod sandbox;
 pub use phoenix_filesystem::search;
 pub mod sessions;
 pub mod spill;
-pub use phoenix_codeintel::syntax_guard;
-pub use phoenix_codeintel::test_runner;
+pub use phoenix_graph_engine::codeintel::syntax_guard;
+pub use phoenix_graph_engine::codeintel::test_runner;
 pub mod tool_search;
 pub mod toolsets;
 pub use phoenix_multimodal::ocr;
@@ -50,12 +50,12 @@ pub use lifecycle::{
     ToolOutcome,
 };
 pub use phoenix_agent_eye::*;
-pub use phoenix_artifact::*;
+pub use phoenix_storage_surrealdb::artifact::*;
 pub use phoenix_bash::*;
-pub use phoenix_brain::*;
+pub use phoenix_memory::brain::*;
 pub use phoenix_browser::*;
 pub use phoenix_code_mode::{CodeModeConfig, CodeModeMode};
-pub use phoenix_codeintel::*;
+pub use phoenix_graph_engine::codeintel::*;
 pub use phoenix_computer::*;
 pub use phoenix_decisions::*;
 pub use phoenix_documents::*;
@@ -173,7 +173,7 @@ pub struct ToolPolicyConfig {
     pub auto_mode_max_risk: Option<RiskLevel>,
     /// Execpolicy `.rules` loaded for this process. When a rule matches a `shell_exec` command
     /// its decision replaces the tool-policy heuristic (operator denials stay terminal).
-    pub rules: phoenix_execpolicy::Policy,
+    pub rules: phoenix_security::execpolicy::Policy,
     /// MCP server configurations. Each enabled server's tools are exposed as `mcp.<server>.<tool>`.
     pub mcp_servers: Vec<phoenix_mcp::McpServerConfig>,
     /// Hooks executed around tool calls and turns.
@@ -193,7 +193,7 @@ pub struct ToolPolicyConfig {
     /// capabilities keeps the existing behaviour. Once it is present, an unclassified
     /// capability is refused at every origin, because that is the fold the matrix
     /// defines.
-    pub gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
+    pub gate: Option<std::sync::Arc<phoenix_security::trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     pub store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
@@ -301,7 +301,7 @@ pub struct ToolPolicyConfig {
     ///
     /// It decides what happens to a message that arrives from another session, and
     /// whether a message that leaves this machine needs an explicit approval.
-    pub messaging: phoenix_trust::MessagingPolicy,
+    pub messaging: phoenix_security::trust::MessagingPolicy,
     /// This host's machine identifier.
     ///
     /// The identifier is the isolation boundary for cross-session messaging: two
@@ -939,7 +939,7 @@ pub struct ToolRegistry {
     host_scope_id: Option<String>,
     foreground_exec_budget_ms: Option<u64>,
     policy: PermissionPolicy,
-    rules: phoenix_execpolicy::Policy,
+    rules: phoenix_security::execpolicy::Policy,
     shell_allowlist: Vec<String>,
     shell_enabled: bool,
     /// Containment runtime for shell tools when `os_enforced` is selected.
@@ -979,7 +979,7 @@ pub struct ToolRegistry {
     /// The open claims of this run.
     claims: Option<std::sync::Arc<phoenix_office::ClaimLedger>>,
     /// The trust dispatcher.
-    gate: Option<std::sync::Arc<phoenix_trust::Dispatcher>>,
+    gate: Option<std::sync::Arc<phoenix_security::trust::Dispatcher>>,
     /// The store used by the `session_search` tool, and the store that records the artifact
     /// lineage of every write.
     store: Option<std::sync::Arc<phoenix_storage_surrealdb::Store>>,
@@ -1067,7 +1067,7 @@ pub struct ToolRegistry {
     /// not narrowed.
     allowed_tools: Option<std::collections::BTreeSet<String>>,
     /// The cross-session messaging policy.
-    messaging: phoenix_trust::MessagingPolicy,
+    messaging: phoenix_security::trust::MessagingPolicy,
     /// This host's machine identifier. The isolation boundary for messaging.
     machine_id: String,
     /// The risk level at or below which the `auto` mode approves a call unattended.
@@ -1297,7 +1297,7 @@ impl ToolRegistry {
     }
 
     /// The cross-session messaging policy.
-    pub fn messaging(&self) -> &phoenix_trust::MessagingPolicy {
+    pub fn messaging(&self) -> &phoenix_security::trust::MessagingPolicy {
         &self.messaging
     }
 
@@ -1311,11 +1311,11 @@ impl ToolRegistry {
     /// A session that has never been configured runs as `default`. A stored mode the
     /// trust layer does not recognise is treated as `default` too, because an unknown
     /// posture must not be a permissive one.
-    pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_trust::SessionMode> {
+    pub async fn session_mode(&self, session_id: &str) -> Option<phoenix_security::trust::SessionMode> {
         let repository = self.conversation_repository()?;
         let thread_id = session_id.parse().ok()?;
         let raw = repository.thread_mode(thread_id).await.ok()?;
-        Some(phoenix_trust::SessionMode::parse(&raw).unwrap_or(phoenix_trust::SessionMode::Default))
+        Some(phoenix_security::trust::SessionMode::parse(&raw).unwrap_or(phoenix_security::trust::SessionMode::Default))
     }
 
     /// Clone this registry with every filesystem-reaching tool re-rooted at `roots`.
@@ -2574,11 +2574,11 @@ impl ToolRegistry {
         };
         let fingerprint = call_fingerprint(&spec.name, arguments);
         let gated = match dispatcher.decide(&spec.name, origin, &fingerprint, spec.risk) {
-            phoenix_trust::DispatchOutcome::Allow { .. } => return base,
-            phoenix_trust::DispatchOutcome::NeedsApproval { reason, .. } => {
+            phoenix_security::trust::DispatchOutcome::Allow { .. } => return base,
+            phoenix_security::trust::DispatchOutcome::NeedsApproval { reason, .. } => {
                 ToolDecision::Ask { reason }
             }
-            phoenix_trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
+            phoenix_security::trust::DispatchOutcome::Deny { reason } => ToolDecision::Deny { reason },
         };
         strictest_decision(base, gated)
     }
@@ -2598,16 +2598,16 @@ impl ToolRegistry {
         &self,
         base: ToolDecision,
         spec: &ToolSpec,
-        mode: phoenix_trust::SessionMode,
+        mode: phoenix_security::trust::SessionMode,
     ) -> ToolDecision {
-        if matches!(mode, phoenix_trust::SessionMode::Default) {
+        if matches!(mode, phoenix_security::trust::SessionMode::Default) {
             return base;
         }
-        let class = phoenix_trust::classify_capability(&spec.name);
+        let class = phoenix_security::trust::classify_capability(&spec.name);
         // The `auto` mode has its own ceiling. The base policy's ceiling applies in
         // every mode, and reusing it here would make the mode a decoration.
         let ceiling = self.auto_mode_max_risk;
-        phoenix_trust::fold_mode(mode, base, class, spec.risk, ceiling)
+        phoenix_security::trust::fold_mode(mode, base, class, spec.risk, ceiling)
     }
 
     fn decision_for(
@@ -2615,7 +2615,7 @@ impl ToolRegistry {
         spec: &ToolSpec,
         arguments: &Value,
         origin: crate::lifecycle::Origin,
-        mode: phoenix_trust::SessionMode,
+        mode: phoenix_security::trust::SessionMode,
     ) -> ToolDecision {
         // The `tool_call` bridge is a pass-through, so it is decided by the tool it
         // dispatches to. Otherwise a destructive tool would look read-only to the policy
@@ -2706,23 +2706,23 @@ impl ToolRegistry {
             return base;
         };
         let fallback = if matches!(base, ToolDecision::Allow) {
-            phoenix_execpolicy::Decision::Allow
+            phoenix_security::execpolicy::Decision::Allow
         } else {
-            phoenix_execpolicy::Decision::Prompt
+            phoenix_security::execpolicy::Decision::Prompt
         };
         let evaluation = self.rules.check(&command, &|_: &[String]| fallback);
         match evaluation.decision {
-            phoenix_execpolicy::Decision::Allow => ToolDecision::Allow,
-            phoenix_execpolicy::Decision::Prompt => ToolDecision::Ask {
-                reason: phoenix_execpolicy::prompt_reason(&command, &evaluation).unwrap_or_else(
+            phoenix_security::execpolicy::Decision::Allow => ToolDecision::Allow,
+            phoenix_security::execpolicy::Decision::Prompt => ToolDecision::Ask {
+                reason: phoenix_security::execpolicy::prompt_reason(&command, &evaluation).unwrap_or_else(
                     || match &base {
                         ToolDecision::Ask { reason } => reason.clone(),
                         _ => "command requires approval".to_string(),
                     },
                 ),
             },
-            phoenix_execpolicy::Decision::Forbidden => ToolDecision::Deny {
-                reason: phoenix_execpolicy::forbidden_reason(&command, &evaluation),
+            phoenix_security::execpolicy::Decision::Forbidden => ToolDecision::Deny {
+                reason: phoenix_security::execpolicy::forbidden_reason(&command, &evaluation),
             },
         }
     }
@@ -2730,7 +2730,7 @@ impl ToolRegistry {
     /// Read the current runtime policy decision for an invocation. Tool discovery is advisory;
     /// callers that resume deferred work must re-check this immediately before dispatch.
     pub fn decision(&self, name: &str) -> ToolDecision {
-        self.decision_in_mode(name, phoenix_trust::SessionMode::Default)
+        self.decision_in_mode(name, phoenix_security::trust::SessionMode::Default)
     }
 
     /// Read the decision for a tool under a particular session mode.
@@ -2738,7 +2738,7 @@ impl ToolRegistry {
     /// The agent uses this to answer "would this call need a decision?" *before* it
     /// dispatches, so the two answers must agree. Folding the mode in here is what makes
     /// them agree.
-    pub fn decision_in_mode(&self, name: &str, mode: phoenix_trust::SessionMode) -> ToolDecision {
+    pub fn decision_in_mode(&self, name: &str, mode: phoenix_security::trust::SessionMode) -> ToolDecision {
         let Some(spec) = self.find_spec(name) else {
             return ToolDecision::Deny {
                 reason: "tool is not registered".into(),
@@ -4814,7 +4814,7 @@ impl ToolRegistry {
         let Some(root) = self.checkpoint_root.clone() else {
             return ToolOutput::error("no repository is configured for checkpoints");
         };
-        let store = match phoenix_checkpoint::CheckpointStore::open(root) {
+        let store = match phoenix_storage_surrealdb::checkpoint::CheckpointStore::open(root) {
             Ok(store) => store,
             Err(error) => return ToolOutput::error(error.to_string()),
         };
@@ -9002,18 +9002,18 @@ mod tests {
 
         // The gate classifies exactly one capability. Everything else is forbidden,
         // because an unclassified capability folds to Forbidden.
-        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        let mut matrix = phoenix_security::trust::OriginGateMatrix::new();
         matrix.set(
             "fs_read",
             Origin::LoopRun,
-            phoenix_trust::GateRequirement::Ungated,
+            phoenix_security::trust::GateRequirement::Ungated,
         );
-        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
-            phoenix_trust::HostTrustPolicy::new(),
+        let gate = std::sync::Arc::new(phoenix_security::trust::Dispatcher::new(
+            phoenix_security::trust::HostTrustPolicy::new(),
             matrix,
-            phoenix_trust::CapabilityOverridePolicy::new(),
-            phoenix_trust::PersistentApprovalPolicy::new(),
-            phoenix_trust::AutoApproveSetting::default(),
+            phoenix_security::trust::CapabilityOverridePolicy::new(),
+            phoenix_security::trust::PersistentApprovalPolicy::new(),
+            phoenix_security::trust::AutoApproveSetting::default(),
         ));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -9052,18 +9052,18 @@ mod tests {
     #[tokio::test]
     async fn the_gate_never_widens_a_policy_decision() {
         let dir = tempfile::tempdir().unwrap();
-        let mut matrix = phoenix_trust::OriginGateMatrix::new();
+        let mut matrix = phoenix_security::trust::OriginGateMatrix::new();
         matrix.set(
             "fs_write",
             Origin::LoopRun,
-            phoenix_trust::GateRequirement::Allow,
+            phoenix_security::trust::GateRequirement::Allow,
         );
-        let gate = std::sync::Arc::new(phoenix_trust::Dispatcher::new(
-            phoenix_trust::HostTrustPolicy::new(),
+        let gate = std::sync::Arc::new(phoenix_security::trust::Dispatcher::new(
+            phoenix_security::trust::HostTrustPolicy::new(),
             matrix,
-            phoenix_trust::CapabilityOverridePolicy::new(),
-            phoenix_trust::PersistentApprovalPolicy::new(),
-            phoenix_trust::AutoApproveSetting::default(),
+            phoenix_security::trust::CapabilityOverridePolicy::new(),
+            phoenix_security::trust::PersistentApprovalPolicy::new(),
+            phoenix_security::trust::AutoApproveSetting::default(),
         ));
         let registry = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],
@@ -10389,8 +10389,8 @@ mod tests {
         assert_ne!(structured(&failed)["exit_code"], 0);
     }
 
-    fn parse_rules(contents: &str) -> phoenix_execpolicy::Policy {
-        let mut parser = phoenix_execpolicy::PolicyParser::new();
+    fn parse_rules(contents: &str) -> phoenix_security::execpolicy::Policy {
+        let mut parser = phoenix_security::execpolicy::PolicyParser::new();
         parser.parse("test.rules", contents).unwrap();
         parser.build()
     }
@@ -11611,7 +11611,7 @@ mod tests {
                 .unwrap(),
             &json!({"name": "shell_exec", "arguments": {"program": "echo"}}),
             crate::lifecycle::Origin::LoopRun,
-            phoenix_trust::SessionMode::Default,
+            phoenix_security::trust::SessionMode::Default,
         );
         assert!(
             matches!(decision, ToolDecision::Allow),
@@ -11658,7 +11658,7 @@ mod tests {
                 .unwrap(),
             &json!({"name": "fs_read", "arguments": {"path": "a.txt"}}),
             crate::lifecycle::Origin::LoopRun,
-            phoenix_trust::SessionMode::Default,
+            phoenix_security::trust::SessionMode::Default,
         );
         assert!(matches!(decision, ToolDecision::Allow));
     }

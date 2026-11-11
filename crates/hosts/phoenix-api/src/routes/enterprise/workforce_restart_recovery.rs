@@ -28,7 +28,7 @@ use axum::response::Response;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::SwarmState;
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;
@@ -110,8 +110,8 @@ async fn restart_recovery_scan(State(state): State<AppState>, principal: Princip
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Goals,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Goals,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -393,12 +393,12 @@ fn require_recovery_admin(state: &AppState, principal: &Principal) -> Result<(),
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
-    if principal.has_role(phoenix_identity::Role::Admin)
+    if principal.has_role(phoenix_security::identity::Role::Admin)
         || state.auth.allows(
             principal,
-            phoenix_identity::Permission::new(
-                phoenix_identity::Resource::Goals,
-                phoenix_identity::Action::Admin,
+            phoenix_security::identity::Permission::new(
+                phoenix_security::identity::Resource::Goals,
+                phoenix_security::identity::Action::Admin,
             ),
         )
     {

@@ -27,7 +27,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::json;
 
-use phoenix_letta::{
+use phoenix_memory::letta::{
     Actor, DreamTrigger, MemoryBlock, MessageEntry, ProposalState, SearchMode, SearchQuery,
 };
 
@@ -329,7 +329,7 @@ async fn put_block(
         .await
         .ok()
         .flatten();
-    let now = phoenix_letta::time::now();
+    let now = phoenix_memory::letta::time::now();
     let block = MemoryBlock {
         label: label.clone(),
         value: body.value.clone(),
@@ -394,8 +394,8 @@ async fn edit_block(
         .into_response(),
         Err(error) => {
             let status = match error {
-                phoenix_letta::LettaError::NotFound { .. } => StatusCode::NOT_FOUND,
-                phoenix_letta::LettaError::Protected(_) | phoenix_letta::LettaError::Limit(_) => {
+                phoenix_memory::letta::LettaError::NotFound { .. } => StatusCode::NOT_FOUND,
+                phoenix_memory::letta::LettaError::Protected(_) | phoenix_memory::letta::LettaError::Limit(_) => {
                     StatusCode::FORBIDDEN
                 }
                 _ => StatusCode::BAD_REQUEST,
@@ -456,7 +456,7 @@ async fn read_tree(
         .await
     {
         Ok(files) => {
-            let context = phoenix_letta::context_files(&files, service.layout());
+            let context = phoenix_memory::letta::context_files(&files, service.layout());
             Json(json!({
                 "data": {
                     "layout": service.layout().as_str(),
@@ -499,7 +499,7 @@ async fn sync_tree(
             return crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
         }
     };
-    let revision = phoenix_letta::git::head(service.memory_root()).unwrap_or_default();
+    let revision = phoenix_memory::letta::git::head(service.memory_root()).unwrap_or_default();
     match service
         .memfs()
         .sync(
@@ -562,7 +562,7 @@ async fn list_subagents(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let catalogue = phoenix_letta::discover_subagents(
+    let catalogue = phoenix_memory::letta::discover_subagents(
         Some(std::path::Path::new(".")),
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
@@ -596,7 +596,7 @@ async fn list_commands(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let catalogue = phoenix_letta::commands::discover(
+    let catalogue = phoenix_memory::letta::commands::discover(
         Some(std::path::Path::new(".")),
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
@@ -637,7 +637,7 @@ async fn expand_command(
         return unavailable();
     };
     let _ = principal;
-    let catalogue = phoenix_letta::commands::discover(
+    let catalogue = phoenix_memory::letta::commands::discover(
         Some(std::path::Path::new(".")),
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))
@@ -647,11 +647,11 @@ async fn expand_command(
     let Some(command) = catalogue.get(&name) else {
         return crate::api_error(StatusCode::NOT_FOUND, "no command with that name");
     };
-    match phoenix_letta::commands::expand(
+    match phoenix_memory::letta::commands::expand(
         &command.body,
         &body.arguments,
-        &phoenix_letta::RefusingShellRunner,
-        &phoenix_letta::RefusingFileReader,
+        &phoenix_memory::letta::RefusingShellRunner,
+        &phoenix_memory::letta::RefusingFileReader,
     ) {
         Ok(expansion) => Json(json!({
             "data": {
@@ -752,7 +752,7 @@ async fn index_message(
         created_at: body
             .created_at
             .clone()
-            .unwrap_or_else(phoenix_letta::time::now),
+            .unwrap_or_else(phoenix_memory::letta::time::now),
     };
     match service.search().index(&entry).await {
         Ok(()) => (
@@ -910,7 +910,7 @@ async fn list_mods(State(state): State<AppState>) -> Response {
     let Some(_service) = state.letta.as_ref() else {
         return unavailable();
     };
-    let registry = phoenix_letta::mods::discover(
+    let registry = phoenix_memory::letta::mods::discover(
         Some(std::path::Path::new(".")),
         std::env::var_os("HOME")
             .or_else(|| std::env::var_os("USERPROFILE"))

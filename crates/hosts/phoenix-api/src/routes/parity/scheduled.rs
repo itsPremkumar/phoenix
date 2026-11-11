@@ -23,8 +23,8 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_cron::CronSchedule;
-use phoenix_identity::Principal;
+use phoenix_scheduler::cron::CronSchedule;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::scheduled::{JobState, NewScheduledJob, ScheduledJob};
 
 use super::{

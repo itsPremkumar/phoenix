@@ -4,7 +4,7 @@
 //! `list_agents`, and delivers a short note with `send_message`.
 //!
 //! The tools never decide for themselves whether a message may travel — that is the
-//! [`phoenix_trust::messaging`] policy, and the tools apply it. What the tools do
+//! [`phoenix_security::trust::messaging`] policy, and the tools apply it. What the tools do
 //! decide is *who* the message goes to: a name that answers to more than one session is
 //! refused, because a message that might have gone to the wrong session is worse than
 //! no message.
@@ -167,10 +167,10 @@ pub async fn send_message(
     let sender_mode = registry
         .session_mode(&from_session_id)
         .await
-        .unwrap_or(phoenix_trust::SessionMode::Default);
-    let receiver_mode = phoenix_trust::SessionMode::parse(&peer.mode)
-        .unwrap_or(phoenix_trust::SessionMode::Default);
-    let disposition = phoenix_trust::evaluate_delivery(
+        .unwrap_or(phoenix_security::trust::SessionMode::Default);
+    let receiver_mode = phoenix_security::trust::SessionMode::parse(&peer.mode)
+        .unwrap_or(phoenix_security::trust::SessionMode::Default);
+    let disposition = phoenix_security::trust::evaluate_delivery(
         &registry.messaging(),
         sender_mode,
         &registry.machine_id(),
@@ -179,16 +179,16 @@ pub async fn send_message(
     );
 
     let (status, reason) = match &disposition {
-        phoenix_trust::MessageDisposition::Deliver => (MessageStatus::Delivered, None),
-        phoenix_trust::MessageDisposition::Hold { reason, .. } => {
+        phoenix_security::trust::MessageDisposition::Deliver => (MessageStatus::Delivered, None),
+        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => {
             (MessageStatus::Held, Some(reason.clone()))
         }
-        phoenix_trust::MessageDisposition::Refuse { reason } => {
+        phoenix_security::trust::MessageDisposition::Refuse { reason } => {
             (MessageStatus::Refused, Some(reason.clone()))
         }
     };
     let expires_at = match &disposition {
-        phoenix_trust::MessageDisposition::Hold {
+        phoenix_security::trust::MessageDisposition::Hold {
             expires_in_secs, ..
         } => Some((now() + chrono::Duration::seconds(*expires_in_secs as i64)).to_rfc3339()),
         _ => None,
@@ -211,16 +211,16 @@ pub async fn send_message(
         return ToolOutput::error(format!("the message could not be recorded: {error}"));
     }
     match disposition {
-        phoenix_trust::MessageDisposition::Deliver => {
+        phoenix_security::trust::MessageDisposition::Deliver => {
             ToolOutput::ok(format!("the message was delivered to `{}`", peer.name))
                 .with_structured(json!({"to": peer.name, "status": "delivered"}))
         }
-        phoenix_trust::MessageDisposition::Hold { reason, .. } => ToolOutput::ok(format!(
+        phoenix_security::trust::MessageDisposition::Hold { reason, .. } => ToolOutput::ok(format!(
             "the message to `{}` is held for an explicit approval: {reason}",
             peer.name
         ))
         .with_structured(json!({"to": peer.name, "status": "held", "reason": reason})),
-        phoenix_trust::MessageDisposition::Refuse { reason } => ToolOutput::error(format!(
+        phoenix_security::trust::MessageDisposition::Refuse { reason } => ToolOutput::error(format!(
             "the message to `{}` was refused: {reason}",
             peer.name
         )),

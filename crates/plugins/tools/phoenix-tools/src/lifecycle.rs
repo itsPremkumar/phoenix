@@ -19,14 +19,14 @@ use tokio_util::sync::CancellationToken;
 /// The origin decides how a capability is gated. A shell command inside an interactive
 /// loop run and the same command inside a scheduled automation are different risks, and
 /// the gate matrix is what tells them apart.
-pub use phoenix_trust::Origin;
+pub use phoenix_security::trust::Origin;
 
 /// The permission mode a session runs under.
 ///
 /// The mode is the baseline a call is judged against. It is re-exported here so a
 /// caller that already reaches the trust layer through the tool lifecycle does not
 /// need a second edge to it.
-pub use phoenix_trust::SessionMode;
+pub use phoenix_security::trust::SessionMode;
 
 /// Authorization state carried into an invocation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +64,7 @@ pub struct ToolInvocation {
     /// The mode is the baseline the call is judged against: it may approve what the
     /// policy only asked about, and it may refuse what the policy allowed. It may never
     /// approve what the policy refused.
-    pub mode: phoenix_trust::SessionMode,
+    pub mode: phoenix_security::trust::SessionMode,
     /// Trusted process environment overrides supplied by an authenticated host-job API caller.
     /// Kept out of the tool argument payload so secrets do not enter model transcripts.
     pub environment_overrides: BTreeMap<String, String>,
@@ -105,7 +105,7 @@ impl ToolInvocation {
             origin: Origin::LoopRun,
             // A call that does not say which mode it runs under runs under the
             // conservative one: every gated call waits for a human.
-            mode: phoenix_trust::SessionMode::Default,
+            mode: phoenix_security::trust::SessionMode::Default,
             environment_overrides: BTreeMap::new(),
             process_start_only: false,
         }
@@ -140,7 +140,7 @@ impl ToolInvocation {
     }
 
     /// Record the permission mode the session runs under.
-    pub fn with_mode(mut self, mode: phoenix_trust::SessionMode) -> Self {
+    pub fn with_mode(mut self, mode: phoenix_security::trust::SessionMode) -> Self {
         self.mode = mode;
         self
     }

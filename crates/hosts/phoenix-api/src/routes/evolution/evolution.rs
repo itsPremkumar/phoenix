@@ -29,7 +29,7 @@ use phoenix_evolution::{
 use phoenix_skills::default_skill_dirs;
 
 use crate::{memory_owner_for_principal, AppState};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 /// The evolution routes.
 pub fn router() -> Router<AppState> {

@@ -152,9 +152,9 @@ pub(crate) fn may_dispatch(principal: &crate::Principal) -> bool {
     if !principal.is_authenticated() || !principal.can_own_resources() {
         return true;
     }
-    principal.has_role(phoenix_identity::Role::Owner)
-        || principal.has_role(phoenix_identity::Role::Admin)
-        || principal.has_role(phoenix_identity::Role::Operator)
+    principal.has_role(phoenix_security::identity::Role::Owner)
+        || principal.has_role(phoenix_security::identity::Role::Admin)
+        || principal.has_role(phoenix_security::identity::Role::Operator)
 }
 
 /// Change the unified execution mode.

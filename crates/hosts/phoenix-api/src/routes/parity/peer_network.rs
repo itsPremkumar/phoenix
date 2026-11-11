@@ -41,7 +41,7 @@ use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
 use phoenix_core::{RunId, ThreadId};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage_surrealdb::{PeerPairingRow, PeerRepository};
 
@@ -776,8 +776,8 @@ async fn status(State(state): State<AppState>, principal: Principal) -> Response
     };
     let may_read_pairing_code = state.config.peer_network.enabled
         && (!state.config.auth.enabled
-            || principal.has_role(phoenix_identity::Role::Admin)
-            || principal.has_role(phoenix_identity::Role::Owner));
+            || principal.has_role(phoenix_security::identity::Role::Admin)
+            || principal.has_role(phoenix_security::identity::Role::Owner));
     let pairing_code = if may_read_pairing_code {
         match repository.latest_open_peer_invite().await {
             Ok(invite) => invite.map(|invite| invite.code),
@@ -1054,8 +1054,8 @@ async fn github_publish(
     Json(_body): Json<Value>,
 ) -> Response {
     if state.config.auth.enabled
-        && !principal.has_role(phoenix_identity::Role::Admin)
-        && !principal.has_role(phoenix_identity::Role::Owner)
+        && !principal.has_role(phoenix_security::identity::Role::Admin)
+        && !principal.has_role(phoenix_security::identity::Role::Owner)
     {
         return (
             axum::http::StatusCode::FORBIDDEN,
@@ -1390,8 +1390,8 @@ async fn rotate_pair(State(state): State<AppState>, principal: Principal) -> Res
     // The response contains the inbound pairing secret. In authenticated
     // deployments, reserve this operation for owners and administrators.
     if state.config.auth.enabled
-        && !principal.has_role(phoenix_identity::Role::Admin)
-        && !principal.has_role(phoenix_identity::Role::Owner)
+        && !principal.has_role(phoenix_security::identity::Role::Admin)
+        && !principal.has_role(phoenix_security::identity::Role::Owner)
     {
         return (
             axum::http::StatusCode::FORBIDDEN,
@@ -1434,8 +1434,8 @@ async fn invite(
     }
     if query.include_secret
         && state.config.auth.enabled
-        && !principal.has_role(phoenix_identity::Role::Owner)
-        && !principal.has_role(phoenix_identity::Role::Admin)
+        && !principal.has_role(phoenix_security::identity::Role::Owner)
+        && !principal.has_role(phoenix_security::identity::Role::Admin)
     {
         return (
             axum::http::StatusCode::FORBIDDEN,

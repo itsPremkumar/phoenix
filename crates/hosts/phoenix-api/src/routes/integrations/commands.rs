@@ -10,12 +10,12 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use phoenix_identity::{Action, Permission, Principal, Resource};
+use phoenix_security::identity::{Action, Permission, Principal, Resource};
 use serde::Deserialize;
 use serde_json::json;
 use std::str::FromStr;
 
-use phoenix_brain::{Command, CommandAction, CommandCatalog};
+use phoenix_memory::brain::{Command, CommandAction, CommandCatalog};
 use regex::Regex;
 
 use crate::AppState;
@@ -61,7 +61,7 @@ fn default_auto_execute() -> bool {
 
 /// The command file, resolved from the configuration.
 fn command_path(state: &AppState) -> std::path::PathBuf {
-    phoenix_brain::resolve_root(&state.config.commands.path)
+    phoenix_memory::brain::resolve_root(&state.config.commands.path)
 }
 
 /// The merged catalog.
@@ -822,7 +822,7 @@ mod autonomous_trigger_tests {
         rule_for_phase, LIFECYCLE_PHASES, LIFECYCLE_RULES,
     };
     use axum::http::StatusCode;
-    use phoenix_brain::{Command, CommandAction};
+    use phoenix_memory::brain::{Command, CommandAction};
 
     #[test]
     fn command_catalog_only_advertises_routes_the_api_can_execute() {

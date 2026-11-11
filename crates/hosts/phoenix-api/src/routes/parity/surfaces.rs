@@ -24,8 +24,8 @@ use axum::{Json, Router};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
-use phoenix_identity::{Action, Permission, PrincipalKind, Resource, Role};
+use phoenix_security::identity::Principal;
+use phoenix_security::identity::{Action, Permission, PrincipalKind, Resource, Role};
 use phoenix_tools::{ApprovalState, Origin, ToolInvocation, ToolRegistry};
 use tokio_util::sync::CancellationToken;
 
@@ -1032,7 +1032,7 @@ async fn goal_contracts(
     if let Err(response) = super::goals_ext::require_goal_contract_permission(
         &state,
         &principal,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }

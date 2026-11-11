@@ -11,7 +11,7 @@
 use anyhow::{bail, Context, Result};
 use phoenix_config::Config;
 
-use phoenix_letta::{Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery};
+use phoenix_memory::letta::{Actor, DreamTrigger, LettaService, ProposalState, SearchMode, SearchQuery};
 
 use crate::cli::{LettaArgs, LettaDecideArgs, LettaExpandArgs, LettaSearchArgs, LettaSubcommand};
 
@@ -24,7 +24,7 @@ const LOCAL_OWNER: &str = "local";
 /// Run the command.
 pub async fn run(args: LettaArgs) -> Result<()> {
     let config = Config::load().unwrap_or_default();
-    let Some(service) = phoenix_letta::service_from_config(&config).await? else {
+    let Some(service) = phoenix_memory::letta::service_from_config(&config).await? else {
         bail!(
             "the stateful-agent layer is not enabled; set `[letta] enabled = true` in the configuration"
         );
@@ -50,7 +50,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
                     block.label,
                     if block.read_only { " (read-only)" } else { "" },
                     block.version,
-                    phoenix_letta::blocks::character_count(&block.value)
+                    phoenix_memory::letta::blocks::character_count(&block.value)
                 );
                 if !block.description.is_empty() {
                     println!("    {}", block.description);
@@ -102,7 +102,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
                     "v{}  {}  {} characters  {}",
                     revision.version,
                     revision.author,
-                    phoenix_letta::blocks::character_count(&revision.value),
+                    phoenix_memory::letta::blocks::character_count(&revision.value),
                     revision.created_at
                 );
             }
@@ -121,7 +121,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
         LettaSubcommand::Sync(args) => {
             let scope = scope_of(&args.scope);
             let blocks = service.blocks().list(LOCAL_OWNER, &scope).await?;
-            let revision = phoenix_letta::git::head(service.memory_root()).unwrap_or_default();
+            let revision = phoenix_memory::letta::git::head(service.memory_root()).unwrap_or_default();
             let files = service
                 .memfs()
                 .sync(
@@ -154,7 +154,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
             }
         }
         LettaSubcommand::Subagents => {
-            let catalogue = phoenix_letta::discover_subagents(
+            let catalogue = phoenix_memory::letta::discover_subagents(
                 Some(std::path::Path::new(".")),
                 user_home().as_deref(),
             );
@@ -171,7 +171,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
             }
         }
         LettaSubcommand::Commands => {
-            let catalogue = phoenix_letta::commands::discover(
+            let catalogue = phoenix_memory::letta::commands::discover(
                 Some(std::path::Path::new(".")),
                 user_home().as_deref(),
             );
@@ -225,7 +225,7 @@ pub async fn run(args: LettaArgs) -> Result<()> {
             decide(&service, args).await?;
         }
         LettaSubcommand::Mods => {
-            let registry = phoenix_letta::mods::discover(
+            let registry = phoenix_memory::letta::mods::discover(
                 Some(std::path::Path::new(".")),
                 user_home().as_deref(),
             );
@@ -253,24 +253,24 @@ pub async fn run(args: LettaArgs) -> Result<()> {
 async fn expand(service: &LettaService, args: LettaExpandArgs) -> Result<()> {
     let _ = service;
     let catalogue =
-        phoenix_letta::commands::discover(Some(std::path::Path::new(".")), user_home().as_deref());
+        phoenix_memory::letta::commands::discover(Some(std::path::Path::new(".")), user_home().as_deref());
     let Some(command) = catalogue.get(&args.name) else {
         bail!("no custom command named `{}`", args.name);
     };
-    let expansion = phoenix_letta::commands::expand(
+    let expansion = phoenix_memory::letta::commands::expand(
         &command.body,
         &args.arguments,
-        &phoenix_letta::RefusingShellRunner,
-        &phoenix_letta::RefusingFileReader,
+        &phoenix_memory::letta::RefusingShellRunner,
+        &phoenix_memory::letta::RefusingFileReader,
     )
     .context("the command could not be expanded")?;
     for substitution in &expansion.substitutions {
         eprintln!(
             "substituted {} from {}",
             match substitution.kind {
-                phoenix_letta::SubstitutionKind::Argument => "an argument",
-                phoenix_letta::SubstitutionKind::Shell => "the shell",
-                phoenix_letta::SubstitutionKind::File => "a file",
+                phoenix_memory::letta::SubstitutionKind::Argument => "an argument",
+                phoenix_memory::letta::SubstitutionKind::Shell => "the shell",
+                phoenix_memory::letta::SubstitutionKind::File => "a file",
             },
             substitution.source
         );

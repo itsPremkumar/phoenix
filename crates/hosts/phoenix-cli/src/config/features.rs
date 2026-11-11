@@ -301,7 +301,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
     });
 
     // The workspace directive files.
-    let brain_root = phoenix_brain::resolve_root(&config.brain.root);
+    let brain_root = phoenix_memory::brain::resolve_root(&config.brain.root);
     let brain_files = if brain_root.is_dir() {
         std::fs::read_dir(&brain_root)
             .map(|entries| {
@@ -337,7 +337,7 @@ pub fn report(config: &Config) -> Vec<Feature> {
     });
 
     // The slash-command catalog.
-    let command_path = phoenix_brain::resolve_root(&config.commands.path);
+    let command_path = phoenix_memory::brain::resolve_root(&config.commands.path);
     features.push(Feature {
         name: "commands",
         state: if !config.commands.enabled {

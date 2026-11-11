@@ -7,7 +7,7 @@ use crate::{
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, Result};
-use phoenix_identity::{SessionId, TokenId, UserId};
+use phoenix_security::identity::{SessionId, TokenId, UserId};
 use serde::{Deserialize, Serialize};
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
@@ -502,7 +502,7 @@ impl OwnershipRepository for SurrealIdentityRepository {
         &self,
         resource: OwnedResource,
         id: &str,
-        principal: &phoenix_identity::Principal,
+        principal: &phoenix_security::identity::Principal,
     ) -> Result<Ownership> {
         match self.resource_owner(resource, id).await? {
             None => Ok(Ownership::Missing),
@@ -647,7 +647,7 @@ fn surreal_owner_table(resource: OwnedResource) -> &'static str {
 mod ownership_check_tests {
     use super::*;
     use crate::LOCAL_OWNER_SCOPE;
-    use phoenix_identity::{Principal, Role, UserId};
+    use phoenix_security::identity::{Principal, Role, UserId};
     use std::collections::BTreeSet;
     use std::sync::Arc;
 

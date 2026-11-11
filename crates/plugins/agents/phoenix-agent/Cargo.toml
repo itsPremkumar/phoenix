@@ -11,8 +11,8 @@ phoenix-storage-surrealdb.workspace = true
 phoenix-core.workspace = true
 phoenix-config.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-brain.workspace = true
-phoenix-cognition.workspace = true
+
+
 phoenix-skills.workspace = true
 phoenix-hooks.workspace = true
 phoenix-memory.workspace = true
@@ -23,7 +23,7 @@ phoenix-runtime.workspace = true
 phoenix-security.workspace = true
 phoenix-tools.workspace = true
 phoenix-learning.workspace = true
-phoenix-letta.workspace = true
+
 phoenix-plugins.workspace = true
 phoenix-subagents.workspace = true
 async-stream.workspace = true
@@ -45,6 +45,6 @@ regex.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-phoenix-execpolicy.workspace = true
+
 tempfile.workspace = true
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }

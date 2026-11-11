@@ -8,7 +8,7 @@ use std::{collections::HashMap, future::Future, sync::Arc, sync::OnceLock, time:
 
 use base64::Engine as _;
 use futures::StreamExt;
-use phoenix_providers::{
+use phoenix_models::providers::{
     anthropic::AnthropicProviderBuilder,
     api_client::{ApiClient, AuthMethod},
     base::{MessageStream, ModelInfo, Provider as GooseProvider},
@@ -76,16 +76,16 @@ impl From<anyhow::Error> for GooseError {
     }
 }
 
-impl From<phoenix_providers::errors::ProviderError> for GooseError {
-    fn from(error: phoenix_providers::errors::ProviderError) -> Self {
+impl From<phoenix_models::providers::errors::ProviderError> for GooseError {
+    fn from(error: phoenix_models::providers::errors::ProviderError) -> Self {
         match error {
-            phoenix_providers::errors::ProviderError::Authentication(message) => {
+            phoenix_models::providers::errors::ProviderError::Authentication(message) => {
                 Self::Authentication { details: message }
             }
-            phoenix_providers::errors::ProviderError::ContextLengthExceeded(message) => {
+            phoenix_models::providers::errors::ProviderError::ContextLengthExceeded(message) => {
                 Self::ContextLengthExceeded { details: message }
             }
-            phoenix_providers::errors::ProviderError::RateLimitExceeded {
+            phoenix_models::providers::errors::ProviderError::RateLimitExceeded {
                 details,
                 retry_delay,
             } => {
@@ -102,22 +102,22 @@ impl From<phoenix_providers::errors::ProviderError> for GooseError {
                     retry_after_suffix,
                 }
             }
-            phoenix_providers::errors::ProviderError::ServerError(message)
-            | phoenix_providers::errors::ProviderError::EndpointNotFound(message)
-            | phoenix_providers::errors::ProviderError::CreditsExhausted {
+            phoenix_models::providers::errors::ProviderError::ServerError(message)
+            | phoenix_models::providers::errors::ProviderError::EndpointNotFound(message)
+            | phoenix_models::providers::errors::ProviderError::CreditsExhausted {
                 details: message, ..
             } => Self::ProviderUnavailable { details: message },
-            phoenix_providers::errors::ProviderError::NetworkError(message)
+            phoenix_models::providers::errors::ProviderError::NetworkError(message)
                 if is_timeout(&message) =>
             {
                 Self::Timeout { details: message }
             }
-            phoenix_providers::errors::ProviderError::RequestFailed(message)
+            phoenix_models::providers::errors::ProviderError::RequestFailed(message)
                 if is_timeout(&message) =>
             {
                 Self::Timeout { details: message }
             }
-            phoenix_providers::errors::ProviderError::ExecutionError(message)
+            phoenix_models::providers::errors::ProviderError::ExecutionError(message)
                 if is_output_token_limit(&message) =>
             {
                 Self::OutputTokenLimitExceeded { details: message }
@@ -159,11 +159,11 @@ struct RequestLoggerAdapter {
     logger: Arc<dyn RequestLogger>,
 }
 
-impl phoenix_providers::request_log::RequestLogger for RequestLoggerAdapter {
+impl phoenix_models::providers::request_log::RequestLogger for RequestLoggerAdapter {
     fn start(
         &self,
     ) -> Result<
-        Box<dyn phoenix_providers::request_log::RequestLogHandle>,
+        Box<dyn phoenix_models::providers::request_log::RequestLogHandle>,
         Box<dyn std::error::Error + Send + Sync>,
     > {
         Ok(Box::new(RequestLogHandleAdapter {
@@ -178,7 +178,7 @@ struct RequestLogHandleAdapter {
     logger: Arc<dyn RequestLogger>,
 }
 
-impl phoenix_providers::request_log::RequestLogHandle for RequestLogHandleAdapter {
+impl phoenix_models::providers::request_log::RequestLogHandle for RequestLogHandleAdapter {
     fn write(&mut self, record: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.logger.write(self.request_id, record.to_string())?;
         Ok(())
@@ -190,7 +190,7 @@ impl phoenix_providers::request_log::RequestLogHandle for RequestLogHandleAdapte
 /// A logger can only be installed once for the lifetime of the process.
 #[uniffi::export]
 pub fn install_request_logger(logger: Box<dyn RequestLogger>) -> Result<(), GooseError> {
-    phoenix_providers::request_log::install_logger(RequestLoggerAdapter {
+    phoenix_models::providers::request_log::install_logger(RequestLoggerAdapter {
         logger: Arc::from(logger),
     })
     .map_err(|error| GooseError::generic(error.to_string()))
@@ -1018,8 +1018,8 @@ impl From<DecisionQuestion> for GooseDecisionQuestion {
     }
 }
 
-impl From<phoenix_providers::decision::DecisionResponse> for DecisionResponse {
-    fn from(value: phoenix_providers::decision::DecisionResponse) -> Self {
+impl From<phoenix_models::providers::decision::DecisionResponse> for DecisionResponse {
+    fn from(value: phoenix_models::providers::decision::DecisionResponse) -> Self {
         Self {
             model: value.model,
             answers: value
@@ -1259,7 +1259,7 @@ pub fn default_compaction_templates() -> CompactionTemplates {
 
 #[uniffi::export]
 pub fn declarative_provider_from_json(json: String) -> Result<Arc<Provider>, GooseError> {
-    let provider = phoenix_providers::declarative::from_json(&json, None, EnvKeyResolver {})?;
+    let provider = phoenix_models::providers::declarative::from_json(&json, None, EnvKeyResolver {})?;
     Ok(Provider::new(provider))
 }
 
@@ -1280,7 +1280,7 @@ pub fn openrouter_decision_provider(
         None,
     )?;
     Ok(decision_provider(
-        phoenix_providers::openrouter::OpenRouterProvider::new(client, None, None),
+        phoenix_models::providers::openrouter::OpenRouterProvider::new(client, None, None),
     ))
 }
 
@@ -1290,28 +1290,28 @@ pub fn typesafe_decision_provider(
     base_url: Option<String>,
 ) -> Result<Arc<DecisionProvider>, GooseError> {
     let client = ApiClient::new_with_tls(
-        base_url.unwrap_or_else(|| phoenix_providers::typesafe::TYPESAFE_DEFAULT_HOST.to_string()),
+        base_url.unwrap_or_else(|| phoenix_models::providers::typesafe::TYPESAFE_DEFAULT_HOST.to_string()),
         AuthMethod::BearerToken(api_key),
         None,
     )?;
     Ok(decision_provider(
-        phoenix_providers::typesafe::TypeSafeProvider::new(client),
+        phoenix_models::providers::typesafe::TypeSafeProvider::new(client),
     ))
 }
 
 #[uniffi::export]
 pub fn openrouter_decision_default_model() -> String {
-    phoenix_providers::openrouter::OPENROUTER_DECISION_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::openrouter::OPENROUTER_DECISION_DEFAULT_MODEL.to_string()
 }
 
 #[uniffi::export]
 pub fn typesafe_decision_default_model() -> String {
-    phoenix_providers::typesafe::TYPESAFE_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::typesafe::TYPESAFE_DEFAULT_MODEL.to_string()
 }
 
 #[uniffi::export]
 pub fn openai_default_model() -> String {
-    phoenix_providers::openai::OPEN_AI_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::openai::OPEN_AI_DEFAULT_MODEL.to_string()
 }
 
 /// Simple one-argument wrapper for Rust callers who do not need a custom base URL.
@@ -1346,7 +1346,7 @@ pub fn openai_provider(
     let mut api_client = ApiClient::with_timeout_and_tls(
         host,
         auth,
-        Duration::from_secs(phoenix_providers::api_client::DEFAULT_PROVIDER_TIMEOUT_SECS),
+        Duration::from_secs(phoenix_models::providers::api_client::DEFAULT_PROVIDER_TIMEOUT_SECS),
         None,
     )?;
 
@@ -1398,7 +1398,7 @@ fn is_direct_openai_host(raw_url: &str) -> bool {
 
 #[uniffi::export]
 pub fn anthropic_default_model() -> String {
-    phoenix_providers::anthropic::ANTHROPIC_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::anthropic::ANTHROPIC_DEFAULT_MODEL.to_string()
 }
 
 #[uniffi::export]
@@ -1417,7 +1417,7 @@ pub fn anthropic_provider(
     )?
     .with_header(
         "anthropic-version",
-        phoenix_providers::anthropic::ANTHROPIC_API_VERSION,
+        phoenix_models::providers::anthropic::ANTHROPIC_API_VERSION,
     )?;
 
     if !beta_headers.is_empty() {
@@ -1425,7 +1425,7 @@ pub fn anthropic_provider(
     }
 
     let provider = AnthropicProviderBuilder::new(api_client)
-        .format_options(phoenix_providers::formats::anthropic::AnthropicFormatOptions::native())
+        .format_options(phoenix_models::providers::formats::anthropic::AnthropicFormatOptions::native())
         .build();
     Ok(Provider::new(Box::new(provider)))
 }
@@ -1441,8 +1441,8 @@ pub fn groq_default_model() -> String {
 
 #[uniffi::export]
 pub fn groq_provider(api_key: String) -> Result<Arc<Provider>, GooseError> {
-    let json = phoenix_providers::groq::JSON.replace("${GROQ_API_KEY}", &api_key);
-    let provider = phoenix_providers::declarative::from_json(
+    let json = phoenix_models::providers::groq::JSON.replace("${GROQ_API_KEY}", &api_key);
+    let provider = phoenix_models::providers::declarative::from_json(
         &json,
         None,
         StaticKeyResolver {
@@ -1454,7 +1454,7 @@ pub fn groq_provider(api_key: String) -> Result<Arc<Provider>, GooseError> {
 }
 
 fn groq_config() -> DeclarativeProviderConfig {
-    phoenix_providers::declarative::deserialize_provider_config(phoenix_providers::groq::JSON)
+    phoenix_models::providers::declarative::deserialize_provider_config(phoenix_models::providers::groq::JSON)
         .expect("bundled groq provider config is valid")
 }
 
@@ -1463,7 +1463,7 @@ struct StaticKeyResolver {
     key: String,
 }
 
-impl phoenix_providers::declarative::KeyResolver for StaticKeyResolver {
+impl phoenix_models::providers::declarative::KeyResolver for StaticKeyResolver {
     type Error = std::env::VarError;
 
     fn resolve_key(&self, key: &str) -> std::result::Result<String, Self::Error> {
@@ -1477,7 +1477,7 @@ impl phoenix_providers::declarative::KeyResolver for StaticKeyResolver {
 
 #[uniffi::export]
 pub fn databricks_default_model() -> String {
-    phoenix_providers::databricks::DATABRICKS_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::databricks::DATABRICKS_DEFAULT_MODEL.to_string()
 }
 
 #[uniffi::export]
@@ -1501,7 +1501,7 @@ pub fn databricks_provider(host: String, token: String) -> Result<Arc<Provider>,
 
 #[uniffi::export]
 pub fn databricks_v2_default_model() -> String {
-    phoenix_providers::databricks_v2::DATABRICKS_V2_DEFAULT_MODEL.to_string()
+    phoenix_models::providers::databricks_v2::DATABRICKS_V2_DEFAULT_MODEL.to_string()
 }
 
 #[uniffi::export(default(gateway_path = None))]
@@ -1694,7 +1694,7 @@ mod tests {
 
     #[test]
     fn rate_limit_stream_error_keeps_request_id() {
-        let provider_error = phoenix_providers::errors::ProviderError::RateLimitExceeded {
+        let provider_error = phoenix_models::providers::errors::ProviderError::RateLimitExceeded {
             details: "slow down (provider request id: req_rate)".to_string(),
             retry_delay: Some(std::time::Duration::from_millis(1500)),
         };
@@ -1807,7 +1807,7 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        let spec = phoenix_providers::formats::anthropic::format_messages(&[message]);
+        let spec = phoenix_models::providers::formats::anthropic::format_messages(&[message]);
         let block = &spec[0]["content"][0];
 
         assert_eq!(block["type"], "document");
@@ -1851,7 +1851,7 @@ mod tests {
     fn usage_exposes_provider_additional_data() {
         let mut provider_usage = ProviderUsage::new(
             "claude-sonnet-4-5".to_string(),
-            phoenix_providers::conversation::token_usage::Usage::new(Some(10), Some(5), None),
+            phoenix_models::providers::conversation::token_usage::Usage::new(Some(10), Some(5), None),
         );
         provider_usage.additional_data = Some(
             serde_json::json!({ "service_tier": "fast" })
@@ -1875,7 +1875,7 @@ mod tests {
     fn usage_omits_provider_additional_data_when_absent() {
         let provider_usage = ProviderUsage::new(
             "claude-sonnet-4-5".to_string(),
-            phoenix_providers::conversation::token_usage::Usage::new(Some(10), Some(5), None),
+            phoenix_models::providers::conversation::token_usage::Usage::new(Some(10), Some(5), None),
         );
 
         assert!(Usage::from_provider_usage(&provider_usage)
@@ -1906,7 +1906,7 @@ mod tests {
         cache_read: Option<i32>,
         cache_write: Option<i32>,
     ) -> ProviderUsage {
-        use phoenix_providers::conversation::token_usage::Usage as GooseUsage;
+        use phoenix_models::providers::conversation::token_usage::Usage as GooseUsage;
 
         ProviderUsage::new(
             "test-model".to_string(),
@@ -2021,9 +2021,9 @@ mod tests {
             content: vec![round_tripped],
         }])
         .unwrap();
-        let spec = phoenix_providers::formats::openai::format_messages(
+        let spec = phoenix_models::providers::formats::openai::format_messages(
             &messages,
-            &phoenix_providers::images::ImageFormat::OpenAi,
+            &phoenix_models::providers::images::ImageFormat::OpenAi,
         );
         assert_eq!(
             spec[0]["tool_calls"][0]["extra_content"]["google"]["thought_signature"],
@@ -2084,7 +2084,7 @@ mod tests {
 
     #[test]
     fn streaming_tool_chunks_carry_provider_metadata() {
-        let mut metadata = phoenix_providers::conversation::message::ProviderMetadata::new();
+        let mut metadata = phoenix_models::providers::conversation::message::ProviderMetadata::new();
         metadata.insert(
             "extra_content".to_string(),
             serde_json::json!({"google": {"thought_signature": "stream_sig_abc123"}}),
@@ -2159,7 +2159,7 @@ mod tests {
             GooseMessageContent::RedactedThinking(_)
         ));
 
-        let spec = phoenix_providers::formats::anthropic::format_messages(&messages);
+        let spec = phoenix_models::providers::formats::anthropic::format_messages(&messages);
         let assistant = &spec[1]["content"];
         assert_eq!(assistant[0]["type"], "thinking");
         assert_eq!(assistant[0]["thinking"], "the user wants the capital");

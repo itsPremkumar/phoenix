@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use phoenix_core::{RunId, ThreadId};
-use phoenix_identity::{Action, Permission, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 use phoenix_storage_surrealdb::capability_ledger::CapabilityLedger;
 use phoenix_storage_surrealdb::{ConversationRepository, RunRepository};
 use serde::Deserialize;

@@ -49,13 +49,13 @@ pub struct SetRequest {
 /// The list is closed. An unrecognised word is a configuration error rather than a
 /// silent fallback: a typo that became "ask" would hide a permission the user meant
 /// to forbid.
-fn parse_requirement(value: &str) -> Option<phoenix_trust::GateRequirement> {
+fn parse_requirement(value: &str) -> Option<phoenix_security::trust::GateRequirement> {
     Some(match value.trim().to_ascii_lowercase().as_str() {
-        "ungated" => phoenix_trust::GateRequirement::Ungated,
-        "gated_unless_granted" => phoenix_trust::GateRequirement::GatedUnlessGranted,
-        "forbidden" => phoenix_trust::GateRequirement::Forbidden,
-        "ask" => phoenix_trust::GateRequirement::Ask,
-        "allow" => phoenix_trust::GateRequirement::Allow,
+        "ungated" => phoenix_security::trust::GateRequirement::Ungated,
+        "gated_unless_granted" => phoenix_security::trust::GateRequirement::GatedUnlessGranted,
+        "forbidden" => phoenix_security::trust::GateRequirement::Forbidden,
+        "ask" => phoenix_security::trust::GateRequirement::Ask,
+        "allow" => phoenix_security::trust::GateRequirement::Allow,
         _ => return None,
     })
 }

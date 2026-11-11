@@ -23,7 +23,7 @@ use std::sync::Arc;
 
 use crate::routes::parity::{conflict, map_error, not_found, ok};
 use crate::{api_error, memory_owner_for_principal, phoenix_error, AppState};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 /// The workforce routes.
 pub fn router() -> Router<AppState> {

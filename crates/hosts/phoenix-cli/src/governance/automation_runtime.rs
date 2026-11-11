@@ -9,7 +9,7 @@
 //!   allowlist, the path jail, the process sandbox and the output bounds all apply exactly as
 //!   they do for a model-driven call. A scheduled command is never a way around the policy.
 
-use phoenix_automations::{
+use phoenix_scheduler::automations::{
     AutomationExecutor, AutomationJob, ExecutionOutcome, Payload, SessionTarget,
 };
 use phoenix_core::{MessageId, ThreadId};
@@ -78,7 +78,7 @@ impl RuntimeExecutor {
                 .as_deref()
                 .and_then(|value| value.parse::<ThreadId>().ok())
                 .or_else(|| Some(deterministic_thread_id(name))),
-            SessionTarget::Isolated => Some(phoenix_automations::service::isolated_thread_id(job)),
+            SessionTarget::Isolated => Some(phoenix_scheduler::automations::service::isolated_thread_id(job)),
         };
         let id = id.unwrap_or_else(|| deterministic_thread_id(&job.id));
         let existing = match self.conversation_repository.as_ref() {
@@ -181,7 +181,7 @@ impl AutomationExecutor for RuntimeExecutor {
                 let timeout = std::time::Duration::from_secs(1800);
                 // The turn runs with the current automation bound, so a next-check proposal
                 // the model makes applies to this job and to no other.
-                let turn = phoenix_automations::scope_current_automation(
+                let turn = phoenix_scheduler::automations::scope_current_automation(
                     Some(job.id.clone()),
                     self.agent.execute_turn(thread_id, message),
                 );
@@ -231,7 +231,7 @@ pub(crate) fn deterministic_thread_id(name: &str) -> ThreadId {
 mod tests {
     use super::*;
     use chrono::{Duration, Utc};
-    use phoenix_automations::{AutomationJob, Payload, Schedule, SessionTarget};
+    use phoenix_scheduler::automations::{AutomationJob, Payload, Schedule, SessionTarget};
 
     #[tokio::test]
     async fn injected_conversation_repository_owns_automation_thread_and_messages() {

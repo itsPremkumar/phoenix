@@ -10,7 +10,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 use crate::{GraphEngine, GraphIngest, GraphQuery, GraphScope, SearchMode};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 #[derive(Clone)]
 pub struct GraphRouteState {

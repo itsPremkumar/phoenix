@@ -24,7 +24,7 @@ use std::time::Duration;
 use chrono::{DateTime, Utc};
 use phoenix_agent::AgentRunner;
 use phoenix_core::{PhoenixError, Result, ThreadId};
-use phoenix_cron::CronSchedule;
+use phoenix_scheduler::cron::CronSchedule;
 use phoenix_storage_surrealdb::{CronJobRow, CronJobUpdate, CronRepository, Store};
 use tokio_util::sync::CancellationToken;
 

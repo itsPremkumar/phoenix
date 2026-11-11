@@ -22,7 +22,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 use super::{
     conflict, created, journal, ledger_for, load, map_error, mutate_with_state, new_id, not_found,

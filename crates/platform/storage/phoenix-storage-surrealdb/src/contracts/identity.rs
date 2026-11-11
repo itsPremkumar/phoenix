@@ -2,7 +2,7 @@
 
 use async_trait::async_trait;
 use phoenix_core::Result;
-use phoenix_identity::{SessionId, TokenId, UserId};
+use phoenix_security::identity::{SessionId, TokenId, UserId};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UserRow {

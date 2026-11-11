@@ -16,8 +16,8 @@ pub use runtime::AdmittedToolTiming;
 pub use runtime::ToolAdmission;
 pub use runtime::ToolGateTiming;
 
-use phoenix_utils_critical_path::CriticalPath;
-use phoenix_utils_critical_path::WorkKind;
+use phoenix_utils::critical_path::CriticalPath;
+use phoenix_utils::critical_path::WorkKind;
 
 /// Completion time and dependency history for one direct invocation.
 #[derive(Clone, Debug)]

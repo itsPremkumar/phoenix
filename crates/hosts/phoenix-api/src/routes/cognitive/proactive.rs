@@ -92,7 +92,7 @@ struct OutcomeRequest {
 
 async fn outcomes(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -110,7 +110,7 @@ async fn outcomes(
 
 async fn record_outcome(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(request): Json<OutcomeRequest>,
 ) -> Response {
@@ -153,7 +153,7 @@ async fn record_outcome(
 
 async fn list_signals(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Query(query): Query<SignalListQuery>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -179,7 +179,7 @@ async fn list_signals(
 
 async fn retry_signal(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -209,7 +209,7 @@ async fn retry_signal(
 
 async fn signal_events(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -274,7 +274,7 @@ pub struct PlanDigestBody {
 
 async fn plan_digest(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(candidate_id): Path<String>,
     Json(body): Json<PlanDigestBody>,
 ) -> Response {
@@ -327,7 +327,7 @@ async fn plan_digest(
 
 async fn approve_plan(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(candidate_id): Path<String>,
     Json(body): Json<PlanApprovalBody>,
 ) -> Response {
@@ -364,7 +364,7 @@ async fn approve_plan(
 
 async fn activate_approved_plan(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(candidate_id): Path<String>,
     Json(body): Json<PlanApprovalBody>,
 ) -> Response {
@@ -404,7 +404,7 @@ async fn activate_approved_plan(
 
 async fn goal_events(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(raw_id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -434,7 +434,7 @@ async fn goal_events(
 
 async fn metrics(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
         Ok(owner) => owner,
@@ -451,7 +451,7 @@ async fn metrics(
 
 async fn notification_preferences(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
         Ok(owner) => owner,
@@ -468,7 +468,7 @@ async fn notification_preferences(
 
 async fn set_notification_preferences(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Json(body): Json<NotificationPreferencesBody>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -502,7 +502,7 @@ async fn set_notification_preferences(
 
 async fn notification_receipts(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
         Ok(owner) => owner,
@@ -547,7 +547,7 @@ fn candidate_json(candidate: &ProactiveCandidate) -> Value {
 
 async fn owner(
     state: &AppState,
-    principal: &phoenix_identity::Principal,
+    principal: &phoenix_security::identity::Principal,
 ) -> Result<String, Response> {
     crate::resolve_owner(state, principal).await.ok_or_else(|| {
         api_error(
@@ -559,7 +559,7 @@ async fn owner(
 
 async fn list(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Query(query): Query<ListQuery>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -588,7 +588,7 @@ async fn list(
 
 async fn create(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Json(body): Json<CreateBody>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -641,7 +641,7 @@ async fn create(
 
 async fn enqueue_signal(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Json(body): Json<CreateBody>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -692,7 +692,7 @@ async fn enqueue_signal(
 
 async fn show(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -711,7 +711,7 @@ async fn show(
 
 async fn events(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -831,7 +831,7 @@ async fn ensure_draft_goal(
 
 async fn promote(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     let owner_id = match owner(&state, &principal).await {
@@ -868,7 +868,7 @@ async fn promote(
 
 async fn promote_plan(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
 ) -> Response {
     if !principal.can_own_resources() {
@@ -890,7 +890,7 @@ async fn promote_plan(
 
 async fn decide(
     state: AppState,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     id: String,
     decision: ProactiveCandidateDecision,
     body: DecisionBody,
@@ -920,7 +920,7 @@ async fn decide(
 
 async fn accept(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(body): Json<DecisionBody>,
 ) -> Response {
@@ -936,7 +936,7 @@ async fn accept(
 
 async fn dismiss(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(body): Json<DecisionBody>,
 ) -> Response {
@@ -952,7 +952,7 @@ async fn dismiss(
 
 async fn snooze(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(body): Json<DecisionBody>,
 ) -> Response {
@@ -968,7 +968,7 @@ async fn snooze(
 
 async fn unsnooze(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(body): Json<DecisionBody>,
 ) -> Response {
@@ -984,7 +984,7 @@ async fn unsnooze(
 
 async fn complete(
     State(state): State<AppState>,
-    principal: phoenix_identity::Principal,
+    principal: phoenix_security::identity::Principal,
     Path(id): Path<String>,
     Json(body): Json<DecisionBody>,
 ) -> Response {

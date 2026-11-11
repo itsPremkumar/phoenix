@@ -5,7 +5,6 @@
     ],
     "phoenix-acp": [],
     "phoenix-agent": [
-      "phoenix-brain",
       "phoenix-pipeline"
     ],
     "phoenix-agent-ai": [],
@@ -18,41 +17,31 @@
     "phoenix-api": [
       "phoenix-a2a",
       "phoenix-browser",
-      "phoenix-checkpoint",
       "phoenix-runtime",
       "phoenix-swarm"
     ],
-    "phoenix-artifact": [],
-    "phoenix-automations": [],
     "phoenix-bash": [
       "phoenix-core"
     ],
     "phoenix-bot": [],
-    "phoenix-brain": [],
     "phoenix-browser": [],
     "phoenix-channels": [],
-    "phoenix-checkpoint": [],
     "phoenix-cli": [
       "phoenix-company-workspace",
-      "phoenix-cron",
       "phoenix-durable-core",
       "phoenix-durable-storage",
       "phoenix-hooks"
     ],
     "phoenix-code-mode": [],
-    "phoenix-codeintel": [],
     "phoenix-company": [],
     "phoenix-company-workspace": [],
     "phoenix-computer": [
       "phoenix-core"
     ],
-    "phoenix-concurrency": [],
     "phoenix-config": [],
     "phoenix-context-management": [],
-    "phoenix-continuity": [],
     "phoenix-core-plugin-common": [],
     "phoenix-credentials": [],
-    "phoenix-cron": [],
     "phoenix-decisions": [],
     "phoenix-deliverables": [],
     "phoenix-direct-tool-timing": [],
@@ -60,7 +49,6 @@
     "phoenix-environments": [
       "phoenix-core"
     ],
-    "phoenix-epistemic": [],
     "phoenix-evals": [
       "phoenix-core"
     ],
@@ -68,7 +56,6 @@
       "phoenix-core"
     ],
     "phoenix-evolution": [],
-    "phoenix-execpolicy": [],
     "phoenix-extensions": [],
     "phoenix-filesystem": [],
     "phoenix-fleet": [
@@ -84,7 +71,6 @@
     ],
     "phoenix-graph-engine": [
       "phoenix-code-mode",
-      "phoenix-security",
       "phoenix-unified-exec"
     ],
     "phoenix-groupchat": [],
@@ -94,7 +80,6 @@
     ],
     "phoenix-host-composition": [],
     "phoenix-http-client": [],
-    "phoenix-identity": [],
     "phoenix-jobs": [],
     "phoenix-journal": [],
     "phoenix-kanban": [],
@@ -102,7 +87,6 @@
       "phoenix-config",
       "phoenix-core"
     ],
-    "phoenix-letta": [],
     "phoenix-lsp": [],
     "phoenix-mcp": [],
     "phoenix-memory": [],
@@ -116,7 +100,6 @@
     "phoenix-orchestrator": [
       "phoenix-runtime"
     ],
-    "phoenix-persistence": [],
     "phoenix-pipeline": [],
     "phoenix-plugin-sdk": [],
     "phoenix-plugins": [],
@@ -124,7 +107,6 @@
       "phoenix-config"
     ],
     "phoenix-projects": [],
-    "phoenix-providers": [],
     "phoenix-python": [
       "phoenix-core"
     ],
@@ -142,7 +124,6 @@
     ],
     "phoenix-sandbox": [],
     "phoenix-scheduler": [],
-    "phoenix-secrets": [],
     "phoenix-security": [],
     "phoenix-session-format": [],
     "phoenix-session-insight": [],
@@ -161,23 +142,18 @@
     "phoenix-supervisor": [],
     "phoenix-swarm": [
       "phoenix-config",
-      "phoenix-trust"
+      "phoenix-security"
     ],
     "phoenix-todo": [],
     "phoenix-tools": [
       "phoenix-config",
       "phoenix-python"
     ],
-    "phoenix-trust": [],
     "phoenix-tui": [],
     "phoenix-tui-session": [],
     "phoenix-utils": [
       "phoenix-core"
     ],
-    "phoenix-utils-absolute-path": [],
-    "phoenix-utils-critical-path": [],
-    "phoenix-utils-home-dir": [],
-    "phoenix-utils-rustls-provider": [],
     "phoenix-vitals": [
       "phoenix-core"
     ],

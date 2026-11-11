@@ -22,7 +22,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_identity::{Action, Permission, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use super::{

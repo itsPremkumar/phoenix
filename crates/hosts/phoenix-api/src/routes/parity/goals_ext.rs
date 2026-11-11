@@ -16,7 +16,7 @@ use super::{
     ok, unprocessable,
 };
 use crate::AppState;
-use phoenix_identity::{Action, Principal, PrincipalKind, Resource};
+use phoenix_security::identity::{Action, Principal, PrincipalKind, Resource};
 
 const CONTRACT: &str = "goal_contract_projection";
 const PLAN: &str = "goal_contract_plan";

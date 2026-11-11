@@ -53,6 +53,7 @@
       "src/routes/evolution/evolution.rs",
       "src/routes/evolution/learning.rs",
       "src/routes/evolution/skills.rs",
+      "src/routes/execution/checkpoints.rs",
       "src/routes/execution/control_plane.rs",
       "src/routes/execution/engines.rs",
       "src/routes/execution/mods.rs",
@@ -108,9 +109,6 @@
     "phoenix-arch-tests": [
       "src/gates.rs"
     ],
-    "phoenix-artifact": [
-      "src/lib.rs"
-    ],
     "phoenix-bot": [
       "src/storage/mod.rs",
       "src/storage/surrealdb.rs"
@@ -118,9 +116,6 @@
     "phoenix-channels": [
       "src/discord_slack.rs",
       "src/manager.rs"
-    ],
-    "phoenix-checkpoint": [
-      "src/lib.rs"
     ],
     "phoenix-cli": [
       "src/cognitive/memory.rs",
@@ -148,6 +143,7 @@
       "src/server/superagent_intelligence.rs",
       "src/server/superagent_runtime.rs",
       "src/workspace/backup.rs",
+      "src/workspace/checkpoint.rs",
       "src/workspace/trace.rs"
     ],
     "phoenix-company": [
@@ -160,9 +156,6 @@
       "src/persistence.rs"
     ],
     "phoenix-config": [
-      "src/lib.rs"
-    ],
-    "phoenix-continuity": [
       "src/lib.rs"
     ],
     "phoenix-evals": [
@@ -288,9 +281,6 @@
       "src/mods.rs",
       "src/scheduler.rs",
       "src/supervision.rs"
-    ],
-    "phoenix-persistence": [
-      "src/lib.rs"
     ],
     "phoenix-proactive": [
       "src/engine.rs",

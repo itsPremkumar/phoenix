@@ -45,7 +45,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use futures_util::StreamExt;
-use phoenix_identity::{Action, Permission, Principal, Resource};
+use phoenix_security::identity::{Action, Permission, Principal, Resource};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 

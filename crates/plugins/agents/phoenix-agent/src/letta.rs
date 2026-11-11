@@ -24,7 +24,7 @@
 use phoenix_core::{RiskLevel, ToolCall, ToolOutput, ToolSpec};
 use serde_json::{json, Value};
 
-use phoenix_letta::{Actor, LettaService, SearchMode, SearchQuery};
+use phoenix_memory::letta::{Actor, LettaService, SearchMode, SearchQuery};
 
 /// The tool that reads a memory block.
 pub const BLOCK_READ_TOOL: &str = "memory_block_read";
@@ -86,7 +86,7 @@ pub fn tool_specs() -> Vec<ToolSpec> {
 /// The catalogue is a list of what exists and what each one may touch, because a
 /// read-only subagent that is called to write is a bug the model cannot see.
 pub fn render_subagents() -> String {
-    let catalogue = phoenix_letta::discover_subagents(
+    let catalogue = phoenix_memory::letta::discover_subagents(
         std::env::current_dir().ok().as_deref(),
         home_directory().as_deref(),
     );
@@ -97,8 +97,8 @@ pub fn render_subagents() -> String {
 ///
 /// The rendering is synchronous-friendly: the caller awaits the block list and
 /// formats it. This helper only formats.
-pub fn render_blocks(blocks: &[phoenix_letta::MemoryBlock]) -> String {
-    phoenix_letta::blocks::render_blocks(blocks)
+pub fn render_blocks(blocks: &[phoenix_memory::letta::MemoryBlock]) -> String {
+    phoenix_memory::letta::blocks::render_blocks(blocks)
 }
 
 /// Resolve a call the layer owns.
@@ -293,7 +293,7 @@ pub struct DreamProposalDraft {
 /// what the reflection is about, and the beginning is what it already knows.
 pub fn build_dream_prompt(
     history: &[phoenix_core::Message],
-    blocks: &[phoenix_letta::MemoryBlock],
+    blocks: &[phoenix_memory::letta::MemoryBlock],
 ) -> String {
     const MAX_TURNS: usize = 24;
     const MAX_CHARS: usize = 12_000;

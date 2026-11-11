@@ -100,7 +100,7 @@ pub fn configured_superagent(host: &phoenix_config::Config) -> Result<Superagent
 }
 
 struct HttpPanelAuthorizer {
-    policy: Arc<phoenix_identity::RbacPolicy>,
+    policy: Arc<phoenix_security::identity::RbacPolicy>,
     account_authentication: bool,
 }
 
@@ -113,7 +113,7 @@ impl phoenix_superagent::router::PanelAuthorizer for HttpPanelAuthorizer {
         phoenix_superagent::router::TrustedPanelActor,
         phoenix_superagent::router::PanelAccessError,
     > {
-        use phoenix_identity::{Action, Permission, Principal, PrincipalKind, Resource};
+        use phoenix_security::identity::{Action, Permission, Principal, PrincipalKind, Resource};
         use phoenix_superagent::router::{PanelAccessError, TrustedPanelActor};
         let principal = request
             .extensions()
@@ -1586,7 +1586,7 @@ async fn git_output(directory: &Path, arguments: &[&str]) -> Result<String, Stri
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_identity::{Principal, PrincipalKind, Role, UserId};
+    use phoenix_security::identity::{Principal, PrincipalKind, Role, UserId};
     use phoenix_superagent::router::{PanelAccessError, PanelAuthorizer};
 
     fn http_access(authentication: bool) -> HttpPanelAuthorizer {

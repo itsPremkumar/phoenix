@@ -3,7 +3,7 @@
 //! OpenClaw 2.0 gives the agent an `automations` tool so a repeated request can be promoted
 //! into a schedule. This is the Phoenix equivalent: the agent can list, create, show, enable,
 //! disable and remove automations, and every action goes through the same
-//! [`phoenix_automations::AutomationService`] the CLI and the API use.
+//! [`crate::automations::AutomationService`] the CLI and the API use.
 //!
 //! The tool cannot widen anything. A job's tool allowlist is what the creator stored, and the
 //! service validates the payload bounds on every path, so a model cannot create a job that

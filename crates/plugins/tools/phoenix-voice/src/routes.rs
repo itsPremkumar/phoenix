@@ -9,7 +9,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};

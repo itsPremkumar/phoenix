@@ -16,7 +16,7 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
     let store = auth_store_path();
     match args.command {
         SecretsSubcommand::Validate { path } => {
-            let plan = phoenix_secrets::Plan::read(&path)?;
+            let plan = phoenix_security::secrets::Plan::read(&path)?;
             plan.validate()
                 .map_err(|error| anyhow::anyhow!("the plan is invalid: {error}"))?;
             println!("The plan at `{}` is valid.", path.display());
@@ -30,8 +30,8 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             scrub,
             dry_run,
         } => {
-            let plan = phoenix_secrets::Plan::read(&path)?;
-            let report = phoenix_secrets::apply::apply(&plan, &store, dry_run, scrub)
+            let plan = phoenix_security::secrets::Plan::read(&path)?;
+            let report = phoenix_security::secrets::apply::apply(&plan, &store, dry_run, scrub)
                 .map_err(|error| anyhow::anyhow!("{error}"))?;
             if report.dry_run {
                 println!("Nothing was written. The plan would change:");
@@ -41,9 +41,9 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             for (index, outcome) in report.outcomes.iter().enumerate() {
                 let target = &plan.targets[index];
                 let description = match outcome {
-                    phoenix_secrets::ApplyOutcome::Written => "written",
-                    phoenix_secrets::ApplyOutcome::Unchanged => "unchanged",
-                    phoenix_secrets::ApplyOutcome::Skipped(_reason) => {
+                    phoenix_security::secrets::ApplyOutcome::Written => "written",
+                    phoenix_security::secrets::ApplyOutcome::Unchanged => "unchanged",
+                    phoenix_security::secrets::ApplyOutcome::Skipped(_reason) => {
                         return Ok(());
                     }
                 };
@@ -64,16 +64,16 @@ pub async fn run(args: SecretsArgs) -> Result<()> {
             }
             // The plan is built from the type itself, so the file format and the reader can
             // never drift apart.
-            let plan = phoenix_secrets::Plan {
+            let plan = phoenix_security::secrets::Plan {
                 version: 1,
                 protocol_version: 1,
-                targets: vec![phoenix_secrets::PlanTarget {
-                    target_type: phoenix_secrets::TargetType::AuthStoreApiKey,
+                targets: vec![phoenix_security::secrets::PlanTarget {
+                    target_type: phoenix_security::secrets::TargetType::AuthStoreApiKey,
                     path: format!("providers.{provider}"),
                     path_segments: Some(vec!["providers".into(), provider.clone()]),
                     provider_id: Some(provider.clone()),
                     file: None,
-                    reference: phoenix_secrets::SecretRef::env(from_env),
+                    reference: phoenix_security::secrets::SecretRef::env(from_env),
                 }],
                 provider_upserts: Default::default(),
                 provider_deletes: Vec::new(),

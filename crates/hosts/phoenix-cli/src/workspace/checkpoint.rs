@@ -4,7 +4,7 @@
 //! it does not stage anything, and it leaves the working tree exactly as it was.
 
 use anyhow::{bail, Context, Result};
-use phoenix_checkpoint::CheckpointStore;
+use phoenix_storage_surrealdb::checkpoint::CheckpointStore;
 use std::path::PathBuf;
 
 pub fn create(root: &PathBuf, id: &str, message: &str) -> Result<()> {

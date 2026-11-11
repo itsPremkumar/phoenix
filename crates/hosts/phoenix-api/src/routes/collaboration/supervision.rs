@@ -16,7 +16,7 @@ use chrono::Utc;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 
 use crate::routes::parity::{ledger_for, map_error, new_id, not_found, ok};
@@ -257,8 +257,8 @@ async fn ingest_heartbeat(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Create,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Create,
     ) {
         return response;
     }
@@ -433,8 +433,8 @@ async fn fleet_health(State(state): State<AppState>, principal: Principal) -> Re
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -464,8 +464,8 @@ async fn watchdog_observation(State(state): State<AppState>, principal: Principa
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -498,8 +498,8 @@ async fn list_anomalies(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Read,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Read,
     ) {
         return response;
     }
@@ -541,8 +541,8 @@ async fn trigger_recovery(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Write,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Write,
     ) {
         return response;
     }
@@ -649,8 +649,8 @@ async fn adopt_orphans(
     if let Err(response) = crate::routes::browser::require_permission(
         &state,
         &principal,
-        phoenix_identity::Resource::Runs,
-        phoenix_identity::Action::Write,
+        phoenix_security::identity::Resource::Runs,
+        phoenix_security::identity::Action::Write,
     ) {
         return response;
     }

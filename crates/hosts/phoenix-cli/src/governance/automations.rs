@@ -5,7 +5,7 @@
 
 use anyhow::{bail, Context, Result};
 use chrono::{DateTime, Duration, Utc};
-use phoenix_automations::{
+use phoenix_scheduler::automations::{
     AutomationService, CreateAutomation, DeliveryMode, Payload, Schedule, SessionTarget,
 };
 pub use phoenix_config::DatabaseEngine;
@@ -72,7 +72,7 @@ async fn runtime_service(
     ));
     Ok(AutomationService::new(std::sync::Arc::new(store))
         .with_executor(executor)
-        .with_preflight(phoenix_automations::local_endpoints(config)))
+        .with_preflight(phoenix_scheduler::automations::local_endpoints(config)))
 }
 
 async fn list(service: &AutomationService, all: bool, json: bool) -> Result<()> {

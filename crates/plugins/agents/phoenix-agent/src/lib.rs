@@ -637,7 +637,7 @@ pub struct AgentRunner {
     /// plugin. Its SurrealDB adapter shares the primary connection; compatibility constructors
     /// can still provide a configured service directly. When disabled, its tools and context
     /// contributions are not advertised.
-    letta: Option<phoenix_letta::LettaService>,
+    letta: Option<phoenix_memory::letta::LettaService>,
     /// The owner this runner acts as in the stateful-agent layer.
     letta_owner: String,
     /// Authenticated owner for durable user-scoped tool capabilities.
@@ -646,18 +646,18 @@ pub struct AgentRunner {
     ///
     /// It counts *steps*, not turns. A turn that used six tools is six steps of
     /// work, and a turn that used none is one.
-    dream_counter: Arc<Mutex<phoenix_letta::DreamCounter>>,
+    dream_counter: Arc<Mutex<phoenix_memory::letta::DreamCounter>>,
     /// The cognition superstructure, when it is enabled.
     ///
     /// The server supplies this through the cognition plugin over the primary SurrealDB handle.
     /// It remains optional when disabled, and its graph, hippocampal retrieval, reflection tree,
     /// retrieval bandit, affect, metamemory, blackboard and sensory/working buffers share one
     /// service instance.
-    cognition: Option<phoenix_cognition::CognitionService>,
+    cognition: Option<phoenix_memory::cognition_engine::CognitionService>,
     /// Host-resolved operation capabilities over the same cognition service.
-    cognition_context: Option<phoenix_cognition::CognitionContextCapability>,
-    cognition_capture: Option<phoenix_cognition::CognitionCaptureCapability>,
-    cognition_dream: Option<phoenix_cognition::CognitionDreamCapability>,
+    cognition_context: Option<phoenix_memory::cognition_engine::CognitionContextCapability>,
+    cognition_capture: Option<phoenix_memory::cognition_engine::CognitionCaptureCapability>,
+    cognition_dream: Option<phoenix_memory::cognition_engine::CognitionDreamCapability>,
 }
 
 impl AgentRunner {
@@ -890,23 +890,23 @@ impl AgentRunner {
             .unwrap_or_else(|| phoenix_storage_surrealdb::AuditRecorder::new(store.clone()));
         let bot_behavior_modes = tools.runtime_service::<BotBehaviorModeRegistry>();
         let letta = tools
-            .runtime_service::<phoenix_letta::LettaService>()
+            .runtime_service::<phoenix_memory::letta::LettaService>()
             .map(|service| (*service).clone());
         let cognition = if config.memory.cognition.enabled {
             tools
-                .runtime_service::<phoenix_cognition::CognitionService>()
+                .runtime_service::<phoenix_memory::cognition_engine::CognitionService>()
                 .map(|service| (*service).clone())
         } else {
             None
         };
         let cognition_context = tools
-            .runtime_service::<phoenix_cognition::CognitionContextCapability>()
+            .runtime_service::<phoenix_memory::cognition_engine::CognitionContextCapability>()
             .map(|service| (*service).clone());
         let cognition_capture = tools
-            .runtime_service::<phoenix_cognition::CognitionCaptureCapability>()
+            .runtime_service::<phoenix_memory::cognition_engine::CognitionCaptureCapability>()
             .map(|service| (*service).clone());
         let cognition_dream = tools
-            .runtime_service::<phoenix_cognition::CognitionDreamCapability>()
+            .runtime_service::<phoenix_memory::cognition_engine::CognitionDreamCapability>()
             .map(|service| (*service).clone());
         let hosted_subagent_extensions = tools.runtime_service::<SubagentExtensionRegistry>();
         let subagent_extensions_plugin_hosted = hosted_subagent_extensions.is_some();
@@ -969,7 +969,7 @@ impl AgentRunner {
             letta,
             letta_owner: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
             actor_owner: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string(),
-            dream_counter: Arc::new(Mutex::new(phoenix_letta::DreamCounter::default())),
+            dream_counter: Arc::new(Mutex::new(phoenix_memory::letta::DreamCounter::default())),
             cognition: None,
             cognition_context,
             cognition_capture,
@@ -1878,7 +1878,7 @@ impl AgentRunner {
     /// The layer gives the agent memory blocks it owns, a searchable transcript
     /// and a catalogue of subagents. It is installed by the host, because the
     /// host owns the store the layer reads.
-    pub fn with_letta(mut self, service: phoenix_letta::LettaService) -> Self {
+    pub fn with_letta(mut self, service: phoenix_memory::letta::LettaService) -> Self {
         self.letta = Some(service);
         self
     }
@@ -1894,7 +1894,7 @@ impl AgentRunner {
     }
 
     /// The stateful-agent layer, when it is installed.
-    pub fn letta(&self) -> Option<&phoenix_letta::LettaService> {
+    pub fn letta(&self) -> Option<&phoenix_memory::letta::LettaService> {
         self.letta.as_ref()
     }
 
@@ -1904,7 +1904,7 @@ impl AgentRunner {
     /// over this runner's own router, so fact extraction, reflection and profile
     /// distillation degrade to their heuristics only when no model answers — the
     /// same failure posture as the letta dream.
-    pub fn with_cognition(mut self, service: phoenix_cognition::CognitionService) -> Self {
+    pub fn with_cognition(mut self, service: phoenix_memory::cognition_engine::CognitionService) -> Self {
         let service = if let Some(default) = self.config.default_model.as_deref() {
             let model = self
                 .config
@@ -1920,7 +1920,7 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_cognition::CognitionContextCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionContextCapability::from_service(service.clone())
                 }),
         );
         self.cognition_capture = Some(
@@ -1928,7 +1928,7 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_cognition::CognitionCaptureCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(service.clone())
                 }),
         );
         self.cognition_dream = Some(
@@ -1936,7 +1936,7 @@ impl AgentRunner {
                 .as_ref()
                 .map(|capability| capability.bind_service(service.clone()))
                 .unwrap_or_else(|| {
-                    phoenix_cognition::CognitionDreamCapability::from_service(service.clone())
+                    phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(service.clone())
                 }),
         );
         self.cognition = Some(service);
@@ -1944,7 +1944,7 @@ impl AgentRunner {
     }
 
     /// The cognition superstructure, when it is installed.
-    pub fn cognition(&self) -> Option<&phoenix_cognition::CognitionService> {
+    pub fn cognition(&self) -> Option<&phoenix_memory::cognition_engine::CognitionService> {
         self.cognition.as_ref()
     }
 
@@ -4034,7 +4034,7 @@ impl AgentRunner {
                     .collect();
                 match cognition_dream.run(&episodes).await {
                     Ok(report) => {
-                        tracing::info!("{}", phoenix_cognition::dream::render(&report));
+                        tracing::info!("{}", phoenix_memory::cognition_engine::dream::render(&report));
                     }
                     Err(error) => {
                         tracing::warn!(%error, "the cognition dreaming pass failed");
@@ -4054,7 +4054,7 @@ impl AgentRunner {
         let blocks = service.blocks().list(owner, scope).await?;
         let run = service
             .dreaming()
-            .start(owner, scope, phoenix_letta::DreamTrigger::Steps)
+            .start(owner, scope, phoenix_memory::letta::DreamTrigger::Steps)
             .await?;
 
         let Some(model) = self.config.default_model.as_deref().map(|value| {
@@ -4068,7 +4068,7 @@ impl AgentRunner {
                     owner,
                     scope,
                     &run.run_id,
-                    phoenix_letta::DreamState::Failed,
+                    phoenix_memory::letta::DreamState::Failed,
                     Some("no model is configured"),
                     None,
                 )
@@ -4101,7 +4101,7 @@ impl AgentRunner {
                         owner,
                         scope,
                         &run.run_id,
-                        phoenix_letta::DreamState::Failed,
+                        phoenix_memory::letta::DreamState::Failed,
                         Some("the reflection failed"),
                         None,
                     )
@@ -4116,7 +4116,7 @@ impl AgentRunner {
                         owner,
                         scope,
                         &run.run_id,
-                        phoenix_letta::DreamState::Failed,
+                        phoenix_memory::letta::DreamState::Failed,
                         Some("the reflection timed out"),
                         None,
                     )
@@ -4145,9 +4145,9 @@ impl AgentRunner {
         }
 
         let state = if recorded == 0 {
-            phoenix_letta::DreamState::Nothing
+            phoenix_memory::letta::DreamState::Nothing
         } else {
-            phoenix_letta::DreamState::Proposed
+            phoenix_memory::letta::DreamState::Proposed
         };
         let summary = if recorded == 0 {
             "nothing worth keeping".to_string()
@@ -4175,7 +4175,7 @@ impl AgentRunner {
     /// differently from one that is told nothing.
     ///
     /// A read-only block is marked as the operator's, for the same reason.
-    async fn letta_context(&self, service: &phoenix_letta::LettaService, scope: &str) -> String {
+    async fn letta_context(&self, service: &phoenix_memory::letta::LettaService, scope: &str) -> String {
         let mut out = String::new();
 
         match service.blocks().list(&self.letta_owner, scope).await {
@@ -10805,23 +10805,23 @@ mod tests {
         let engine = phoenix_storage_surrealdb::engine::SurrealEngine::open_in_memory()
             .await
             .unwrap();
-        let cognition = phoenix_cognition::CognitionService::new(
+        let cognition = phoenix_memory::cognition_engine::CognitionService::new(
             engine.clone(),
             config.memory.cognition.clone(),
-            phoenix_cognition::OwnerScope {
+            phoenix_memory::cognition_engine::OwnerScope {
                 owner_id: "owner-a".into(),
                 scope: "workspace".into(),
             },
             "agent-a",
         );
         let hosted_cognition = Arc::new(cognition);
-        let hosted_context = Arc::new(phoenix_cognition::CognitionContextCapability::from_service(
+        let hosted_context = Arc::new(phoenix_memory::cognition_engine::CognitionContextCapability::from_service(
             hosted_cognition.as_ref().clone(),
         ));
-        let hosted_capture = Arc::new(phoenix_cognition::CognitionCaptureCapability::from_service(
+        let hosted_capture = Arc::new(phoenix_memory::cognition_engine::CognitionCaptureCapability::from_service(
             hosted_cognition.as_ref().clone(),
         ));
-        let hosted_dream = Arc::new(phoenix_cognition::CognitionDreamCapability::from_service(
+        let hosted_dream = Arc::new(phoenix_memory::cognition_engine::CognitionDreamCapability::from_service(
             hosted_cognition.as_ref().clone(),
         ));
         let models = build_router(&config, None, None).unwrap();
@@ -15487,9 +15487,9 @@ mod tests {
 
         // A `.rules` prompt decision: the command may only run after an operator decision, and a
         // scheduler-owned run has nobody to ask.
-        let mut rules = phoenix_execpolicy::Policy::empty();
+        let mut rules = phoenix_security::execpolicy::Policy::empty();
         rules
-            .add_prefix_rule(&[program.to_string()], phoenix_execpolicy::Decision::Prompt)
+            .add_prefix_rule(&[program.to_string()], phoenix_security::execpolicy::Decision::Prompt)
             .unwrap();
         let tools = ToolRegistry::with_policy(&ToolPolicyConfig {
             roots: vec![dir.path().to_path_buf()],

@@ -15,7 +15,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, patch};
 use axum::{Json, Router};
 use phoenix_core::{GoalId, RunId};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::str::FromStr;

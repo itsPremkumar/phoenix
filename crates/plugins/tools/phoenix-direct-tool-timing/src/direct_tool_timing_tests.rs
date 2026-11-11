@@ -1,5 +1,5 @@
 use super::*;
-use phoenix_utils_critical_path::PathDurations;
+use phoenix_utils::critical_path::PathDurations;
 use std::time::Duration;
 
 #[test]

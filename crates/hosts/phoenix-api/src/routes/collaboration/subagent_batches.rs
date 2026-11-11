@@ -14,7 +14,7 @@ use phoenix_config::Config;
 use phoenix_core::{
     ContentPart, PhoenixError, RiskLevel, RunId, ThreadId, ToolCall, ToolOutput, ToolSpec,
 };
-use phoenix_identity::{Action, Principal, Resource};
+use phoenix_security::identity::{Action, Principal, Resource};
 use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
 use phoenix_storage_surrealdb::capability_ledger::{CapabilityLedger, LedgerRecord};
 use phoenix_storage_surrealdb::{BotRepository, ConversationRepository, RunRepository};

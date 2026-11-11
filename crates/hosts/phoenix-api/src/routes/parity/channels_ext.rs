@@ -37,7 +37,7 @@ use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 use super::{
     bad, conflict, created, journal, ledger_for, map_error, mutate_with_state, new_id, not_found,

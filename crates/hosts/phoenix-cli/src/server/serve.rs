@@ -127,7 +127,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // existing feature default (enabled).
     let cognition_plugin_enabled = config
         .plugins
-        .get(phoenix_cognition::CognitionPlugin::ID)
+        .get(phoenix_memory::cognition_engine::CognitionPlugin::ID)
         .map(|activation| activation.enabled)
         .unwrap_or(true);
     // The durable agent harness (phoenix.durable): opt-in via [plugins."phoenix.durable"].
@@ -327,11 +327,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     };
     let superagent_plugin = superagent_composition.plugin.clone();
 
-    host_plugins.push(Arc::new(phoenix_continuity::ContinuityPlugin::new()));
-    host_plugins.push(Arc::new(phoenix_concurrency::ConcurrencyPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_storage_surrealdb::continuity::ContinuityPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_utils::concurrency::ConcurrencyPlugin::new()));
     host_plugins.push(proactive_plugin.clone());
     host_plugins.push(superagent_plugin.clone());
-    host_plugins.push(Arc::new(phoenix_persistence::PersistencePlugin::new()));
+    host_plugins.push(Arc::new(phoenix_storage_surrealdb::persistence::PersistencePlugin::new()));
     host_plugins.push(Arc::new(phoenix_security::plugin::SecurityPlugin::new()));
     host_plugins.push(governance_plugin.clone());
     host_plugins.push(workforce_plugin.clone());
@@ -341,7 +341,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(messages_plugin);
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
     host_plugins.push(company_plugin);
-    host_plugins.push(Arc::new(phoenix_codeintel::CodeIntelPlugin::new()));
+    host_plugins.push(Arc::new(phoenix_graph_engine::codeintel::CodeIntelPlugin::new()));
     host_plugins.push(Arc::new(phoenix_channels::ChannelsPlugin::new()));
     host_plugins.push(Arc::new(phoenix_a2a::CollaborationPlugin::new()));
     host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
@@ -400,21 +400,21 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         ));
         let letta_plugin_enabled = config
             .plugins
-            .get(phoenix_letta::LettaPlugin::ID)
+            .get(phoenix_memory::letta::LettaPlugin::ID)
             .is_none_or(|activation| activation.enabled);
         if config.letta.enabled && letta_plugin_enabled {
             if let Some(service) =
-                phoenix_letta::service_from_shared_db(&config, repositories.engine.db().clone())
+                phoenix_memory::letta::service_from_shared_db(&config, repositories.engine.db().clone())
                     .await?
             {
-                host_plugins.push(Arc::new(phoenix_letta::LettaPlugin::new(service)));
+                host_plugins.push(Arc::new(phoenix_memory::letta::LettaPlugin::new(service)));
             }
         }
         if config.memory.cognition.enabled && cognition_plugin_enabled {
-            let cognition = phoenix_cognition::CognitionService::new(
+            let cognition = phoenix_memory::cognition_engine::CognitionService::new(
                 repositories.engine.clone(),
                 config.memory.cognition.clone(),
-                phoenix_cognition::OwnerScope {
+                phoenix_memory::cognition_engine::OwnerScope {
                     owner_id: phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.into(),
                     scope: config.memory.scope_name(),
                 },
@@ -425,7 +425,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 config.memory.type_retrieval_enabled.clone(),
             )?
             .with_embedder(Some(phoenix_memory::embedder_for(&config)));
-            host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(
+            host_plugins.extend(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
                 cognition,
             )?);
         }
@@ -464,27 +464,27 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         && cognition_plugin_enabled
         && !host_plugins.iter().any(|plugin| {
             phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref()).id
-                == phoenix_cognition::CognitionPlugin::ID
+                == phoenix_memory::cognition_engine::CognitionPlugin::ID
         })
     {
-        let service = phoenix_cognition::service_from_config(&config, "local", "default")
+        let service = phoenix_memory::cognition_engine::service_from_config(&config, "local", "default")
             .await?
             .ok_or_else(|| {
                 anyhow::anyhow!(
                     "memory.cognition.enabled is true but no cognition service was configured"
                 )
             })?;
-        host_plugins.extend(phoenix_cognition::CognitionPlugin::builtin_plugins(
+        host_plugins.extend(phoenix_memory::cognition_engine::CognitionPlugin::builtin_plugins(
             service,
         )?);
     }
     // Register one shared automation service before composition so its plugin owns both the
     // service and route. Attach its runtime executor once the composed tool registry is ready.
     let automation_service = Arc::new(
-        phoenix_automations::AutomationService::new(repos.automations())
-            .with_preflight(phoenix_automations::local_endpoints(&config)),
+        phoenix_scheduler::automations::AutomationService::new(repos.automations())
+            .with_preflight(phoenix_scheduler::automations::local_endpoints(&config)),
     );
-    let automation_plugin = Arc::new(phoenix_automations::plugin::AutomationPlugin::new(
+    let automation_plugin = Arc::new(phoenix_scheduler::automations::plugin::AutomationPlugin::new(
         automation_service.clone(),
     ));
     host_plugins.push(automation_plugin);
@@ -654,14 +654,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     // explicit plugin disable removes the feature from this host composition.
     let letta_plugin_enabled = config
         .plugins
-        .get(phoenix_letta::LettaPlugin::ID)
+        .get(phoenix_memory::letta::LettaPlugin::ID)
         .is_none_or(|activation| activation.enabled);
     let letta = if !config.letta.enabled || !letta_plugin_enabled {
         None
     } else {
         Some(
             (*plugin_host
-                .service::<phoenix_letta::LettaService>(phoenix_letta::LettaPlugin::SERVICE)?)
+                .service::<phoenix_memory::letta::LettaService>(phoenix_memory::letta::LettaPlugin::SERVICE)?)
             .clone(),
         )
     };
@@ -1262,7 +1262,7 @@ pub fn build_automation_service_with_repositories(
     audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
-) -> phoenix_automations::AutomationService {
+) -> phoenix_scheduler::automations::AutomationService {
     let executor = build_automation_executor_with_repositories(
         config,
         store,
@@ -1275,14 +1275,14 @@ pub fn build_automation_service_with_repositories(
         models,
         tools,
     );
-    let endpoints = phoenix_automations::local_endpoints(config);
+    let endpoints = phoenix_scheduler::automations::local_endpoints(config);
     if !endpoints.is_empty() {
         tracing::info!(
             count = endpoints.len(),
             "the scheduler checks the local provider endpoints before a run"
         );
     }
-    phoenix_automations::AutomationService::new(automation_repository)
+    phoenix_scheduler::automations::AutomationService::new(automation_repository)
         .with_executor(executor)
         .with_preflight(endpoints)
 }
@@ -1335,7 +1335,7 @@ fn build_automation_executor_with_repositories(
     audit_repository: std::sync::Arc<dyn phoenix_storage_surrealdb::AuditReadRepository>,
     models: phoenix_models::ModelRouter,
     tools: phoenix_tools::ToolRegistry,
-) -> std::sync::Arc<dyn phoenix_automations::AutomationExecutor> {
+) -> std::sync::Arc<dyn phoenix_scheduler::automations::AutomationExecutor> {
     let agent = build_background_agent(
         config,
         &store,
@@ -1417,7 +1417,7 @@ where
 /// the outcome. A job that keeps failing is auto-disabled by the service, so the loop cannot
 /// spin forever.
 fn spawn_automation_scheduler(
-    service: phoenix_automations::AutomationService,
+    service: phoenix_scheduler::automations::AutomationService,
     tick_seconds: u64,
     shutdown: tokio_util::sync::CancellationToken,
 ) -> Option<tokio::task::JoinHandle<()>> {

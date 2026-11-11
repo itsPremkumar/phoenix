@@ -132,7 +132,7 @@ async fn list_thread_scorecards(
     }
 }
 
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 
 /// The caller's scorecard view: the injected SurrealDB repository,
 /// owner-scoped per request. Without one, the efficacy section reads empty —

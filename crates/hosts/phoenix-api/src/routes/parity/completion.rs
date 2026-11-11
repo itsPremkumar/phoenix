@@ -24,7 +24,7 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path as FsPath, PathBuf};
 
-use phoenix_identity::{Action, Permission, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 
 use super::completion_engine as engine;
 use super::{

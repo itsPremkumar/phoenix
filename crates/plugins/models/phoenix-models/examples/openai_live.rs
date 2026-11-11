@@ -1,7 +1,7 @@
 //! OpenAI Live low-level API examples.
 
 use anyhow::Result;
-use phoenix_providers::openai_live::{OpenAiLiveClient, OpenAiLiveSessionConfig};
+use phoenix_models::providers::openai_live::{OpenAiLiveClient, OpenAiLiveSessionConfig};
 
 fn config() -> OpenAiLiveSessionConfig {
     OpenAiLiveSessionConfig {

@@ -9,17 +9,17 @@ license.workspace = true
 [dependencies]
 phoenix-storage-surrealdb.workspace = true
 phoenix-apply-patch.workspace = true
-phoenix-automations.workspace = true
-phoenix-brain.workspace = true
+
+
 phoenix-browser.workspace = true
-phoenix-codeintel.workspace = true
-phoenix-cron.workspace = true
+phoenix-graph-engine.workspace = true
+
 phoenix-decisions.workspace = true
 phoenix-documents.workspace = true
 phoenix-code-mode.workspace = true
 phoenix-config.workspace = true
 phoenix-core.workspace = true
-phoenix-execpolicy.workspace = true
+
 phoenix-unified-exec.workspace = true
 phoenix-mcp.workspace = true
 phoenix-models.workspace = true
@@ -28,7 +28,7 @@ phoenix-memory.workspace = true
 phoenix-office.workspace = true
 phoenix-python.workspace = true
 phoenix-security.workspace = true
-phoenix-trust.workspace = true
+
 phoenix-web.workspace = true
 phoenix-filesystem.workspace = true
 phoenix-bash.workspace = true
@@ -37,9 +37,9 @@ phoenix-multimodal.workspace = true
 phoenix-kanban.workspace = true
 phoenix-journal.workspace = true
 phoenix-groupchat.workspace = true
-phoenix-artifact.workspace = true
+
 phoenix-agent-eye.workspace = true
-phoenix-checkpoint.workspace = true
+
 phoenix-plugins.workspace = true
 phoenix-plugin-sdk.workspace = true
 phoenix-research.workspace = true

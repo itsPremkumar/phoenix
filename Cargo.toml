@@ -5,27 +5,21 @@ members = [
     "crates/kernel/phoenix-core",
     "crates/platform/storage/phoenix-storage-surrealdb",
     "crates/kernel/phoenix-arch-tests",
-    "crates/compat/security/phoenix-trust",
     "crates/kernel/phoenix-config",
-    "crates/compat/scheduling/phoenix-cron",
     "crates/plugins/protocols/phoenix-channels",
     "crates/plugins/tools/phoenix-documents",
     "crates/plugins/tools/phoenix-voice",
     "crates/plugins/tools/phoenix-browser",
     "crates/plugins/governance/phoenix-decisions",
-    "crates/compat/learning/phoenix-epistemic",
-    "crates/compat/memory/phoenix-brain",
     "crates/plugins/learning/phoenix-evolution",
     "crates/plugins/protocols/phoenix-extensions",
     "crates/kernel/phoenix-events",
-    "crates/compat/security/phoenix-identity",
     "crates/platform/security/phoenix-security",
     "crates/platform/observability/phoenix-observability",
     "crates/plugins/models/phoenix-models",
     "crates/plugins/memory/phoenix-memory",
     "crates/plugins/scheduling/phoenix-pipeline",
     "crates/plugins/tools/phoenix-apply-patch",
-    "crates/compat/security/phoenix-execpolicy",
     "crates/plugins/tools/phoenix-unified-exec",
     "crates/platform/security/phoenix-sandbox",
     "crates/plugins/tools/phoenix-code-mode",
@@ -46,21 +40,17 @@ members = [
     "crates/plugins/governance/phoenix-evals",
     "crates/plugins/protocols/phoenix-gateway",
     "crates/plugins/agents/phoenix-agent",
-    "crates/compat/storage/phoenix-checkpoint",
     "crates/kernel/phoenix-contracts",
     "crates/plugins/delegation/phoenix-orchestrator",
     "crates/plugins/scheduling/phoenix-recipes",
     "crates/plugins/learning/phoenix-research",
     "crates/hosts/phoenix-web",
-    "crates/compat/scheduling/phoenix-automations",
-    "crates/compat/security/phoenix-secrets",
     "crates/hosts/phoenix-api",
     "crates/hosts/phoenix-cli",
     "crates/hosts/phoenix-host-composition",
     "crates/plugins/goals/phoenix-goals-core",
     "crates/plugins/learning/phoenix-harness",
     "crates/plugins/memory/phoenix-graph-engine",
-    "crates/compat/memory/phoenix-letta",
     "crates/plugins/diagnostics/phoenix-vitals",
     "crates/hosts/phoenix-supervisor",
     "crates/plugins/delegation/phoenix-swarm",
@@ -79,7 +69,6 @@ members = [
     "crates/platform/network/phoenix-tcp-tunnel",
     "crates/contracts/phoenix-usage-types",
     "crates/contracts/phoenix-provider-types",
-    "crates/compat/models/phoenix-providers",
     "crates/plugins/agents/phoenix-context-management",
     "crates/plugins/agents/phoenix-agent-engine",
     "crates/plugins/agents/phoenix-agent-sdk",
@@ -95,10 +84,6 @@ members = [
     "crates/platform/network/phoenix-http-client",
     "crates/platform/utilities/phoenix-core-plugin-common",
     "crates/plugins/tools/phoenix-direct-tool-timing",
-    "crates/compat/runtime/phoenix-utils-absolute-path",
-    "crates/compat/runtime/phoenix-utils-rustls-provider",
-    "crates/compat/runtime/phoenix-utils-critical-path",
-    "crates/compat/runtime/phoenix-utils-home-dir",
     "crates/plugins/memory/phoenix-message-history",
     "crates/plugins/scheduling/phoenix-workflow",
     "crates/plugins/scheduling/phoenix-workflow-js",
@@ -108,16 +93,12 @@ members = [
     "crates/plugins/agents/phoenix-rig-agent",
     "crates/plugins/agents/phoenix-json-repair",
     "crates/plugins/proactive/phoenix-superagent",
-    "crates/compat/storage/phoenix-continuity",
-    "crates/compat/delegation/phoenix-concurrency",
     "crates/plugins/proactive/phoenix-proactive",
-    "crates/compat/storage/phoenix-persistence",
     "crates/plugins/governance/phoenix-governance",
     "crates/plugins/delegation/phoenix-workforce",
     "crates/plugins/work/phoenix-bot",
     "crates/plugins/delegation/phoenix-fleet",
     "crates/plugins/work/phoenix-company",
-    "crates/compat/memory/graph/phoenix-codeintel",
     "crates/plugins/tools/phoenix-filesystem",
     "crates/plugins/tools/phoenix-bash",
     "crates/plugins/tools/phoenix-computer",
@@ -127,7 +108,6 @@ members = [
     "crates/plugins/work/phoenix-messages",
     "crates/plugins/memory/phoenix-journal",
     "crates/plugins/work/phoenix-groupchat",
-    "crates/compat/storage/phoenix-artifact",
     "crates/plugins/agents/phoenix-agent-eye",
     "crates/plugins/memory/phoenix-session-format",
     "crates/plugins/memory/phoenix-session-projection",
@@ -160,20 +140,15 @@ phoenix-code-mode = { path = "crates/plugins/tools/phoenix-code-mode" }
 phoenix-core = { path = "crates/kernel/phoenix-core" }
 phoenix-storage-surrealdb = { path = "crates/platform/storage/phoenix-storage-surrealdb" }
 phoenix-arch-tests = { path = "crates/kernel/phoenix-arch-tests" }
-phoenix-trust = { path = "crates/compat/security/phoenix-trust" }
 phoenix-config = { path = "crates/kernel/phoenix-config" }
-phoenix-cron = { path = "crates/compat/scheduling/phoenix-cron" }
 phoenix-channels = { path = "crates/plugins/protocols/phoenix-channels" }
 phoenix-documents = { path = "crates/plugins/tools/phoenix-documents" }
 phoenix-voice = { path = "crates/plugins/tools/phoenix-voice" }
 phoenix-browser = { path = "crates/plugins/tools/phoenix-browser" }
 phoenix-decisions = { path = "crates/plugins/governance/phoenix-decisions" }
-phoenix-epistemic = { path = "crates/compat/learning/phoenix-epistemic" }
-phoenix-brain = { path = "crates/compat/memory/phoenix-brain" }
 phoenix-evolution = { path = "crates/plugins/learning/phoenix-evolution" }
 phoenix-extensions = { path = "crates/plugins/protocols/phoenix-extensions" }
 phoenix-events = { path = "crates/kernel/phoenix-events" }
-phoenix-identity = { path = "crates/compat/security/phoenix-identity" }
 phoenix-security = { path = "crates/platform/security/phoenix-security" }
 phoenix-subagents = { path = "crates/plugins/delegation/phoenix-subagents" }
 phoenix-observability = { path = "crates/platform/observability/phoenix-observability" }
@@ -181,7 +156,6 @@ phoenix-models = { path = "crates/plugins/models/phoenix-models" }
 phoenix-memory = { path = "crates/plugins/memory/phoenix-memory" }
 phoenix-pipeline = { path = "crates/plugins/scheduling/phoenix-pipeline" }
 phoenix-apply-patch = { path = "crates/plugins/tools/phoenix-apply-patch" }
-phoenix-execpolicy = { path = "crates/compat/security/phoenix-execpolicy" }
 phoenix-unified-exec = { path = "crates/plugins/tools/phoenix-unified-exec" }
 phoenix-sandbox = { path = "crates/platform/security/phoenix-sandbox" }
 phoenix-tools = { path = "crates/plugins/tools/phoenix-tools" }
@@ -203,25 +177,17 @@ phoenix-a2a = { path = "crates/plugins/protocols/phoenix-a2a" }
 phoenix-acp = { path = "crates/plugins/protocols/phoenix-acp" }
 phoenix-runtime = { path = "crates/platform/runtime/phoenix-runtime" }
 phoenix-agent = { path = "crates/plugins/agents/phoenix-agent" }
-phoenix-cognition = { path = "crates/compat/memory/phoenix-cognition" }
-phoenix-checkpoint = { path = "crates/compat/storage/phoenix-checkpoint" }
 phoenix-contracts = { path = "crates/kernel/phoenix-contracts" }
 phoenix-research = { path = "crates/plugins/learning/phoenix-research" }
 phoenix-web = { path = "crates/hosts/phoenix-web" }
 phoenix-orchestrator = { path = "crates/plugins/delegation/phoenix-orchestrator" }
 phoenix-recipes = { path = "crates/plugins/scheduling/phoenix-recipes" }
-phoenix-automations = { path = "crates/compat/scheduling/phoenix-automations" }
-phoenix-secrets = { path = "crates/compat/security/phoenix-secrets" }
 phoenix-api = { path = "crates/hosts/phoenix-api" }
 phoenix-host-composition = { path = "crates/hosts/phoenix-host-composition" }
 phoenix-harness = { path = "crates/plugins/learning/phoenix-harness" }
 phoenix-goals-core = { path = "crates/plugins/goals/phoenix-goals-core" }
 phoenix-graph-engine = { path = "crates/plugins/memory/phoenix-graph-engine" }
-phoenix-continuity = { path = "crates/compat/storage/phoenix-continuity" }
-phoenix-concurrency = { path = "crates/compat/delegation/phoenix-concurrency" }
 phoenix-proactive = { path = "crates/plugins/proactive/phoenix-proactive" }
-phoenix-persistence = { path = "crates/compat/storage/phoenix-persistence" }
-phoenix-letta = { path = "crates/compat/memory/phoenix-letta" }
 phoenix-vitals = { path = "crates/plugins/diagnostics/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/hosts/phoenix-supervisor" }
 phoenix-swarm = { path = "crates/plugins/delegation/phoenix-swarm" }
@@ -246,7 +212,6 @@ phoenix-sanitization = { path = "crates/platform/security/phoenix-sanitization" 
 phoenix-tcp-tunnel = { path = "crates/platform/network/phoenix-tcp-tunnel" }
 phoenix-usage-types = { path = "crates/contracts/phoenix-usage-types" }
 phoenix-provider-types = { path = "crates/contracts/phoenix-provider-types" }
-phoenix-providers = { path = "crates/compat/models/phoenix-providers" }
 phoenix-context-management = { path = "crates/plugins/agents/phoenix-context-management" }
 phoenix-agent-engine = { path = "crates/plugins/agents/phoenix-agent-engine" }
 phoenix-agent-sdk = { path = "crates/plugins/agents/phoenix-agent-sdk" }
@@ -260,12 +225,8 @@ phoenix-agent-terminal-ui = { path = "crates/plugins/desktop/phoenix-agent-termi
 phoenix-http-client = { path = "crates/platform/network/phoenix-http-client" }
 phoenix-core-plugin-common = { path = "crates/platform/utilities/phoenix-core-plugin-common" }
 phoenix-direct-tool-timing = { path = "crates/plugins/tools/phoenix-direct-tool-timing" }
-phoenix-utils-absolute-path = { path = "crates/compat/runtime/phoenix-utils-absolute-path" }
 phoenix-utils = { path = "crates/platform/runtime/phoenix-utils" }
 phoenix-tui = { path = "crates/plugins/desktop/phoenix-tui" }
-phoenix-utils-rustls-provider = { path = "crates/compat/runtime/phoenix-utils-rustls-provider" }
-phoenix-utils-critical-path = { path = "crates/compat/runtime/phoenix-utils-critical-path" }
-phoenix-utils-home-dir = { path = "crates/compat/runtime/phoenix-utils-home-dir" }
 phoenix-message-history = { path = "crates/plugins/memory/phoenix-message-history" }
 phoenix-workflow = { path = "crates/plugins/scheduling/phoenix-workflow" }
 phoenix-workflow-js = { path = "crates/plugins/scheduling/phoenix-workflow-js" }
@@ -280,7 +241,6 @@ phoenix-bot = { path = "crates/plugins/work/phoenix-bot" }
 phoenix-fleet = { path = "crates/plugins/delegation/phoenix-fleet" }
 phoenix-company = { path = "crates/plugins/work/phoenix-company" }
 phoenix-company-workspace = { path = "crates/plugins/work/phoenix-company-workspace" }
-phoenix-codeintel = { path = "crates/compat/memory/graph/phoenix-codeintel" }
 phoenix-filesystem = { path = "crates/plugins/tools/phoenix-filesystem" }
 phoenix-bash = { path = "crates/plugins/tools/phoenix-bash" }
 phoenix-computer = { path = "crates/plugins/tools/phoenix-computer" }
@@ -290,7 +250,6 @@ phoenix-projects = { path = "crates/plugins/work/phoenix-projects" }
 phoenix-messages = { path = "crates/plugins/work/phoenix-messages" }
 phoenix-journal = { path = "crates/plugins/memory/phoenix-journal" }
 phoenix-groupchat = { path = "crates/plugins/work/phoenix-groupchat" }
-phoenix-artifact = { path = "crates/compat/storage/phoenix-artifact" }
 phoenix-agent-eye = { path = "crates/plugins/agents/phoenix-agent-eye" }
 aes-gcm = "0.10"
 anyhow = "1"

@@ -18,7 +18,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_core::PhoenixError;
-use phoenix_identity::{Principal, Role};
+use phoenix_security::identity::{Principal, Role};
 use phoenix_storage_surrealdb::capability_ledger::{
     CapabilityLedger, LedgerEvent, LedgerRecord, RecordWithEvents,
 };

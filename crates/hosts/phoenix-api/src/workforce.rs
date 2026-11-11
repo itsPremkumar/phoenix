@@ -14,7 +14,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use phoenix_core::{BotState, Budget, GoalId, GoalState, SwarmState, TaskId};
-use phoenix_identity::Principal;
+use phoenix_security::identity::Principal;
 use phoenix_storage_surrealdb::{
     AgentMessageRow, BotPatch, BotRow, GoalRow, SwarmBudget, SwarmRepository, SwarmStrategy,
     SwarmTaskRow, TaskRepository, TaskRow, WorkforceEventRow,

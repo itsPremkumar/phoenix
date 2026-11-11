@@ -11,7 +11,7 @@ use axum::{Json, Router};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use phoenix_identity::{Action, Permission, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Permission, Principal, Resource, Role};
 
 use crate::AppState;
 
@@ -280,7 +280,7 @@ pub async fn revoke_token(
     principal: Principal,
     axum::extract::Path(pat_id): axum::extract::Path<String>,
 ) -> Response {
-    let Ok(id) = pat_id.parse::<phoenix_identity::TokenId>() else {
+    let Ok(id) = pat_id.parse::<phoenix_security::identity::TokenId>() else {
         return api_error(StatusCode::BAD_REQUEST, "invalid token identifier");
     };
     match state
@@ -437,7 +437,7 @@ pub async fn set_roles(
             "only an owner may change the roles of an account".into(),
         ));
     }
-    let user_id: phoenix_identity::UserId = match raw_id.parse() {
+    let user_id: phoenix_security::identity::UserId = match raw_id.parse() {
         Ok(id) => id,
         Err(_) => {
             return auth_error(phoenix_core::PhoenixError::Invalid(

@@ -14,7 +14,19 @@
 #
 # `duplicated` - every public symbol it defines exists in another crate as well.
 # `feature` - it holds something no other crate has; it is a feature, not a copy.
+# `root` - it is a root of the workspace: the binary the workspace ships, or the
+#   harness the gates live in. Nothing depends on a root, by definition.
 # `shell` - it builds no artifact of its own.
+
+[[crates]]
+name = "phoenix-cli"
+reason = "root"
+detail = "The binary the workspace ships. A root has no consumer by definition."
+
+[[crates]]
+name = "phoenix-arch-tests"
+reason = "root"
+detail = "The harness the architecture gates live in. It is run, not depended on."
 
 [[crates]]
 name = "phoenix-command-analysis"

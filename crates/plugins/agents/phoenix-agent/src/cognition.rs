@@ -6,7 +6,7 @@
 //! already serves, with the same sixty-second ceiling the letta dream uses, so a
 //! cognition call cannot outlive the turn's patience.
 
-use phoenix_cognition::graph::CognitionLlm;
+use phoenix_memory::cognition_engine::graph::CognitionLlm;
 use phoenix_models::ChatRequest;
 
 use crate::{Message, ModelRouter};

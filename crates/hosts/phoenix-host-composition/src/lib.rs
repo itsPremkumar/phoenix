@@ -45,13 +45,13 @@ pub fn registry_root() -> std::path::PathBuf {
 /// read a rules file or directory are hard errors.
 pub fn load_exec_policy(
     ignore_user_and_project: bool,
-) -> Result<(phoenix_execpolicy::Policy, Vec<String>), String> {
+) -> Result<(phoenix_security::execpolicy::Policy, Vec<String>), String> {
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let dirs = phoenix_execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    let dirs = phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
-        return Ok((phoenix_execpolicy::Policy::empty(), Vec::new()));
+        return Ok((phoenix_security::execpolicy::Policy::empty(), Vec::new()));
     }
-    let loaded = phoenix_execpolicy::load_policy_from_dirs(&dirs)
+    let loaded = phoenix_security::execpolicy::load_policy_from_dirs(&dirs)
         .map_err(|error| format!("cannot load execpolicy rules: {error}"))?;
     for warning in &loaded.warnings {
         tracing::warn!("{warning}");
@@ -71,21 +71,21 @@ pub fn load_exec_policy(
 /// forbid.
 fn build_gate(
     gate: &phoenix_config::GateConfig,
-) -> Result<Option<Arc<phoenix_trust::Dispatcher>>, String> {
+) -> Result<Option<Arc<phoenix_security::trust::Dispatcher>>, String> {
     if !gate.enabled {
         return Ok(None);
     }
-    let mut matrix = phoenix_trust::OriginGateMatrix::new();
+    let mut matrix = phoenix_security::trust::OriginGateMatrix::new();
     for (capability, by_origin) in &gate.capabilities {
         for (origin, requirement) in by_origin {
-            let origin = phoenix_trust::Origin::parse(origin)
+            let origin = phoenix_security::trust::Origin::parse(origin)
                 .ok_or_else(|| format!("`{capability}` names an unknown origin `{origin}`"))?;
             let requirement = match requirement.as_str() {
-                "ungated" => phoenix_trust::GateRequirement::Ungated,
-                "gated_unless_granted" => phoenix_trust::GateRequirement::GatedUnlessGranted,
-                "forbidden" => phoenix_trust::GateRequirement::Forbidden,
-                "ask" => phoenix_trust::GateRequirement::Ask,
-                "allow" => phoenix_trust::GateRequirement::Allow,
+                "ungated" => phoenix_security::trust::GateRequirement::Ungated,
+                "gated_unless_granted" => phoenix_security::trust::GateRequirement::GatedUnlessGranted,
+                "forbidden" => phoenix_security::trust::GateRequirement::Forbidden,
+                "ask" => phoenix_security::trust::GateRequirement::Ask,
+                "allow" => phoenix_security::trust::GateRequirement::Allow,
                 other => {
                     return Err(format!(
                         "`{capability}` names an unknown requirement `{other}` at the {origin} origin"
@@ -95,12 +95,12 @@ fn build_gate(
             matrix.set(capability, origin, requirement);
         }
     }
-    Ok(Some(Arc::new(phoenix_trust::Dispatcher::new(
-        phoenix_trust::HostTrustPolicy::new(),
+    Ok(Some(Arc::new(phoenix_security::trust::Dispatcher::new(
+        phoenix_security::trust::HostTrustPolicy::new(),
         matrix,
-        phoenix_trust::CapabilityOverridePolicy::new(),
-        phoenix_trust::PersistentApprovalPolicy::new(),
-        phoenix_trust::AutoApproveSetting::default(),
+        phoenix_security::trust::CapabilityOverridePolicy::new(),
+        phoenix_security::trust::PersistentApprovalPolicy::new(),
+        phoenix_security::trust::AutoApproveSetting::default(),
     ))))
 }
 
@@ -137,7 +137,7 @@ pub fn tool_policy_config(config: &Config) -> Result<phoenix_tools::ToolPolicyCo
         default_max_output_bytes: config.tools.default_max_output_bytes,
         max_auto_risk,
         auto_mode_max_risk,
-        rules: phoenix_execpolicy::Policy::empty(),
+        rules: phoenix_security::execpolicy::Policy::empty(),
         mcp_servers: config.tools.mcp_servers.clone(),
         hooks: config.tools.hooks.clone(),
         claims: None,
@@ -426,11 +426,11 @@ fn network_hosts(
     // The operator layer always applies; the user and project layers do too, because a
     // network rule is a rule about the network rather than about one command.
     let root = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let dirs = phoenix_execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
+    let dirs = phoenix_security::execpolicy::discover_rules_dirs(&root).selected(ignore_user_and_project);
     if dirs.is_empty() {
         return Ok((config.security.sandbox_allowed_hosts.clone(), Vec::new()));
     }
-    let loaded = phoenix_execpolicy::load_policy_from_dirs(&dirs)
+    let loaded = phoenix_security::execpolicy::load_policy_from_dirs(&dirs)
         .map_err(|error| format!("cannot load execpolicy rules: {error}"))?;
     for warning in &loaded.warnings {
         tracing::warn!("{warning}");
@@ -447,7 +447,7 @@ fn network_hosts(
 /// has to reach the proxy, and a denial has to beat an allowance.
 pub(crate) fn merge_network_hosts(
     configured_allowed: &[String],
-    policy: &phoenix_execpolicy::Policy,
+    policy: &phoenix_security::execpolicy::Policy,
 ) -> (Vec<String>, Vec<String>) {
     let (rule_allowed, rule_denied) = policy.compiled_network_domains();
     let mut allowed: Vec<String> = configured_allowed.to_vec();
@@ -634,7 +634,7 @@ pub async fn build_tooling_with(
         .any(|plugin| plugin.manifest().id == phoenix_agent::SubagentExtensionRegistry::PLUGIN_ID);
     let letta_plugin_supplied = extra_plugins
         .iter()
-        .any(|plugin| plugin.manifest().id == phoenix_letta::LettaPlugin::ID);
+        .any(|plugin| plugin.manifest().id == phoenix_memory::letta::LettaPlugin::ID);
     let expert_panel_supplied = extra_plugins
         .iter()
         .any(|plugin| plugin.manifest().id == phoenix_agent::ExpertPanelPlugin::ID);
@@ -1018,10 +1018,10 @@ pub async fn build_tooling_with(
     )?;
     let letta_plugin_enabled = config
         .plugins
-        .get(phoenix_letta::LettaPlugin::ID)
+        .get(phoenix_memory::letta::LettaPlugin::ID)
         .is_none_or(|activation| activation.enabled);
     if config.letta.enabled && letta_plugin_enabled && !letta_plugin_supplied {
-        let service = phoenix_letta::service_from_config(config)
+        let service = phoenix_memory::letta::service_from_config(config)
             .await?
             .ok_or_else(|| {
                 std::io::Error::new(
@@ -1029,7 +1029,7 @@ pub async fn build_tooling_with(
                     "the stateful-agent plugin was enabled but its service was absent",
                 )
             })?;
-        let plugin = Arc::new(phoenix_letta::LettaPlugin::new(service));
+        let plugin = Arc::new(phoenix_memory::letta::LettaPlugin::new(service));
         let id = phoenix_plugins::PhoenixPlugin::manifest(plugin.as_ref()).id;
         let activation = plugin_config.entry(id).or_default();
         activation.grants.insert("services.register".into());
@@ -1082,7 +1082,7 @@ pub async fn build_tooling_with(
             tracing::info!(plugin = %id, "memory plugin omitted because the core memory plugin is disabled");
             continue;
         }
-        if id == phoenix_cognition::CognitionPlugin::ID
+        if id == phoenix_memory::cognition_engine::CognitionPlugin::ID
             || id == phoenix_decisions::DecisionsPlugin::ID
             || id == phoenix_goals_core::GoalsPlugin::ID
             || id == phoenix_learning::LearningGraphPlugin::ID
@@ -1168,14 +1168,14 @@ pub async fn build_tooling_with(
             phoenix_proactive::ProactivePlugin::ID
                 | phoenix_superagent::SuperagentPlugin::ID
                 | phoenix_scheduler::automations::plugin::AutomationPlugin::ID
-                | phoenix_continuity::ContinuityPlugin::ID
-                | phoenix_concurrency::ConcurrencyPlugin::ID
-                | phoenix_persistence::PersistencePlugin::ID
+                | phoenix_storage_surrealdb::continuity::ContinuityPlugin::ID
+                | phoenix_utils::concurrency::ConcurrencyPlugin::ID
+                | phoenix_storage_surrealdb::persistence::PersistencePlugin::ID
                 | phoenix_governance::GovernancePlugin::ID
                 | phoenix_workforce::WorkforcePlugin::ID
                 | phoenix_fleet::FleetPlugin::ID
                 | phoenix_company::CompanyPlugin::ID
-                | phoenix_codeintel::CodeIntelPlugin::ID
+                | phoenix_graph_engine::codeintel::CodeIntelPlugin::ID
                 | phoenix_channels::ChannelsPlugin::ID
                 | phoenix_evolution::EvolutionPlugin::ID
                 | phoenix_bot::PhoenixBotPlugin::ID
@@ -1363,14 +1363,14 @@ pub async fn build_tooling_with(
         )?,
     )?;
     if config.memory.cognition.enabled {
-        match plugin_host.service::<phoenix_cognition::CognitionService>(
-            phoenix_cognition::CognitionPlugin::SERVICE,
+        match plugin_host.service::<phoenix_memory::cognition_engine::CognitionService>(
+            phoenix_memory::cognition_engine::CognitionPlugin::SERVICE,
         ) {
             Ok(service) => tools = tools.with_runtime_service(service)?,
             Err(error) => {
                 let reason = if config
                     .plugins
-                    .get(phoenix_cognition::CognitionPlugin::ID)
+                    .get(phoenix_memory::cognition_engine::CognitionPlugin::ID)
                     .is_some_and(|activation| !activation.enabled)
                 {
                     "cognition plugin is disabled by operator configuration".to_string()
@@ -1378,11 +1378,11 @@ pub async fn build_tooling_with(
                     error.to_string()
                 };
                 tools = tools.with_unavailable_plugin(
-                    phoenix_cognition::CognitionPlugin::ID,
+                    phoenix_memory::cognition_engine::CognitionPlugin::ID,
                     reason.clone(),
                 )?;
                 tracing::warn!(
-                    plugin = phoenix_cognition::CognitionPlugin::ID,
+                    plugin = phoenix_memory::cognition_engine::CognitionPlugin::ID,
                     %reason,
                     "cognition plugin is unavailable; the agent will run without its context"
                 );
@@ -1510,7 +1510,7 @@ pub async fn build_tooling_with(
     )?;
     if config.letta.enabled && letta_plugin_enabled {
         let service = plugin_host
-            .service::<phoenix_letta::LettaService>(phoenix_letta::LettaPlugin::SERVICE)?;
+            .service::<phoenix_memory::letta::LettaService>(phoenix_memory::letta::LettaPlugin::SERVICE)?;
         tools = tools.with_runtime_service(service)?;
     }
     match plugin_host.service::<phoenix_agent::experts::ExpertPanelService>(
@@ -1643,7 +1643,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use phoenix_execpolicy::{Decision, NetworkRuleProtocol};
+    use phoenix_security::execpolicy::{Decision, NetworkRuleProtocol};
 
     #[test]
     fn linked_and_process_plugin_identities_must_be_globally_unique() {
@@ -1746,7 +1746,7 @@ mod tests {
 
     #[test]
     fn a_network_rule_allowance_reaches_the_proxy_allowlist() {
-        let mut policy = phoenix_execpolicy::Policy::empty();
+        let mut policy = phoenix_security::execpolicy::Policy::empty();
         policy
             .add_network_rule(
                 "allowed.example",
@@ -1763,7 +1763,7 @@ mod tests {
 
     #[test]
     fn a_network_rule_denial_reaches_the_proxy_denylist_and_beats_the_allowlist() {
-        let mut policy = phoenix_execpolicy::Policy::empty();
+        let mut policy = phoenix_security::execpolicy::Policy::empty();
         policy
             .add_network_rule(
                 "blocked.example",

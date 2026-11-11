@@ -24,7 +24,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
 use phoenix_core::{ApprovalId, RunId, ThreadId};
-use phoenix_identity::{Action, Principal, Resource, Role};
+use phoenix_security::identity::{Action, Principal, Resource, Role};
 use phoenix_orchestrator::apex::{
     AgentFactory, AutonomyContract, ControlPlane, DecisionCandidate, LockRegistry, Refusal,
     SubjectState,
@@ -500,7 +500,7 @@ fn require_enterprise_admin(state: &AppState, principal: &Principal) -> Result<(
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
-    let permission = phoenix_identity::Permission::new(Resource::Workflows, Action::Admin);
+    let permission = phoenix_security::identity::Permission::new(Resource::Workflows, Action::Admin);
     if principal.has_role(Role::Admin) || state.auth.allows(principal, permission) {
         Ok(())
     } else {
@@ -2714,7 +2714,7 @@ fn require_apex_admin(state: &AppState, principal: &Principal) -> Result<(), Res
     if !state.auth.is_enabled() && !principal.is_authenticated() {
         return Ok(());
     }
-    let permission = phoenix_identity::Permission::new(Resource::Goals, Action::Admin);
+    let permission = phoenix_security::identity::Permission::new(Resource::Goals, Action::Admin);
     if principal.has_role(Role::Admin) || state.auth.allows(principal, permission) {
         Ok(())
     } else {
