@@ -3,7 +3,7 @@ name = "phoenix-agent-sdk"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "The Phoenix agent SDK, with optional uniffi bindings for Python/Kotlin"
+description = "The Phoenix agent SDK, with optional uniffi bindings for Python/Kotlin. The message vocabulary it mirrors is owned by phoenix-agent-types, and the provider formats by phoenix-provider-types."
 
 [lib]
 crate-type = ["cdylib", "staticlib", "rlib"]

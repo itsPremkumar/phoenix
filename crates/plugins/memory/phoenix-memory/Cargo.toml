@@ -1,6 +1,6 @@
 [package]
 name = "phoenix-memory"
-description = "Durable memory: records, hybrid retrieval, consolidation and context budgeting, plus the brain files, belief tracking, cognition superstructure and Letta ecosystem layer (the former phoenix-brain, phoenix-epistemic, phoenix-cognition and phoenix-letta crates)"
+description = "Durable memory: records, hybrid retrieval, consolidation and context budgeting, plus the brain files, belief tracking, cognition superstructure and Letta ecosystem layer (the former phoenix-brain, phoenix-epistemic, phoenix-cognition and phoenix-letta crates). Its durable records are owned by phoenix-storage-surrealdb."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

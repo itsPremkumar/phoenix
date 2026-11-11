@@ -3,7 +3,7 @@ name = "phoenix-agent-runtime"
 version.workspace = true
 edition = "2024"
 publish = false
-description = "Provider-agnostic agent loop primitives staged for Phoenix"
+description = "Provider-agnostic agent loop primitives staged for Phoenix. The message vocabulary it speaks is owned by phoenix-agent-types."
 
 [dependencies]
 anyhow = "1"

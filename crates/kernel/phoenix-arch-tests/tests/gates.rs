@@ -170,3 +170,30 @@ fn g9_every_compat_shim_resolves() {
         "a compat shim points at a module that is not there: {findings:?}"
     );
 }
+
+#[test]
+fn g10_every_crate_says_what_it_is() {
+    // A crate that is not in the manifest does not exist as far as the gates are
+    // concerned. The manifest is the difference between a tree that is known and
+    // one that is merely present.
+    let manifest = repo_root().join("crates").join("OWNERS.toml");
+    let declared = gates::declared_crates(&manifest).expect("the owners manifest parses");
+    let findings = gates::crate_declaration_findings(&repo_root(), &declared);
+    assert!(
+        findings.is_empty(),
+        "a crate does not say what it is: {findings:?}"
+    );
+}
+
+#[test]
+fn g11_a_shadowing_crate_names_its_owner() {
+    // A reader who opens a crate has to be able to tell, from its description,
+    // that the implementation lives somewhere else.
+    let manifest = repo_root().join("crates").join("OWNERS.toml");
+    let declared = gates::declared_crates(&manifest).expect("the owners manifest parses");
+    let findings = gates::shadow_description_findings(&repo_root(), &declared);
+    assert!(
+        findings.is_empty(),
+        "a crate shadows another owner without saying so: {findings:?}"
+    );
+}

@@ -132,6 +132,16 @@ async fn cli_main() -> Result<(), Box<dyn std::error::Error>> {
                 report(error);
             }
         },
+        Some(cli::Command::Crates(args)) => {
+            ops::crates::run(ops::crates::Options {
+                role: args.role,
+                status: args.status,
+                concern: args.concern,
+                shadows_only: args.shadows,
+                json: args.json,
+            })?;
+            Ok(())
+        }
         Some(cli::Command::Sandbox(args)) => match sandbox::run(&args).await {
             Ok(0) => Ok(()),
             Ok(code) => std::process::exit(code),

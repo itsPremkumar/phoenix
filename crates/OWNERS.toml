@@ -1,0 +1,1255 @@
+# Who owns what.
+#
+# Every crate the workspace knows about: the members, the path dependencies and the
+# experimental zone. A crate that is not here does not exist as far as the gates are
+# concerned - G10 fails the build if one appears without a row.
+#
+#   role     contract | engine | surface | bundle | toolkit | root | zone
+#   status   live | parked | planned
+#   concern  the concern the crate serves
+#   owner    the crate that owns that concern
+#   shadows  the crates that serve it as well
+#   reason   why a crate that nothing mounts is still here
+
+[[crates]]
+name = "phoenix-agent-types"
+path = "crates/contracts/phoenix-agent-types"
+role = "contract"
+status = "live"
+concern = "agent wire vocabulary"
+owner = "phoenix-agent-types"
+shadows = ["phoenix-acp", "phoenix-agent-runtime", "phoenix-provider-types"]
+
+
+[[crates]]
+name = "phoenix-message-types"
+path = "crates/contracts/phoenix-message-types"
+role = "contract"
+status = "parked"
+concern = "phoenix-message-types"
+owner = "phoenix-message-types"
+reason = "The message wrapper types."
+
+
+[[crates]]
+name = "phoenix-provider-types"
+path = "crates/contracts/phoenix-provider-types"
+role = "contract"
+status = "live"
+concern = "provider wire formats"
+owner = "phoenix-provider-types"
+shadows = ["phoenix-agent-ai", "phoenix-agent-sdk"]
+
+
+[[crates]]
+name = "phoenix-sdk-types"
+path = "crates/contracts/phoenix-sdk-types"
+role = "contract"
+status = "live"
+concern = "phoenix-sdk-types"
+owner = "phoenix-sdk-types"
+
+
+[[crates]]
+name = "phoenix-tui-session"
+path = "crates/contracts/phoenix-tui-session"
+role = "contract"
+status = "live"
+concern = "phoenix-tui-session"
+owner = "phoenix-tui-session"
+
+
+[[crates]]
+name = "phoenix-usage-types"
+path = "crates/contracts/phoenix-usage-types"
+role = "contract"
+status = "live"
+concern = "phoenix-usage-types"
+owner = "phoenix-usage-types"
+
+
+[[crates]]
+name = "phoenix-durable-agent"
+path = "crates/experimental/durable/phoenix-durable-agent"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-agent"
+owner = "phoenix-durable-agent"
+
+
+[[crates]]
+name = "phoenix-durable-api"
+path = "crates/experimental/durable/phoenix-durable-api"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-api"
+owner = "phoenix-durable-api"
+
+
+[[crates]]
+name = "phoenix-durable-core"
+path = "crates/experimental/durable/phoenix-durable-core"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-core"
+owner = "phoenix-durable-core"
+
+
+[[crates]]
+name = "phoenix-durable-env"
+path = "crates/experimental/durable/phoenix-durable-env"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-env"
+owner = "phoenix-durable-env"
+
+
+[[crates]]
+name = "phoenix-durable-ext"
+path = "crates/experimental/durable/phoenix-durable-ext"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-ext"
+owner = "phoenix-durable-ext"
+
+
+[[crates]]
+name = "phoenix-durable-plugin"
+path = "crates/experimental/durable/phoenix-durable-plugin"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-plugin"
+owner = "phoenix-durable-plugin"
+
+
+[[crates]]
+name = "phoenix-durable-storage"
+path = "crates/experimental/durable/phoenix-durable-storage"
+role = "zone"
+status = "planned"
+concern = "phoenix-durable-storage"
+owner = "phoenix-durable-storage"
+
+
+[[crates]]
+name = "phoenix-brain-agent"
+path = "crates/experimental/phoenix-brain-agent"
+role = "zone"
+status = "planned"
+concern = "phoenix-brain-agent"
+owner = "phoenix-brain-agent"
+
+
+[[crates]]
+name = "phoenix-api"
+path = "crates/hosts/phoenix-api"
+role = "surface"
+status = "live"
+concern = "phoenix-api"
+owner = "phoenix-api"
+
+
+[[crates]]
+name = "phoenix-cli"
+path = "crates/hosts/phoenix-cli"
+role = "root"
+status = "live"
+concern = "phoenix-cli"
+owner = "phoenix-cli"
+
+
+[[crates]]
+name = "phoenix-host-composition"
+path = "crates/hosts/phoenix-host-composition"
+role = "surface"
+status = "live"
+concern = "phoenix-host-composition"
+owner = "phoenix-host-composition"
+
+
+[[crates]]
+name = "phoenix-supervisor"
+path = "crates/hosts/phoenix-supervisor"
+role = "surface"
+status = "live"
+concern = "phoenix-supervisor"
+owner = "phoenix-supervisor"
+
+
+[[crates]]
+name = "phoenix-web"
+path = "crates/hosts/phoenix-web"
+role = "surface"
+status = "live"
+concern = "web search"
+owner = "phoenix-web"
+
+
+[[crates]]
+name = "phoenix-arch-tests"
+path = "crates/kernel/phoenix-arch-tests"
+role = "toolkit"
+status = "live"
+concern = "phoenix-arch-tests"
+owner = "phoenix-arch-tests"
+
+
+[[crates]]
+name = "phoenix-config"
+path = "crates/kernel/phoenix-config"
+role = "contract"
+status = "live"
+concern = "phoenix-config"
+owner = "phoenix-config"
+
+
+[[crates]]
+name = "phoenix-contracts"
+path = "crates/kernel/phoenix-contracts"
+role = "contract"
+status = "live"
+concern = "phoenix-contracts"
+owner = "phoenix-contracts"
+
+
+[[crates]]
+name = "phoenix-core"
+path = "crates/kernel/phoenix-core"
+role = "contract"
+status = "live"
+concern = "phoenix-core"
+owner = "phoenix-core"
+
+
+[[crates]]
+name = "phoenix-events"
+path = "crates/kernel/phoenix-events"
+role = "contract"
+status = "parked"
+concern = "phoenix-events"
+owner = "phoenix-events"
+reason = "The event vocabulary."
+
+
+[[crates]]
+name = "phoenix-plugins"
+path = "crates/kernel/phoenix-plugins"
+role = "contract"
+status = "live"
+concern = "phoenix-plugins"
+owner = "phoenix-plugins"
+
+
+[[crates]]
+name = "phoenix-plugin-sdk"
+path = "crates/kernel/phoenix-plugin-sdk"
+role = "contract"
+status = "live"
+concern = "phoenix-plugin-sdk"
+owner = "phoenix-plugin-sdk"
+
+
+[[crates]]
+name = "phoenix-http-client"
+path = "crates/platform/network/phoenix-http-client"
+role = "toolkit"
+status = "parked"
+concern = "phoenix-http-client"
+owner = "phoenix-http-client"
+reason = "A capable HTTP stack with proxy, custom CA and route-aware pools; three crates roll their own instead."
+
+
+[[crates]]
+name = "phoenix-tcp-tunnel"
+path = "crates/platform/network/phoenix-tcp-tunnel"
+role = "toolkit"
+status = "parked"
+concern = "phoenix-tcp-tunnel"
+owner = "phoenix-tcp-tunnel"
+reason = "The TCP tunnel."
+
+
+[[crates]]
+name = "phoenix-observability"
+path = "crates/platform/observability/phoenix-observability"
+role = "engine"
+status = "live"
+concern = "phoenix-observability"
+owner = "phoenix-observability"
+
+
+[[crates]]
+name = "phoenix-otel-trace-websocket"
+path = "crates/platform/observability/phoenix-otel-trace-websocket"
+role = "engine"
+status = "parked"
+concern = "phoenix-otel-trace-websocket"
+owner = "phoenix-otel-trace-websocket"
+reason = "The OpenTelemetry trace exporter."
+
+
+[[crates]]
+name = "phoenix-download-manager"
+path = "crates/platform/runtime/phoenix-download-manager"
+role = "engine"
+status = "parked"
+concern = "phoenix-download-manager"
+owner = "phoenix-download-manager"
+reason = "The download manager behind the updater."
+
+
+[[crates]]
+name = "phoenix-runtime"
+path = "crates/platform/runtime/phoenix-runtime"
+role = "engine"
+status = "live"
+concern = "phoenix-runtime"
+owner = "phoenix-runtime"
+
+
+[[crates]]
+name = "phoenix-utils"
+path = "crates/platform/runtime/phoenix-utils"
+role = "engine"
+status = "live"
+concern = "phoenix-utils"
+owner = "phoenix-utils"
+
+
+[[crates]]
+name = "phoenix-sandbox"
+path = "crates/platform/security/phoenix-sandbox"
+role = "engine"
+status = "live"
+concern = "phoenix-sandbox"
+owner = "phoenix-sandbox"
+
+
+[[crates]]
+name = "phoenix-sanitization"
+path = "crates/platform/security/phoenix-sanitization"
+role = "engine"
+status = "parked"
+concern = "phoenix-sanitization"
+owner = "phoenix-sanitization"
+reason = "Text sanitisation; the redaction policy also lives in phoenix-security."
+
+
+[[crates]]
+name = "phoenix-security"
+path = "crates/platform/security/phoenix-security"
+role = "engine"
+status = "live"
+concern = "phoenix-security"
+owner = "phoenix-security"
+
+
+[[crates]]
+name = "phoenix-storage-surrealdb"
+path = "crates/platform/storage/phoenix-storage-surrealdb"
+role = "engine"
+status = "live"
+concern = "deterministic embedder"
+owner = "phoenix-storage-surrealdb"
+shadows = ["phoenix-graph-engine", "phoenix-memory"]
+
+
+[[crates]]
+name = "phoenix-collaboration-mode-templates"
+path = "crates/platform/utilities/phoenix-collaboration-mode-templates"
+role = "toolkit"
+status = "parked"
+concern = "phoenix-collaboration-mode-templates"
+owner = "phoenix-collaboration-mode-templates"
+reason = "The collaboration mode templates."
+
+
+[[crates]]
+name = "phoenix-core-plugin-common"
+path = "crates/platform/utilities/phoenix-core-plugin-common"
+role = "toolkit"
+status = "parked"
+concern = "phoenix-core-plugin-common"
+owner = "phoenix-core-plugin-common"
+reason = "The shared plugin helpers."
+
+
+[[crates]]
+name = "phoenix-experimental-api-macros"
+path = "crates/platform/utilities/phoenix-experimental-api-macros"
+role = "toolkit"
+status = "parked"
+concern = "phoenix-experimental-api-macros"
+owner = "phoenix-experimental-api-macros"
+reason = "The procedural macros for the experimental API."
+
+
+[[crates]]
+name = "phoenix-agent"
+path = "crates/plugins/agents/phoenix-agent"
+role = "engine"
+status = "live"
+concern = "conversation compaction"
+owner = "phoenix-agent"
+
+
+[[crates]]
+name = "phoenix-agent-ai"
+path = "crates/plugins/agents/phoenix-agent-ai"
+role = "engine"
+status = "live"
+concern = "provider wire formats"
+owner = "phoenix-provider-types"
+shadows = ["phoenix-agent-sdk"]
+
+
+[[crates]]
+name = "phoenix-agent-engine"
+path = "crates/plugins/agents/phoenix-agent-engine"
+role = "engine"
+status = "parked"
+concern = "phoenix-agent-engine"
+owner = "phoenix-agent-engine"
+reason = "A second agent loop, over a different message universe."
+
+
+[[crates]]
+name = "phoenix-agent-eye"
+path = "crates/plugins/agents/phoenix-agent-eye"
+role = "engine"
+status = "live"
+concern = "phoenix-agent-eye"
+owner = "phoenix-agent-eye"
+
+
+[[crates]]
+name = "phoenix-agent-runtime"
+path = "crates/plugins/agents/phoenix-agent-runtime"
+role = "engine"
+status = "parked"
+concern = "agent wire vocabulary"
+owner = "phoenix-agent-types"
+shadows = ["phoenix-acp", "phoenix-agent-types", "phoenix-provider-types"]
+reason = "It re-declares the whole agent wire vocabulary that phoenix-agent-types already owns."
+
+
+[[crates]]
+name = "phoenix-agent-sdk"
+path = "crates/plugins/agents/phoenix-agent-sdk"
+role = "engine"
+status = "parked"
+concern = "provider wire formats"
+owner = "phoenix-provider-types"
+shadows = ["phoenix-agent-ai"]
+reason = "The uniffi bindings for a mobile SDK that is not built."
+
+
+[[crates]]
+name = "phoenix-agent-telemetry"
+path = "crates/plugins/agents/phoenix-agent-telemetry"
+role = "engine"
+status = "parked"
+concern = "phoenix-agent-telemetry"
+owner = "phoenix-agent-telemetry"
+reason = "Product telemetry with no sink wired up."
+
+
+[[crates]]
+name = "phoenix-context-management"
+path = "crates/plugins/agents/phoenix-context-management"
+role = "engine"
+status = "parked"
+concern = "phoenix-context-management"
+owner = "phoenix-context-management"
+reason = "Conversation compaction; phoenix-agent owns it over its own message type."
+
+
+[[crates]]
+name = "phoenix-json-repair"
+path = "crates/plugins/agents/phoenix-json-repair"
+role = "engine"
+status = "parked"
+concern = "phoenix-json-repair"
+owner = "phoenix-json-repair"
+reason = "JSON repair and schema coercion; the agent has its own copy under different names, so this one is the standalone version."
+
+
+[[crates]]
+name = "phoenix-rig-agent"
+path = "crates/plugins/agents/phoenix-rig-agent"
+role = "engine"
+status = "parked"
+concern = "phoenix-rig-agent"
+owner = "phoenix-rig-agent"
+reason = "An adapter for a third-party agent framework."
+
+
+[[crates]]
+name = "phoenix-fleet"
+path = "crates/plugins/delegation/phoenix-fleet"
+role = "engine"
+status = "live"
+concern = "phoenix-fleet"
+owner = "phoenix-fleet"
+
+
+[[crates]]
+name = "phoenix-orchestrator"
+path = "crates/plugins/delegation/phoenix-orchestrator"
+role = "engine"
+status = "live"
+concern = "phoenix-orchestrator"
+owner = "phoenix-orchestrator"
+
+
+[[crates]]
+name = "phoenix-subagent-control"
+path = "crates/plugins/delegation/phoenix-subagent-control"
+role = "engine"
+status = "parked"
+concern = "phoenix-subagent-control"
+owner = "phoenix-subagent-control"
+reason = "Controlling the subagent fleet."
+
+
+[[crates]]
+name = "phoenix-subagents"
+path = "crates/plugins/delegation/phoenix-subagents"
+role = "engine"
+status = "live"
+concern = "phoenix-subagents"
+owner = "phoenix-subagents"
+
+
+[[crates]]
+name = "phoenix-swarm"
+path = "crates/plugins/delegation/phoenix-swarm"
+role = "engine"
+status = "live"
+concern = "phoenix-swarm"
+owner = "phoenix-swarm"
+
+
+[[crates]]
+name = "phoenix-workforce"
+path = "crates/plugins/delegation/phoenix-workforce"
+role = "engine"
+status = "live"
+concern = "phoenix-workforce"
+owner = "phoenix-workforce"
+
+
+[[crates]]
+name = "phoenix-agent-terminal-ui"
+path = "crates/plugins/desktop/phoenix-agent-terminal-ui"
+role = "engine"
+status = "parked"
+concern = "terminal theme"
+owner = "phoenix-tui"
+shadows = ["phoenix-tui"]
+reason = "A second complete terminal UI, 4.9 MB. Phase 3 resolves it against phoenix-tui."
+
+
+[[crates]]
+name = "phoenix-localization"
+path = "crates/plugins/desktop/phoenix-localization"
+role = "engine"
+status = "parked"
+concern = "phoenix-localization"
+owner = "phoenix-localization"
+reason = "The translation catalogue; the localisation data lives in phoenix-core."
+
+
+[[crates]]
+name = "phoenix-tui"
+path = "crates/plugins/desktop/phoenix-tui"
+role = "engine"
+status = "live"
+concern = "terminal theme"
+owner = "phoenix-tui"
+shadows = ["phoenix-agent-terminal-ui"]
+
+
+[[crates]]
+name = "phoenix-diagnostics"
+path = "crates/plugins/diagnostics/phoenix-diagnostics"
+role = "engine"
+status = "parked"
+concern = "phoenix-diagnostics"
+owner = "phoenix-diagnostics"
+reason = "The process gauges and snapshots."
+
+
+[[crates]]
+name = "phoenix-notify"
+path = "crates/plugins/diagnostics/phoenix-notify"
+role = "engine"
+status = "parked"
+concern = "phoenix-notify"
+owner = "phoenix-notify"
+reason = "Operator notifications."
+
+
+[[crates]]
+name = "phoenix-vitals"
+path = "crates/plugins/diagnostics/phoenix-vitals"
+role = "engine"
+status = "live"
+concern = "phoenix-vitals"
+owner = "phoenix-vitals"
+
+
+[[crates]]
+name = "phoenix-goals-core"
+path = "crates/plugins/goals/phoenix-goals-core"
+role = "engine"
+status = "live"
+concern = "phoenix-goals-core"
+owner = "phoenix-goals-core"
+
+
+[[crates]]
+name = "phoenix-credentials"
+path = "crates/plugins/governance/phoenix-credentials"
+role = "engine"
+status = "parked"
+concern = "phoenix-credentials"
+owner = "phoenix-credentials"
+reason = "The credential surface; the secret store itself lives in phoenix-security."
+
+
+[[crates]]
+name = "phoenix-decisions"
+path = "crates/plugins/governance/phoenix-decisions"
+role = "engine"
+status = "live"
+concern = "phoenix-decisions"
+owner = "phoenix-decisions"
+
+
+[[crates]]
+name = "phoenix-evals"
+path = "crates/plugins/governance/phoenix-evals"
+role = "engine"
+status = "live"
+concern = "phoenix-evals"
+owner = "phoenix-evals"
+
+
+[[crates]]
+name = "phoenix-governance"
+path = "crates/plugins/governance/phoenix-governance"
+role = "engine"
+status = "live"
+concern = "phoenix-governance"
+owner = "phoenix-governance"
+
+
+[[crates]]
+name = "phoenix-guard"
+path = "crates/plugins/governance/phoenix-guard"
+role = "engine"
+status = "parked"
+concern = "phoenix-guard"
+owner = "phoenix-guard"
+reason = "A policy guard that can refuse a call. The plugin id appears only in a design document."
+
+
+[[crates]]
+name = "phoenix-hooks"
+path = "crates/plugins/governance/phoenix-hooks"
+role = "engine"
+status = "live"
+concern = "phoenix-hooks"
+owner = "phoenix-hooks"
+
+
+[[crates]]
+name = "phoenix-questions"
+path = "crates/plugins/governance/phoenix-questions"
+role = "engine"
+status = "parked"
+concern = "phoenix-questions"
+owner = "phoenix-questions"
+reason = "Asking the operator a question mid-turn."
+
+
+[[crates]]
+name = "phoenix-session-policy"
+path = "crates/plugins/governance/phoenix-session-policy"
+role = "engine"
+status = "parked"
+concern = "phoenix-session-policy"
+owner = "phoenix-session-policy"
+reason = "The session policy surface."
+
+
+[[crates]]
+name = "phoenix-settings"
+path = "crates/plugins/governance/phoenix-settings"
+role = "engine"
+status = "parked"
+concern = "phoenix-settings"
+owner = "phoenix-settings"
+reason = "The schema-driven settings surface."
+
+
+[[crates]]
+name = "phoenix-evolution"
+path = "crates/plugins/learning/phoenix-evolution"
+role = "engine"
+status = "live"
+concern = "phoenix-evolution"
+owner = "phoenix-evolution"
+
+
+[[crates]]
+name = "phoenix-harness"
+path = "crates/plugins/learning/phoenix-harness"
+role = "engine"
+status = "live"
+concern = "phoenix-harness"
+owner = "phoenix-harness"
+
+
+[[crates]]
+name = "phoenix-learning"
+path = "crates/plugins/learning/phoenix-learning"
+role = "engine"
+status = "live"
+concern = "phoenix-learning"
+owner = "phoenix-learning"
+
+
+[[crates]]
+name = "phoenix-research"
+path = "crates/plugins/learning/phoenix-research"
+role = "engine"
+status = "live"
+concern = "phoenix-research"
+owner = "phoenix-research"
+
+
+[[crates]]
+name = "phoenix-graph-engine"
+path = "crates/plugins/memory/phoenix-graph-engine"
+role = "engine"
+status = "live"
+concern = "deterministic embedder"
+owner = "phoenix-storage-surrealdb"
+shadows = ["phoenix-memory", "phoenix-storage-surrealdb"]
+
+
+[[crates]]
+name = "phoenix-journal"
+path = "crates/plugins/memory/phoenix-journal"
+role = "engine"
+status = "live"
+concern = "phoenix-journal"
+owner = "phoenix-journal"
+
+
+[[crates]]
+name = "phoenix-memory"
+path = "crates/plugins/memory/phoenix-memory"
+role = "engine"
+status = "live"
+concern = "rank fusion"
+owner = "phoenix-memory"
+
+
+[[crates]]
+name = "phoenix-message-history"
+path = "crates/plugins/memory/phoenix-message-history"
+role = "engine"
+status = "parked"
+concern = "phoenix-message-history"
+owner = "phoenix-message-history"
+reason = "The durable message history."
+
+
+[[crates]]
+name = "phoenix-session-format"
+path = "crates/plugins/memory/phoenix-session-format"
+role = "engine"
+status = "live"
+concern = "phoenix-session-format"
+owner = "phoenix-session-format"
+
+
+[[crates]]
+name = "phoenix-session-insight"
+path = "crates/plugins/memory/phoenix-session-insight"
+role = "engine"
+status = "parked"
+concern = "phoenix-session-insight"
+owner = "phoenix-session-insight"
+reason = "Session insight and metering."
+
+
+[[crates]]
+name = "phoenix-session-projection"
+path = "crates/plugins/memory/phoenix-session-projection"
+role = "engine"
+status = "parked"
+concern = "phoenix-session-projection"
+owner = "phoenix-session-projection"
+reason = "The projection registry that turns events into views."
+
+
+[[crates]]
+name = "phoenix-session-query"
+path = "crates/plugins/memory/phoenix-session-query"
+role = "engine"
+status = "parked"
+concern = "phoenix-session-query"
+owner = "phoenix-session-query"
+reason = "Session search over the message store."
+
+
+[[crates]]
+name = "phoenix-models"
+path = "crates/plugins/models/phoenix-models"
+role = "engine"
+status = "live"
+concern = "embedding trait"
+owner = "phoenix-models"
+
+
+[[crates]]
+name = "phoenix-proactive"
+path = "crates/plugins/proactive/phoenix-proactive"
+role = "engine"
+status = "live"
+concern = "phoenix-proactive"
+owner = "phoenix-proactive"
+
+
+[[crates]]
+name = "phoenix-superagent"
+path = "crates/plugins/proactive/phoenix-superagent"
+role = "engine"
+status = "live"
+concern = "phoenix-superagent"
+owner = "phoenix-superagent"
+
+
+[[crates]]
+name = "phoenix-a2a"
+path = "crates/plugins/protocols/phoenix-a2a"
+role = "engine"
+status = "live"
+concern = "phoenix-a2a"
+owner = "phoenix-a2a"
+
+
+[[crates]]
+name = "phoenix-acp"
+path = "crates/plugins/protocols/phoenix-acp"
+role = "engine"
+status = "live"
+concern = "agent wire vocabulary"
+owner = "phoenix-agent-types"
+shadows = ["phoenix-agent-runtime", "phoenix-agent-types", "phoenix-provider-types"]
+
+
+[[crates]]
+name = "phoenix-acp-macros"
+path = "crates/plugins/protocols/phoenix-acp-macros"
+role = "engine"
+status = "parked"
+concern = "phoenix-acp-macros"
+owner = "phoenix-acp-macros"
+reason = "The procedural macros the ACP protocol crate is built from."
+
+
+[[crates]]
+name = "phoenix-channels"
+path = "crates/plugins/protocols/phoenix-channels"
+role = "engine"
+status = "live"
+concern = "phoenix-channels"
+owner = "phoenix-channels"
+
+
+[[crates]]
+name = "phoenix-extensions"
+path = "crates/plugins/protocols/phoenix-extensions"
+role = "engine"
+status = "parked"
+concern = "phoenix-extensions"
+owner = "phoenix-extensions"
+reason = "The extension point registry."
+
+
+[[crates]]
+name = "phoenix-gateway"
+path = "crates/plugins/protocols/phoenix-gateway"
+role = "engine"
+status = "parked"
+concern = "phoenix-gateway"
+owner = "phoenix-gateway"
+reason = "The protocol gateway."
+
+
+[[crates]]
+name = "phoenix-jobs"
+path = "crates/plugins/scheduling/phoenix-jobs"
+role = "engine"
+status = "parked"
+concern = "phoenix-jobs"
+owner = "phoenix-jobs"
+reason = "The job board surface. The plugin id appears only in a design document."
+
+
+[[crates]]
+name = "phoenix-lane"
+path = "crates/plugins/scheduling/phoenix-lane"
+role = "engine"
+status = "parked"
+concern = "phoenix-lane"
+owner = "phoenix-lane"
+reason = "The lane scheduler."
+
+
+[[crates]]
+name = "phoenix-pipeline"
+path = "crates/plugins/scheduling/phoenix-pipeline"
+role = "engine"
+status = "live"
+concern = "phoenix-pipeline"
+owner = "phoenix-pipeline"
+
+
+[[crates]]
+name = "phoenix-recipes"
+path = "crates/plugins/scheduling/phoenix-recipes"
+role = "engine"
+status = "live"
+concern = "phoenix-recipes"
+owner = "phoenix-recipes"
+
+
+[[crates]]
+name = "phoenix-scheduler"
+path = "crates/plugins/scheduling/phoenix-scheduler"
+role = "engine"
+status = "live"
+concern = "phoenix-scheduler"
+owner = "phoenix-scheduler"
+
+
+[[crates]]
+name = "phoenix-workflow"
+path = "crates/plugins/scheduling/phoenix-workflow"
+role = "engine"
+status = "parked"
+concern = "phoenix-workflow"
+owner = "phoenix-workflow"
+reason = "The workflow engine."
+
+
+[[crates]]
+name = "phoenix-workflow-js"
+path = "crates/plugins/scheduling/phoenix-workflow-js"
+role = "engine"
+status = "parked"
+concern = "phoenix-workflow-js"
+owner = "phoenix-workflow-js"
+reason = "The JavaScript workflow runtime."
+
+
+[[crates]]
+name = "phoenix-apply-patch"
+path = "crates/plugins/tools/phoenix-apply-patch"
+role = "bundle"
+status = "live"
+concern = "phoenix-apply-patch"
+owner = "phoenix-apply-patch"
+
+
+[[crates]]
+name = "phoenix-bash"
+path = "crates/plugins/tools/phoenix-bash"
+role = "bundle"
+status = "live"
+concern = "phoenix-bash"
+owner = "phoenix-bash"
+
+
+[[crates]]
+name = "phoenix-browser"
+path = "crates/plugins/tools/phoenix-browser"
+role = "bundle"
+status = "live"
+concern = "browser control"
+owner = "phoenix-browser"
+
+
+[[crates]]
+name = "phoenix-code-mode"
+path = "crates/plugins/tools/phoenix-code-mode"
+role = "bundle"
+status = "live"
+concern = "phoenix-code-mode"
+owner = "phoenix-code-mode"
+
+
+[[crates]]
+name = "phoenix-command-analysis"
+path = "crates/plugins/tools/phoenix-command-analysis"
+role = "bundle"
+status = "parked"
+concern = "phoenix-command-analysis"
+owner = "phoenix-command-analysis"
+reason = "Its shell scanner is byte-identical to the copy in the unbuilt experimental crate; nothing mounts it."
+
+
+[[crates]]
+name = "phoenix-computer"
+path = "crates/plugins/tools/phoenix-computer"
+role = "bundle"
+status = "live"
+concern = "phoenix-computer"
+owner = "phoenix-computer"
+
+
+[[crates]]
+name = "phoenix-direct-tool-timing"
+path = "crates/plugins/tools/phoenix-direct-tool-timing"
+role = "bundle"
+status = "parked"
+concern = "phoenix-direct-tool-timing"
+owner = "phoenix-direct-tool-timing"
+reason = "Timing the direct tool calls."
+
+
+[[crates]]
+name = "phoenix-documents"
+path = "crates/plugins/tools/phoenix-documents"
+role = "bundle"
+status = "live"
+concern = "phoenix-documents"
+owner = "phoenix-documents"
+
+
+[[crates]]
+name = "phoenix-environments"
+path = "crates/plugins/tools/phoenix-environments"
+role = "bundle"
+status = "live"
+concern = "phoenix-environments"
+owner = "phoenix-environments"
+
+
+[[crates]]
+name = "phoenix-file-search"
+path = "crates/plugins/tools/phoenix-file-search"
+role = "bundle"
+status = "live"
+concern = "phoenix-file-search"
+owner = "phoenix-file-search"
+
+
+[[crates]]
+name = "phoenix-filesystem"
+path = "crates/plugins/tools/phoenix-filesystem"
+role = "bundle"
+status = "live"
+concern = "phoenix-filesystem"
+owner = "phoenix-filesystem"
+
+
+[[crates]]
+name = "phoenix-file-watcher"
+path = "crates/plugins/tools/phoenix-file-watcher"
+role = "bundle"
+status = "parked"
+concern = "phoenix-file-watcher"
+owner = "phoenix-file-watcher"
+reason = "Watching the workspace for changes."
+
+
+[[crates]]
+name = "phoenix-lsp"
+path = "crates/plugins/tools/phoenix-lsp"
+role = "bundle"
+status = "parked"
+concern = "phoenix-lsp"
+owner = "phoenix-lsp"
+reason = "Language-server support. The plugin id appears only in a design document; no host mounts it."
+
+
+[[crates]]
+name = "phoenix-mcp"
+path = "crates/plugins/tools/phoenix-mcp"
+role = "bundle"
+status = "live"
+concern = "phoenix-mcp"
+owner = "phoenix-mcp"
+
+
+[[crates]]
+name = "phoenix-multimodal"
+path = "crates/plugins/tools/phoenix-multimodal"
+role = "bundle"
+status = "live"
+concern = "phoenix-multimodal"
+owner = "phoenix-multimodal"
+
+
+[[crates]]
+name = "phoenix-office"
+path = "crates/plugins/tools/phoenix-office"
+role = "bundle"
+status = "live"
+concern = "phoenix-office"
+owner = "phoenix-office"
+
+
+[[crates]]
+name = "phoenix-python"
+path = "crates/plugins/tools/phoenix-python"
+role = "bundle"
+status = "live"
+concern = "phoenix-python"
+owner = "phoenix-python"
+
+
+[[crates]]
+name = "phoenix-skills"
+path = "crates/plugins/tools/phoenix-skills"
+role = "bundle"
+status = "live"
+concern = "phoenix-skills"
+owner = "phoenix-skills"
+
+
+[[crates]]
+name = "phoenix-spill"
+path = "crates/plugins/tools/phoenix-spill"
+role = "bundle"
+status = "parked"
+concern = "phoenix-spill"
+owner = "phoenix-spill"
+reason = "Spilling a large context to disk."
+
+
+[[crates]]
+name = "phoenix-todo"
+path = "crates/plugins/tools/phoenix-todo"
+role = "bundle"
+status = "parked"
+concern = "phoenix-todo"
+owner = "phoenix-todo"
+reason = "The todo list tool."
+
+
+[[crates]]
+name = "phoenix-tools"
+path = "crates/plugins/tools/phoenix-tools"
+role = "bundle"
+status = "live"
+concern = "phoenix-tools"
+owner = "phoenix-tools"
+
+
+[[crates]]
+name = "phoenix-unified-exec"
+path = "crates/plugins/tools/phoenix-unified-exec"
+role = "bundle"
+status = "live"
+concern = "phoenix-unified-exec"
+owner = "phoenix-unified-exec"
+
+
+[[crates]]
+name = "phoenix-voice"
+path = "crates/plugins/tools/phoenix-voice"
+role = "bundle"
+status = "live"
+concern = "phoenix-voice"
+owner = "phoenix-voice"
+
+
+[[crates]]
+name = "phoenix-bot"
+path = "crates/plugins/work/phoenix-bot"
+role = "engine"
+status = "live"
+concern = "phoenix-bot"
+owner = "phoenix-bot"
+
+
+[[crates]]
+name = "phoenix-company"
+path = "crates/plugins/work/phoenix-company"
+role = "engine"
+status = "live"
+concern = "phoenix-company"
+owner = "phoenix-company"
+
+
+[[crates]]
+name = "phoenix-company-workspace"
+path = "crates/plugins/work/phoenix-company-workspace"
+role = "engine"
+status = "live"
+concern = "phoenix-company-workspace"
+owner = "phoenix-company-workspace"
+
+
+[[crates]]
+name = "phoenix-deliverables"
+path = "crates/plugins/work/phoenix-deliverables"
+role = "engine"
+status = "parked"
+concern = "phoenix-deliverables"
+owner = "phoenix-deliverables"
+reason = "Presenting the produced files to the operator."
+
+
+[[crates]]
+name = "phoenix-groupchat"
+path = "crates/plugins/work/phoenix-groupchat"
+role = "engine"
+status = "live"
+concern = "phoenix-groupchat"
+owner = "phoenix-groupchat"
+
+
+[[crates]]
+name = "phoenix-kanban"
+path = "crates/plugins/work/phoenix-kanban"
+role = "engine"
+status = "live"
+concern = "phoenix-kanban"
+owner = "phoenix-kanban"
+
+
+[[crates]]
+name = "phoenix-messages"
+path = "crates/plugins/work/phoenix-messages"
+role = "engine"
+status = "live"
+concern = "phoenix-messages"
+owner = "phoenix-messages"
+
+
+[[crates]]
+name = "phoenix-projects"
+path = "crates/plugins/work/phoenix-projects"
+role = "engine"
+status = "live"
+concern = "phoenix-projects"
+owner = "phoenix-projects"
+
+
+[[crates]]
+name = "extract_cfg_tests"
+path = "crates/test-fixtures/extract_cfg_tests"
+role = "toolkit"
+status = "live"
+concern = "extract_cfg_tests"
+owner = "extract_cfg_tests"
+

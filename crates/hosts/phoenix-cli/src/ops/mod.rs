@@ -3,6 +3,7 @@
 pub mod apply;
 pub mod board;
 pub mod capabilities;
+pub mod crates;
 pub mod doctor;
 pub mod exec;
 pub mod kanban;

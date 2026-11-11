@@ -1368,6 +1368,260 @@ pub fn unresolved_shim_findings(
     found
 }
 
+// ---------------------------------------------------------------------------
+// G10 — every crate says what it is
+// ---------------------------------------------------------------------------
+
+/// The manifest that declares every crate.
+pub const OWNERS_MANIFEST: &str = "crates/OWNERS.toml";
+
+/// The roles a crate may hold.
+pub const CRATE_ROLES: &[&str] = &[
+    "contract", "engine", "surface", "bundle", "toolkit", "root", "zone",
+];
+
+/// The states a crate may be in.
+pub const CRATE_STATUSES: &[&str] = &[
+    "live", "wired", "wired-pending", "parked", "planned",
+];
+
+/// A crate's declaration in the owners manifest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CrateDeclaration {
+    /// The crate's package name.
+    pub name: String,
+    /// Where it lives, relative to the repository root.
+    pub path: String,
+    /// What it is in the architecture.
+    pub role: String,
+    /// Whether anything mounts it.
+    pub status: String,
+    /// The concern it serves.
+    pub concern: String,
+    /// The crate that owns that concern.
+    pub owner: String,
+    /// The crates that serve the same concern.
+    pub shadows: Vec<String>,
+    /// Why a crate that nothing mounts is still here.
+    pub reason: Option<String>,
+}
+
+/// A crate the manifest does not declare, or declares wrongly.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CrateDeclarationViolation {
+    /// The crate's name, or its path when it has no name yet.
+    pub crate_name: String,
+    /// What is wrong with it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for CrateDeclarationViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the crate `{}` is not declared correctly: {}",
+            self.crate_name, self.reason
+        )
+    }
+}
+
+/// Read the owners manifest.
+pub fn declared_crates(manifest_path: &Path) -> Result<Vec<CrateDeclaration>, GateError> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        crates: Vec<RawCrate>,
+    }
+    #[derive(Deserialize)]
+    struct RawCrate {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        path: String,
+        #[serde(default)]
+        role: String,
+        #[serde(default)]
+        status: String,
+        #[serde(default)]
+        concern: String,
+        #[serde(default)]
+        owner: String,
+        #[serde(default)]
+        shadows: Vec<String>,
+        #[serde(default)]
+        reason: Option<String>,
+    }
+    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
+        GateError::Io(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    let raw: Raw = toml::from_str(&contents).map_err(|error| {
+        GateError::Parse(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    Ok(raw
+        .crates
+        .into_iter()
+        .map(|entry| CrateDeclaration {
+            name: entry.name,
+            path: entry.path,
+            role: entry.role,
+            status: entry.status,
+            concern: entry.concern,
+            owner: entry.owner,
+            shadows: entry.shadows,
+            reason: entry.reason,
+        })
+        .collect())
+}
+
+/// The crates that live in the tree, whether or not anything points at them.
+pub fn crates_in_the_tree(repo_root: &Path) -> Vec<String> {
+    let crates = repo_root.join("crates");
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(&crates)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        if !entry.file_type().is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        if path
+            .components()
+            .any(|component| {
+                let name = component.as_os_str();
+                name == "target" || name == "vendor"
+            })
+        {
+            continue;
+        }
+        if !path.join("Cargo.toml").is_file() {
+            continue;
+        }
+        let relative = path
+            .strip_prefix(repo_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        found.push(relative);
+    }
+    found.sort();
+    found
+}
+
+/// The G10 findings: crates the manifest does not declare, or declares wrongly.
+pub fn crate_declaration_findings(
+    repo_root: &Path,
+    declared: &[CrateDeclaration],
+) -> Vec<CrateDeclarationViolation> {
+    let mut found = Vec::new();
+    let paths = crates_in_the_tree(repo_root);
+
+    for path in &paths {
+        let entry = declared.iter().find(|entry| &entry.path == path);
+        let Some(entry) = entry else {
+            found.push(CrateDeclarationViolation {
+                crate_name: path.clone(),
+                reason: "it has no row in the owners manifest".to_string(),
+            });
+            continue;
+        };
+        if entry.name.trim().is_empty() {
+            found.push(CrateDeclarationViolation {
+                crate_name: path.clone(),
+                reason: "it declares no name".to_string(),
+            });
+        }
+        if !CRATE_ROLES.contains(&entry.role.as_str()) {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: format!("its role `{}` is not one of the known roles", entry.role),
+            });
+        }
+        if !CRATE_STATUSES.contains(&entry.status.as_str()) {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: format!("its status `{}` is not one of the known states", entry.status),
+            });
+        }
+        if entry.concern.trim().is_empty() {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: "it declares no concern".to_string(),
+            });
+        }
+        if entry.owner.trim().is_empty() {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: "it declares no owner".to_string(),
+            });
+        }
+        // A crate that nothing mounts has to say why it is still here.
+        if entry.status == "parked" && entry.reason.as_deref().is_none_or(str::is_empty) {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: "it is parked but gives no reason".to_string(),
+            });
+        }
+    }
+
+    // A declaration that points at a crate which is not there is stale.
+    for entry in declared {
+        if !paths.iter().any(|path| path == &entry.path) {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: format!("it declares `{}`, which is not in the tree", entry.path),
+            });
+        }
+    }
+
+    found.sort();
+    found
+}
+
+/// The G11 findings: a crate that shadows another owner without saying so.
+///
+/// A reader who opens a crate has to be able to tell, from its description,
+/// that the implementation lives somewhere else — otherwise the second copy is
+/// invisible and the first one is the only one anybody finds.
+pub fn shadow_description_findings(
+    repo_root: &Path,
+    declared: &[CrateDeclaration],
+) -> Vec<CrateDeclarationViolation> {
+    let mut found = Vec::new();
+    for entry in declared {
+        // The owner of a concern does not shadow it: it *is* it.
+        if entry.shadows.is_empty() || entry.owner == entry.name {
+            continue;
+        }
+        let manifest = repo_root.join(&entry.path).join("Cargo.toml");
+        let Ok(contents) = std::fs::read_to_string(&manifest) else {
+            continue;
+        };
+        let description = Regex::new(r#"(?m)^description\s*=\s*"([^"]*)""#)
+            .ok()
+            .and_then(|pattern| pattern.captures(&contents))
+            .and_then(|found| found.get(1).map(|value| value.as_str().to_string()))
+            .unwrap_or_default();
+        if !description.contains(&entry.owner) {
+            found.push(CrateDeclarationViolation {
+                crate_name: entry.name.clone(),
+                reason: format!(
+                    "it shadows `{}` but its description does not name the owner",
+                    entry.owner
+                ),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

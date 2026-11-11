@@ -3,7 +3,7 @@ name = "phoenix-agent-ai"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Provider APIs, model registry, and streaming for Phoenix Agent."
+description = "Provider APIs, model registry, and streaming for Phoenix Agent. The wire formats it speaks are owned by phoenix-provider-types."
 
 [dependencies]
 phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }

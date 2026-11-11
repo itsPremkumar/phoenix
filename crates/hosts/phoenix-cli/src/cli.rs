@@ -51,6 +51,8 @@ pub enum Command {
     Features(FeaturesArgs),
     /// Probe every surface — CLI, API, and the live service — and report what actually works.
     Capabilities(CapabilitiesArgs),
+    /// List every crate in the workspace: its role, its status and who owns its concern.
+    Crates(CratesArgs),
     /// Diagnose the local environment, configuration, database, and workspace roots.
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
@@ -1913,6 +1915,26 @@ pub struct CapabilitiesArgs {
     /// and an automation scheduled and watched while it fires.
     #[arg(long)]
     pub deep: bool,
+}
+
+/// The crate report.
+#[derive(Debug, Args)]
+pub struct CratesArgs {
+    /// Only crates with this role: contract, engine, surface, bundle, toolkit, root, zone.
+    #[arg(long)]
+    pub role: Option<String>,
+    /// Only crates with this status: live, parked, planned.
+    #[arg(long)]
+    pub status: Option<String>,
+    /// Only crates serving this concern.
+    #[arg(long)]
+    pub concern: Option<String>,
+    /// Only the crates that shadow another owner.
+    #[arg(long)]
+    pub shadows: bool,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]

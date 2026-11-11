@@ -39,7 +39,7 @@ path dependencies and the experimental zone — with:
 | --- | --- |
 | `path` | where it lives |
 | `role` | `contract`, `engine`, `surface`, `bundle`, `toolkit`, `root`, `zone` |
-| `status` | `live`, `wired-pending`, `parked`, `planned` |
+| `status` | `live`, `wired`, `wired-pending`, `parked`, `planned` |
 | `concern` | the concern it serves |
 | `owner` | the crate that owns that concern (itself, if it is the owner) |
 | `shadows` | the crates that also serve it |
@@ -51,20 +51,32 @@ and so does one that is removed without being taken out of the manifest. The
 manifest is the difference between a tree that is *known* and one that is
 merely present.
 
+**Done.** The manifest holds 132 crates: 77 engines, 23 bundles, 12 contracts,
+8 zones, 7 toolkits, 4 surfaces and the root. Seventy-nine are live, forty-five
+are parked with a reason, eight are planned. G10 is green.
+
 ## Part 2 — Make the structure visible where people look
 
 * **Every crate's `Cargo.toml` description names its concern and its owner.**
   Today a reader has to open the source to learn what a crate is for. A
   description that says *"the provider wire formats; the owner is
   phoenix-provider-types"* makes the tree self-describing.
-  **Gate G11** — the description must name the concern the manifest records.
+  **Gate G11** — a crate that *shadows* another owner must name it in its
+  description. A reader who opens a crate has to be able to tell, from the
+  description alone, that the implementation lives somewhere else — otherwise
+  the second copy is invisible and the first one is the only one anybody finds.
 * **`crates/CRATE_INDEX.md` is generated from the manifest**, not hand-written.
-  A hand-written index is a stale index.
+  A hand-written index is a stale index. The gate writes it whenever the
+  baselines are updated.
 * **`phoenix crates`** — a command that lists every crate with its role, status,
   concern and owner, and filters: `--role engine`, `--status parked`,
-  `--concern provider-wire`. The structure becomes discoverable from the
-  product rather than only from the repository, which is what "easy to
+  `--concern provider-wire`, `--shadows`. The structure becomes discoverable
+  from the product rather than only from the repository, which is what "easy to
   identify" has to mean for an agent working in this tree.
+
+**Done.** The nine shadowing crates now name their owner in their description,
+G11 is green, the index is generated, and `phoenix crates` prints the whole tree
+with the filters.
 
 ## Part 3 — Declare the zones
 

@@ -164,7 +164,65 @@ fn update_baselines(
         return ExitCode::from(2);
     }
     println!("  G8: {} crate(s) have no consumer", unreachable.len());
+
+    // The crate index is generated from the manifest, so it cannot go stale the
+    // way a hand-written index does.
+    let owners = root.join("crates").join("OWNERS.toml");
+    match gates::declared_crates(&owners) {
+        Ok(declared) => {
+            if !write_crate_index(root, &declared) {
+                return ExitCode::from(2);
+            }
+            println!("  the crate index is written from the manifest");
+        }
+        Err(error) => {
+            eprintln!("could not read the owners manifest: {error}");
+            return ExitCode::from(2);
+        }
+    }
+
     ExitCode::SUCCESS
+}
+
+/// Write the crate index from the owners manifest.
+///
+/// The index is a view, not a source: it is written from the manifest so that it
+/// cannot disagree with it.
+fn write_crate_index(
+    root: &std::path::Path,
+    declared: &[phoenix_arch_tests::gates::CrateDeclaration],
+) -> bool {
+    let mut out = String::from("# The crates\n\n");
+    out.push_str("Generated from `crates/OWNERS.toml` by `phoenix-arch-gates --update-baselines`.\n");
+    out.push_str("Do not edit it: the manifest is the source, and `phoenix crates` prints the\n");
+    out.push_str("same thing for the running binary.\n\n");
+    out.push_str("| Crate | Role | Status | Concern | Owner |\n");
+    out.push_str("| --- | --- | --- | --- | --- |\n");
+    let mut rows = declared.to_vec();
+    rows.sort_by(|left, right| {
+        left.role
+            .cmp(&right.role)
+            .then_with(|| left.concern.cmp(&right.concern))
+            .then_with(|| left.name.cmp(&right.name))
+    });
+    for entry in &rows {
+        let owner = if entry.owner == entry.name {
+            "-".to_string()
+        } else {
+            entry.owner.clone()
+        };
+        out.push_str(&format!(
+            "| `{}` | {} | {} | {} | {} |\n",
+            entry.name, entry.role, entry.status, entry.concern, owner
+        ));
+    }
+    let path = root.join("crates").join("CRATE_INDEX.md");
+    if let Err(error) = std::fs::write(&path, out) {
+        eprintln!("could not write {}: {error}", path.display());
+        return false;
+    }
+    println!("updated {}", path.display());
+    true
 }
 
 fn check_baselines(
@@ -258,6 +316,24 @@ fn check_baselines(
         }
         Err(error) => {
             eprintln!("could not read the unwired-crate manifest: {error}");
+            return ExitCode::from(2);
+        }
+    }
+
+    // Every crate says what it is: a row in the owners manifest, with a role, a
+    // status, a concern and an owner.
+    let owners = root.join("crates").join("OWNERS.toml");
+    match gates::declared_crates(&owners) {
+        Ok(declared) => {
+            for finding in gates::crate_declaration_findings(&root, &declared) {
+                violations.push(finding.to_string());
+            }
+            for finding in gates::shadow_description_findings(&root, &declared) {
+                violations.push(finding.to_string());
+            }
+        }
+        Err(error) => {
+            eprintln!("could not read the owners manifest: {error}");
             return ExitCode::from(2);
         }
     }
