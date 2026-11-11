@@ -47,6 +47,9 @@ phoenix.surrealdb.v3_backup/
 /.worktrees/
 /.phoenix-worktrees/
 /goose-reference/
+# The service's own workspace root: the agent's deliverables land here, not in
+# the repository.
+/agent-workspace/
 # Local test-runner output
 test-*.txt
 run-workspace.cmd

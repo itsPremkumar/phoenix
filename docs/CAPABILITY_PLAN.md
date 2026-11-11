@@ -304,13 +304,17 @@ sits at the end of the section, and the browser family is registered.
 
 The full Phase 4 proactive cycle (goal → planner → subagent worker → memory →
 notification) is the remaining open work. What is proven of it so far: a goal
-enrolled through `POST /api/autopilot/goals` is decomposed by the planner into a
-six-task dependency DAG, the goal is activated, the subagent worker claims the
-first task and runs it, and the attempt's outcome — including its true reason —
-is recorded on the task. Two things stopped the cycle short of a completed task,
-and neither is a defect in the loop: the free provider rate-limits, and the
-per-specialist token cap (`40_000` for the planner role) was reached by a task
-whose context carried the whole plan. The autopilot also had to be *reachable*:
-the engine was created and then discarded, so the one call that enrolls a goal
-could not find it.
+enrolled through `POST /api/autopilot/goals` is taken up by the engine, which
+drives it through recon, planning, staffing and supervision and records every
+failure on the goal instead of swallowing it. A goal decomposed by the planner
+became a six-task dependency DAG; the goal was activated; the subagent worker
+claimed the first task and ran it; and the task's deliverable — a written scope
+note under the workspace — was on disk afterwards. The task was still recorded
+as *failed*, because the attempt exhausted the per-specialist token cap
+(`40_000` for the planner role) on a context that carried the whole plan.
+
+Two things stopped the cycle short of a completed task, and neither is a defect
+in the loop: the free provider rate-limits, and that token cap. The autopilot
+also had to be *reachable*: the engine was created and then discarded, so the
+one call that enrolls a goal could not find it.
 
