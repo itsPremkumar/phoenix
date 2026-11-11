@@ -37,128 +37,16 @@ pub struct ExtractedPage {
 /// entirely, block-level tags become newlines, and every other tag is dropped but its
 /// surrounding text is kept.
 pub fn html_to_text(html: &str) -> (String, Option<String>) {
-    let title = extract_title(html);
-    let mut out = String::with_capacity(html.len() / 2);
-    // The tags whose content is not prose. A stack, so a nested tag inside a skipped one
-    // does not end the skip early.
-    let mut skip_stack: Vec<String> = Vec::new();
-    let mut chars = html.chars().peekable();
-    let mut pending_break = false;
-
-    while let Some(c) = chars.next() {
-        if c != '<' {
-            if skip_stack.is_empty() {
-                if pending_break && !out.ends_with("\n\n") {
-                    out.push('\n');
-                    pending_break = false;
-                }
-                out.push(c);
-            }
-            continue;
-        }
-        // Read the tag.
-        let mut tag = String::new();
-        let mut closed = false;
-        for c in chars.by_ref() {
-            if c == '>' {
-                closed = true;
-                break;
-            }
-            tag.push(c);
-        }
-        if !closed {
-            break;
-        }
-        let tag = tag.trim();
-        let name: String = tag
-            .trim_start_matches('/')
-            .chars()
-            .take_while(|c| c.is_ascii_alphanumeric())
-            .collect::<String>()
-            .to_lowercase();
-        let is_closing = tag.starts_with('/');
-        if is_closing {
-            // A closing tag ends the skip it belongs to.
-            if skip_stack.last().map(|open| *open == name).unwrap_or(false) {
-                skip_stack.pop();
-            }
-            continue;
-        }
-        if matches!(
-            name.as_str(),
-            "script" | "style" | "noscript" | "svg" | "head"
-        ) {
-            skip_stack.push(name);
-            continue;
-        }
-        if !skip_stack.is_empty() {
-            continue;
-        }
-        // A block-level tag becomes a paragraph break.
-        if matches!(
-            name.as_str(),
-            "p" | "div"
-                | "br"
-                | "li"
-                | "tr"
-                | "h1"
-                | "h2"
-                | "h3"
-                | "h4"
-                | "h5"
-                | "h6"
-                | "section"
-                | "article"
-                | "header"
-                | "footer"
-                | "blockquote"
-                | "pre"
-                | "table"
-        ) {
-            pending_break = true;
-        }
-    }
-
-    let text = collapse_blank_lines(&out);
+    let meta = crate::extract::extract_meta(html);
+    let title = if meta.title.is_empty() {
+        None
+    } else {
+        Some(meta.title)
+    };
+    let text = crate::extract::html_to_text(html);
     (text, title)
 }
 
-/// Collapse the runs of blank lines a reduction leaves behind.
-fn collapse_blank_lines(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let mut blank = 0usize;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            blank += 1;
-            if blank > 1 {
-                continue;
-            }
-            out.push('\n');
-        } else {
-            blank = 0;
-            out.push_str(trimmed);
-            out.push('\n');
-        }
-    }
-    out.trim().to_string()
-}
-
-/// Read the title of an HTML document.
-fn extract_title(html: &str) -> Option<String> {
-    let lower = html.to_lowercase();
-    let start = lower.find("<title")?;
-    let open = lower[start..].find('>')? + start + 1;
-    let end = lower[open..].find("</title>")? + open;
-    let title = html[open..end].trim();
-    if title.is_empty() {
-        None
-    } else {
-        Some(title.to_string())
-    }
-}
-
-/// Trim the text to the limit.
 pub fn trim_text(text: &str) -> (String, bool) {
     if text.chars().count() <= MAX_TEXT_CHARS {
         return (text.to_string(), false);

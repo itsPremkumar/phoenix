@@ -85,7 +85,7 @@ pub async fn search(
     config.user_agent = "phoenix-web-search/1.0".into();
     let client = WebClient::with_config(config).map_err(|error| error.to_string())?;
     let results = match backend {
-        SearchBackend::DuckDuckGo => search_duckduckgo(&client, query, limit).await?,
+        SearchBackend::DuckDuckGo => search_duckduckgo(client, query, limit).await?,
         SearchBackend::Custom(url) => search_custom(&client, url, query, limit).await?,
     };
     Ok(filter_safe_results(results, limit))
@@ -99,26 +99,33 @@ fn filter_safe_results(results: Vec<SearchResult>, limit: usize) -> Vec<SearchRe
         .collect()
 }
 
+/// Thin delegation to the canonical search engine (`crate::search`).
 async fn search_duckduckgo(
-    client: &WebClient,
+    client: WebClient,
     query: &str,
     limit: usize,
 ) -> Result<Vec<SearchResult>, String> {
-    let response = client
-        .post_form("https://html.duckduckgo.com/html/", &[("q", query)])
-        .await
-        .map_err(|error| format!("the search request failed: {error}"))?;
-    if !(200..300).contains(&response.status) {
-        return Err(format!(
-            "the search backend answered with status {}",
-            response.status
-        ));
+    let mut options = crate::search::SearchOptions::default();
+    options.limit = limit;
+    options.providers = Some(vec![crate::search::ProviderId::DuckDuckGoHtml]);
+    let engine = crate::search::SearchEngine::new(client);
+    let report = engine.search(query, &options).await;
+    if report.hits.is_empty() && !report.failures.is_empty() {
+        return Err(report.failures[0].1.clone());
     }
-    let body = response.text();
-    Ok(parse_duckduckgo_html(&body, limit))
+    Ok(report
+        .hits
+        .into_iter()
+        .map(|hit| SearchResult {
+            title: hit.title,
+            url: hit.url,
+            snippet: hit.snippet,
+        })
+        .collect())
 }
 
 /// Extract the result links and snippets from DuckDuckGo's HTML answer.
+#[cfg(test)]
 fn parse_duckduckgo_html(body: &str, limit: usize) -> Vec<SearchResult> {
     let mut results = Vec::new();
     let mut current = String::new();
@@ -154,6 +161,7 @@ fn parse_duckduckgo_html(body: &str, limit: usize) -> Vec<SearchResult> {
 }
 
 /// Decode the handful of HTML entities a search answer can contain.
+#[cfg(test)]
 fn decode_html_entities(value: &str) -> String {
     value
         .replace("&amp;", "&")
