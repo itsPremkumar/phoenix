@@ -155,8 +155,10 @@ pub const WORKSPACE_FAMILY: &[&str] = &[
 ];
 /// The session search and the plan.
 pub const SESSION_FAMILY: &[&str] = &["session_search", "update_plan"];
-/// The skill library and the scheduler.
-pub const SKILL_FAMILY: &[&str] = &["skill", "cronjob_manage"];
+/// The skill library.
+pub const LIBRARY_FAMILY: &[&str] = &["skill"];
+/// The scheduler.
+pub const SCHEDULE_FAMILY: &[&str] = &["cronjob_manage"];
 /// The multi-agent family.
 pub const AGENT_FAMILY: &[&str] = &["list_agents", "send_message"];
 

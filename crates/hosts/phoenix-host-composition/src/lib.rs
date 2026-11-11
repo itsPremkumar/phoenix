@@ -1237,10 +1237,16 @@ pub async fn build_tooling_with(
             phoenix_tools::builtins::SESSION_FAMILY,
         ),
         (
-            "phoenix.tools.skills",
+            "phoenix.tools.library",
             "tools",
-            "skills",
-            phoenix_tools::builtins::SKILL_FAMILY,
+            "library",
+            phoenix_tools::builtins::LIBRARY_FAMILY,
+        ),
+        (
+            "phoenix.tools.schedule",
+            "tools",
+            "schedule",
+            phoenix_tools::builtins::SCHEDULE_FAMILY,
         ),
         (
             "phoenix.tools.agents",
@@ -1703,6 +1709,39 @@ mod tests {
         )
         .unwrap();
         assert!(default_configuration[&default_id].enabled);
+    }
+
+    #[test]
+    fn the_tool_family_bundles_do_not_clash_with_the_other_tool_plugins() {
+        // Two plugins cannot share an identity: the host refuses the second
+        // registration, and the service does not start. The family bundles sit
+        // beside the tool bundles, so the names are checked together.
+        let taken = [
+            phoenix_tools::FilesystemPlugin::ID,
+            phoenix_tools::SkillManageTool::ID,
+            phoenix_tools::automations::AutomationManageTool::ID,
+            "phoenix.tools.core",
+        ];
+        let families = [
+            "phoenix.tools.code",
+            "phoenix.tools.view",
+            "phoenix.tools.workspace",
+            "phoenix.tools.session",
+            "phoenix.tools.library",
+            "phoenix.tools.schedule",
+            "phoenix.tools.agents",
+            "phoenix.tools.research",
+            "phoenix.tools.checkpoint",
+            "phoenix.tools.models",
+            "phoenix.tools.computer",
+        ];
+        let mut seen = std::collections::BTreeSet::new();
+        for id in families.iter().chain(taken.iter()) {
+            assert!(
+                seen.insert(*id),
+                "the plugin id `{id}` is claimed by more than one bundle"
+            );
+        }
     }
 
     #[test]
