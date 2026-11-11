@@ -1261,25 +1261,12 @@ fn plan_hash(plan: &Value) -> String {
 }
 
 /// Serialize a value with object keys in a fixed order.
+///
+/// Delegates to the workspace-canonical implementation in
+/// [`phoenix_storage_surrealdb::contracts::tool_ledger`]; the by-value
+/// signature is kept for this module's call sites.
 fn canonical_json(value: Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let mut entries: Vec<(String, Value)> = map.into_iter().collect();
-            entries.sort_by(|left, right| left.0.cmp(&right.0));
-            let rendered: Vec<String> = entries
-                .into_iter()
-                .map(|(key, value)| {
-                    format!(
-                        "{}:{}",
-                        serde_json::to_string(&key).unwrap_or_else(|_| "\"\"".to_string()),
-                        canonical_json(value)
-                    )
-                })
-                .collect();
-            format!("{{{}}}", rendered.join(","))
-        }
-        other => serde_json::to_string(&other).unwrap_or_else(|_| "null".to_string()),
-    }
+    phoenix_storage_surrealdb::contracts::tool_ledger::canonical_json(&value)
 }
 
 /// Record one review round; approval pins the plan hash.

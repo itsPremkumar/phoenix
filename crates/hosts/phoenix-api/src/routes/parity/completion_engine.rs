@@ -174,48 +174,13 @@ impl CheckResult {
 // Canonical JSON and digests
 // ---------------------------------------------------------------------------
 
-fn canonical_into(value: &Value, out: &mut String) {
-    match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(value) => out.push_str(if *value { "true" } else { "false" }),
-        Value::Number(value) => out.push_str(&value.to_string()),
-        Value::String(value) => {
-            out.push_str(&serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned()));
-        }
-        Value::Array(items) => {
-            out.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                canonical_into(item, out);
-            }
-            out.push(']');
-        }
-        Value::Object(map) => {
-            out.push('{');
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            for (index, key) in keys.into_iter().enumerate() {
-                if index > 0 {
-                    out.push(',');
-                }
-                out.push_str(&serde_json::to_string(key).unwrap_or_else(|_| "\"\"".to_owned()));
-                out.push(':');
-                if let Some(value) = map.get(key) {
-                    canonical_into(value, out);
-                }
-            }
-            out.push('}');
-        }
-    }
-}
-
 /// Stable serialization: sorted keys, no whitespace variance.
+///
+/// Delegates to the workspace-canonical implementation in
+/// [`phoenix_storage_surrealdb::contracts::tool_ledger`] so the digests this
+/// engine computes cannot drift from the ledger's `args_digest`.
 pub(crate) fn canonical_json(value: &Value) -> String {
-    let mut out = String::new();
-    canonical_into(value, &mut out);
-    out
+    phoenix_storage_surrealdb::contracts::tool_ledger::canonical_json(value)
 }
 
 /// SHA-256 over the canonical form of a JSON value.

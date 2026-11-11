@@ -762,11 +762,11 @@ pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
 }
 
 /// The SHA-256 of a brain file's contents, used to detect an out-of-date edit.
+///
+/// Delegates to the workspace-canonical
+/// [`phoenix_storage_surrealdb::records::artifacts::content_digest`].
 pub fn content_digest(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(text.as_bytes());
-    format!("{:x}", hasher.finalize())
+    phoenix_storage_surrealdb::records::artifacts::content_digest(text.as_bytes())
 }
 
 #[cfg(test)]
