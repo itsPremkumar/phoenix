@@ -275,7 +275,8 @@ fn empty_partial(model: &Model) -> AssistantMessage {
         stop_reason: StopReason::Stop,
         stop_reason_raw: None,
         error_message: None,
-        timestamp: crate::now_ms(),
+        timestamp: crate::now_ms().max(0) as u64,
+        rest: phoenix_agent_types::JsonMap::new(),
     }
 }
 
@@ -284,10 +285,7 @@ fn empty_partial(model: &Model) -> AssistantMessage {
 fn text_delta_steps(base: &AssistantMessage, content_index: usize, text: &str) -> Vec<ScriptStep> {
     let mut steps = Vec::new();
     let mut partial = base.clone();
-    partial.content.push(AssistantContent::Text(TextContent {
-        text: String::new(),
-        text_signature: None,
-    }));
+    partial.content.push(AssistantContent::Text(TextContent::new("")));
     steps.push(ScriptStep::Event(Box::new(
         AssistantMessageEvent::TextStart {
             content_index,
@@ -345,10 +343,7 @@ pub fn text_turn_steps(model: &Model, text: &str) -> Vec<ScriptStep> {
         })
         .unwrap_or_else(|| {
             let mut partial = base.clone();
-            partial.content.push(AssistantContent::Text(TextContent {
-                text: text.to_string(),
-                text_signature: None,
-            }));
+            partial.content.push(AssistantContent::Text(TextContent::new(text)));
             partial
         });
     steps.push(ScriptStep::Event(Box::new(AssistantMessageEvent::Done {
@@ -379,11 +374,16 @@ pub fn tool_call_turn_steps(
         content_index = 1;
     }
     for (id, name, arguments) in tool_calls {
+        let args_map = match arguments {
+            serde_json::Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
         let tool_call = ToolCall {
             id: id.to_string(),
             name: name.to_string(),
-            arguments,
+            arguments: args_map,
             thought_signature: None,
+            rest: phoenix_agent_types::JsonMap::new(),
         };
         steps.push(ScriptStep::Event(Box::new(
             AssistantMessageEvent::ToolCallStart {
@@ -433,10 +433,7 @@ pub fn stream_failure_steps(
     let mut error_message_partial = base;
     error_message_partial
         .content
-        .push(AssistantContent::Text(TextContent {
-            text: partial_text.to_string(),
-            text_signature: None,
-        }));
+        .push(AssistantContent::Text(TextContent::new(partial_text)));
     error_message_partial.stop_reason = StopReason::Error;
     error_message_partial.error_message = Some(error_message.to_string());
     steps.push(ScriptStep::Event(Box::new(AssistantMessageEvent::Error {

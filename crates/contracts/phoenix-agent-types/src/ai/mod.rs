@@ -95,15 +95,45 @@ pub enum KnownProvider {
 pub type Provider = String;
 
 /// Reasoning effort levels accepted by the model-facing surface.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ThinkingLevel {
+    Off,
     Minimal,
     Low,
+    #[default]
     Medium,
     High,
     Xhigh,
     Max,
+}
+
+impl From<ThinkingLevel> for ModelThinkingLevel {
+    fn from(level: ThinkingLevel) -> Self {
+        match level {
+            ThinkingLevel::Off => ModelThinkingLevel::Off,
+            ThinkingLevel::Minimal => ModelThinkingLevel::Minimal,
+            ThinkingLevel::Low => ModelThinkingLevel::Low,
+            ThinkingLevel::Medium => ModelThinkingLevel::Medium,
+            ThinkingLevel::High => ModelThinkingLevel::High,
+            ThinkingLevel::Xhigh => ModelThinkingLevel::Xhigh,
+            ThinkingLevel::Max => ModelThinkingLevel::Max,
+        }
+    }
+}
+
+impl From<ModelThinkingLevel> for ThinkingLevel {
+    fn from(level: ModelThinkingLevel) -> Self {
+        match level {
+            ModelThinkingLevel::Off => ThinkingLevel::Off,
+            ModelThinkingLevel::Minimal => ThinkingLevel::Minimal,
+            ModelThinkingLevel::Low => ThinkingLevel::Low,
+            ModelThinkingLevel::Medium => ThinkingLevel::Medium,
+            ModelThinkingLevel::High => ThinkingLevel::High,
+            ModelThinkingLevel::Xhigh => ThinkingLevel::Xhigh,
+            ModelThinkingLevel::Max => ThinkingLevel::Max,
+        }
+    }
 }
 
 /// `ThinkingLevel` plus the explicit `off` value used by agent state.
@@ -206,6 +236,16 @@ pub struct TextContent {
     pub rest: JsonMap,
 }
 
+impl TextContent {
+    pub fn new(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            text_signature: None,
+            rest: JsonMap::new(),
+        }
+    }
+}
+
 /// `OpenAI` Responses text signature payload (`textSignature` holds its JSON).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -240,6 +280,17 @@ pub struct ThinkingContent {
     pub rest: JsonMap,
 }
 
+impl ThinkingContent {
+    pub fn new(thinking: impl Into<String>) -> Self {
+        Self {
+            thinking: thinking.into(),
+            thinking_signature: None,
+            redacted: None,
+            rest: JsonMap::new(),
+        }
+    }
+}
+
 /// Image content block (`type: "image"`); data is base64.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ImageContent {
@@ -270,6 +321,18 @@ pub struct ToolCall {
     pub thought_signature: Option<String>,
     #[serde(flatten)]
     pub rest: JsonMap,
+}
+
+impl ToolCall {
+    pub fn new(id: impl Into<String>, name: impl Into<String>, arguments: JsonMap) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            arguments,
+            thought_signature: None,
+            rest: JsonMap::new(),
+        }
+    }
 }
 
 /// Content blocks allowed in user and tool-result messages. Live session files also carry untagged
@@ -432,6 +495,26 @@ pub struct Usage {
     pub cost: UsageCost,
 }
 
+impl Usage {
+    #[must_use]
+    pub const fn zero() -> Self {
+        Self {
+            input: 0,
+            output: 0,
+            cache_read: 0,
+            cache_write: 0,
+            total_tokens: 0,
+            cost: UsageCost {
+                input: JsNumber(0.0),
+                output: JsNumber(0.0),
+                cache_read: JsNumber(0.0),
+                cache_write: JsNumber(0.0),
+                total: JsNumber(0.0),
+            },
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StopReason {
@@ -546,6 +629,19 @@ pub struct AssistantMessage {
     pub rest: JsonMap,
 }
 
+impl AssistantMessage {
+    #[must_use]
+    pub fn tool_calls(&self) -> Vec<&ToolCall> {
+        self.content
+            .iter()
+            .filter_map(|c| match c {
+                AssistantContentBlock::ToolCall(tc) => Some(tc),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ToolResultMessage {
@@ -565,6 +661,27 @@ pub struct ToolResultMessage {
     pub timestamp: u64,
     #[serde(flatten)]
     pub rest: JsonMap,
+}
+
+impl ToolResultMessage {
+    pub fn new(
+        tool_call_id: impl Into<String>,
+        tool_name: impl Into<String>,
+        content: Vec<UserContentBlock>,
+        details: Option<Value>,
+        is_error: bool,
+        timestamp: u64,
+    ) -> Self {
+        Self {
+            tool_call_id: tool_call_id.into(),
+            tool_name: tool_name.into(),
+            content,
+            details,
+            is_error,
+            timestamp,
+            rest: JsonMap::new(),
+        }
+    }
 }
 
 /// Tool definition sent to providers. `parameters` is a TypeBox/JSON schema.

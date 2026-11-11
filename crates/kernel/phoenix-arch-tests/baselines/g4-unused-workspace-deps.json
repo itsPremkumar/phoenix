@@ -12,6 +12,7 @@
     "phoenix-agent-eye": [
       "phoenix-core"
     ],
+    "phoenix-agent-runtime": [],
     "phoenix-agent-sdk": [],
     "phoenix-agent-terminal-ui": [],
     "phoenix-api": [

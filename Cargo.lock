@@ -7621,6 +7621,7 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "phoenix-agent-types",
+ "phoenix-provider-types",
  "rand 0.8.8",
  "rcgen",
  "regex",
@@ -7687,6 +7688,7 @@ name = "phoenix-agent-runtime"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "phoenix-agent-types",
  "serde",
  "serde_json",
  "thiserror 2.0.21",

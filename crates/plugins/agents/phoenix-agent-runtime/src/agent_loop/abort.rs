@@ -75,10 +75,7 @@ pub(crate) fn create_aborted_assistant_message(
     AssistantMessage {
         content: partial_message.map_or_else(
             || {
-                vec![AssistantContent::Text(crate::types::TextContent {
-                    text: String::new(),
-                    text_signature: None,
-                })]
+                vec![AssistantContent::Text(crate::types::TextContent::new(""))]
             },
             |partial| clone_assistant_content(&partial.content),
         ),
@@ -89,10 +86,11 @@ pub(crate) fn create_aborted_assistant_message(
         response_model: None,
         response_id: None,
         diagnostics: None,
-        usage: partial_message.map_or_else(crate::types::Usage::zero, |p| p.usage.clone()),
+        usage: partial_message.map_or_else(crate::types::Usage::zero, |p| p.usage),
         stop_reason: StopReason::Aborted,
         stop_reason_raw: None,
         error_message: Some(ABORT_ERROR_MESSAGE.to_string()),
-        timestamp: crate::now_ms(),
+        timestamp: crate::now_ms().max(0) as u64,
+        rest: phoenix_agent_types::JsonMap::new(),
     }
 }

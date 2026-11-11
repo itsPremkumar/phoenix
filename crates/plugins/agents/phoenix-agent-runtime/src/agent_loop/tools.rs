@@ -97,7 +97,7 @@ async fn execute_tool_calls_sequential(
         emit(AgentEvent::ToolExecutionStart {
             tool_call_id: tool_call.id.clone(),
             tool_name: tool_call.name.clone(),
-            args: tool_call.arguments.clone(),
+            args: serde_json::Value::Object(tool_call.arguments.clone()),
         })
         .await?;
 
@@ -172,7 +172,7 @@ async fn execute_tool_calls_parallel(
         emit(AgentEvent::ToolExecutionStart {
             tool_call_id: tool_call.id.clone(),
             tool_name: tool_call.name.clone(),
-            args: tool_call.arguments.clone(),
+            args: serde_json::Value::Object(tool_call.arguments.clone()),
         })
         .await?;
 

@@ -5,7 +5,6 @@
         "src/protocol.rs"
       ],
       "phoenix-agent-runtime": [
-        "src/stream.rs",
         "src/types.rs"
       ],
       "phoenix-agent-types": [

@@ -109,16 +109,9 @@ pub struct LlmContext {
     pub tools: Vec<ToolDefinition>,
 }
 
-/// Provider response as the response hook sees it (the pa-ai mirror lives
-/// in `pa-types`).
-#[derive(Debug, Clone)]
-pub struct ProviderResponse {
-    pub status: u16,
-    /// Ordered (`BTreeMap`): response metadata can serialize into failure
-    /// diagnostics on the wire; unordered iteration would leak random key
-    /// order into the bytes.
-    pub headers: std::collections::BTreeMap<String, String>,
-}
+/// Provider response as the response hook sees it (the canonical definition lives
+/// in `phoenix-agent-types`).
+pub use phoenix_agent_types::ai::ProviderResponse;
 
 /// Hook invoked with the outbound provider payload before sending; return
 /// `Some` to replace the payload. The payload crosses in its wire shape

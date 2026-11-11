@@ -455,10 +455,7 @@ impl AgentInner {
                 .unwrap_or_else(|| shared.state.model.clone());
             crate::types::AssistantMessage {
                 content: vec![crate::types::AssistantContent::Text(
-                    crate::types::TextContent {
-                        text: String::new(),
-                        text_signature: None,
-                    },
+                    crate::types::TextContent::new(""),
                 )],
                 api: model.api.clone(),
                 provider: model.provider.clone(),
@@ -482,7 +479,8 @@ impl AgentInner {
                 },
                 error_message: Some(format!("{error:#}")),
                 stop_reason_raw: None,
-                timestamp: crate::now_ms(),
+                timestamp: crate::now_ms().max(0) as u64,
+                rest: Default::default(),
             }
         };
         {
@@ -743,10 +741,7 @@ impl AgentInner {
         match input {
             AgentPromptInput::Messages(messages) => messages,
             AgentPromptInput::Text { text, images } => {
-                let mut content = vec![crate::types::UserPart::Text(crate::types::TextContent {
-                    text,
-                    text_signature: None,
-                })];
+                let mut content = vec![crate::types::UserPart::Text(crate::types::TextContent::new(text))];
                 for image in images {
                     content.push(crate::types::UserPart::Image(image));
                 }
@@ -1403,10 +1398,7 @@ mod tests {
                         .push((requested.id.clone(), options.reasoning));
                     let message = crate::types::AssistantMessage {
                         content: vec![crate::types::AssistantContent::Text(
-                            crate::types::TextContent {
-                                text: "ok".to_string(),
-                                text_signature: None,
-                            },
+                            crate::types::TextContent::new("ok"),
                         )],
                         api: requested.api,
                         provider: requested.provider,
@@ -1419,6 +1411,7 @@ mod tests {
                         error_message: None,
                         stop_reason_raw: None,
                         timestamp: 0,
+                        rest: Default::default(),
                     };
                     Box::pin(async move {
                         let (handle, consumer) = crate::stream::event_stream();

@@ -10,41 +10,15 @@ use crate::BoxFut;
 use crate::abort::AbortSignal;
 
 /// Thinking/reasoning level for models that support it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ThinkingLevel {
-    Off,
-    Minimal,
-    Low,
-    #[default]
-    Medium,
-    High,
-    Xhigh,
-    Max,
-}
+pub use phoenix_agent_types::ai::ThinkingLevel;
 
 /// The requested provider service tier; the wire names match the shared
 /// AI package's (serde lowercase).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ServiceTier {
-    Auto,
-    Default,
-    Flex,
-    Scale,
-    Priority,
-}
+pub use phoenix_agent_types::ai::ServiceTier;
 
 /// The requested provider transport (wire names match the shared AI
 /// package's). `None` leaves the choice to the provider.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Transport {
-    Sse,
-    Websocket,
-    WebsocketCached,
-    Auto,
-}
+pub use phoenix_agent_types::ai::Transport;
 
 /// How tool calls from one assistant message are executed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -56,153 +30,39 @@ pub enum ToolExecutionMode {
 }
 
 /// Why an assistant response stopped.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum StopReason {
-    #[serde(rename = "stop")]
-    Stop,
-    #[serde(rename = "length")]
-    Length,
-    #[serde(rename = "toolUse")]
-    ToolUse,
-    #[serde(rename = "error")]
-    Error,
-    #[serde(rename = "aborted")]
-    Aborted,
-}
+pub use phoenix_agent_types::ai::StopReason;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct TextContent {
-    pub text: String,
-    /// e.g. `OpenAI` responses message metadata (legacy id or `TextSignatureV1` JSON).
-    #[serde(
-        rename = "textSignature",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub text_signature: Option<String>,
-}
+pub use phoenix_agent_types::ai::TextContent;
+pub use phoenix_agent_types::ai::ThinkingContent;
+pub use phoenix_agent_types::ai::ImageContent;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ThinkingContent {
-    pub thinking: String,
-    #[serde(
-        rename = "thinkingSignature",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub thinking_signature: Option<String>,
-    /// True when safety filters redacted the thinking; the opaque payload lives
-    /// in `thinking_signature` so it can be passed back to the API.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub redacted: Option<bool>,
-}
+pub type AssistantContent = phoenix_agent_types::ai::AssistantContentBlock;
 
-/// Base64-encoded image content block.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ImageContent {
-    /// Base64 encoded image data.
-    pub data: String,
-    /// e.g. "image/jpeg", "image/png".
-    #[serde(rename = "mimeType")]
-    pub mime_type: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum AssistantContent {
-    Text(TextContent),
-    Thinking(ThinkingContent),
-    ToolCall(ToolCall),
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolCall {
-    pub id: String,
-    pub name: String,
-    /// Must be a JSON object; kept as `Value` like the TS `Record<string, any>`.
-    pub arguments: serde_json::Value,
-    /// Google-specific: opaque signature for reusing thought context.
-    #[serde(
-        rename = "thoughtSignature",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub thought_signature: Option<String>,
-}
-
-/// Token and cost usage for one assistant message.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
-pub struct UsageCost {
-    #[serde(default)]
-    pub input: f64,
-    #[serde(default)]
-    pub output: f64,
-    #[serde(rename = "cacheRead", default)]
-    pub cache_read: f64,
-    #[serde(rename = "cacheWrite", default)]
-    pub cache_write: f64,
-    #[serde(default)]
-    pub total: f64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Usage {
-    #[serde(default)]
-    pub input: u64,
-    #[serde(default)]
-    pub output: u64,
-    #[serde(rename = "cacheRead", default)]
-    pub cache_read: u64,
-    #[serde(rename = "cacheWrite", default)]
-    pub cache_write: u64,
-    #[serde(rename = "totalTokens", default)]
-    pub total_tokens: u64,
-    #[serde(default)]
-    pub cost: UsageCost,
-}
-
-impl Usage {
-    #[must_use]
-    pub const fn zero() -> Self {
-        Usage {
-            input: 0,
-            output: 0,
-            cache_read: 0,
-            cache_write: 0,
-            total_tokens: 0,
-            cost: UsageCost {
-                input: 0.0,
-                output: 0.0,
-                cache_read: 0.0,
-                cache_write: 0.0,
-                total: 0.0,
-            },
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AssistantMessageDiagnostic {
-    #[serde(rename = "type")]
-    pub kind: String,
-    #[serde(default)]
-    pub timestamp: i64,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub error: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<serde_json::Value>,
-}
+pub use phoenix_agent_types::ai::ToolCall;
+pub use phoenix_agent_types::ai::UsageCost;
+pub use phoenix_agent_types::ai::Usage;
+pub use phoenix_agent_types::ai::AssistantMessageDiagnostic;
 
 pub fn assistant_message_diagnostic(
     kind: impl Into<String>,
     error: &anyhow::Error,
     details: Option<serde_json::Value>,
 ) -> AssistantMessageDiagnostic {
+    let details_map = details.and_then(|v| match v {
+        serde_json::Value::Object(m) => Some(m),
+        _ => None,
+    });
     AssistantMessageDiagnostic {
-        kind: kind.into(),
-        timestamp: crate::now_ms(),
-        error: Some(serde_json::Value::String(format!("{error:#}"))),
-        details,
+        type_: kind.into(),
+        timestamp: crate::now_ms().max(0) as u64,
+        error: Some(phoenix_agent_types::ai::DiagnosticErrorInfo {
+            name: None,
+            message: format!("{error:#}"),
+            stack: None,
+            code: None,
+            rest: phoenix_agent_types::JsonMap::new(),
+        }),
+        details: details_map,
     }
 }
 
@@ -234,94 +94,9 @@ pub enum UserPart {
     Image(ImageContent),
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AssistantMessage {
-    pub content: Vec<AssistantContent>,
-    #[serde(default)]
-    pub api: String,
-    #[serde(default)]
-    pub provider: String,
-    #[serde(default)]
-    pub model: String,
-    /// Concrete `chunk.model` when different from the requested model.
-    #[serde(
-        rename = "responseModel",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub response_model: Option<String>,
-    /// Provider-specific response/message identifier when exposed.
-    #[serde(
-        rename = "responseId",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub response_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub diagnostics: Option<Vec<AssistantMessageDiagnostic>>,
-    pub usage: Usage,
-    #[serde(rename = "stopReason")]
-    pub stop_reason: StopReason,
-    /// Provider's raw stop/finish reason when it mapped to "error".
-    #[serde(
-        rename = "stopReasonRaw",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub stop_reason_raw: Option<String>,
-    #[serde(
-        rename = "errorMessage",
-        default,
-        skip_serializing_if = "Option::is_none"
-    )]
-    pub error_message: Option<String>,
-    #[serde(default)]
-    pub timestamp: i64,
-}
-
-impl AssistantMessage {
-    #[must_use]
-    pub fn tool_calls(&self) -> Vec<&ToolCall> {
-        self.content
-            .iter()
-            .filter_map(|c| match c {
-                AssistantContent::ToolCall(tc) => Some(tc),
-                _ => None,
-            })
-            .collect()
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct ToolResultMessage {
-    #[serde(rename = "toolCallId")]
-    pub tool_call_id: String,
-    #[serde(rename = "toolName")]
-    pub tool_name: String,
-    pub content: Vec<ToolResultContent>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub details: Option<serde_json::Value>,
-    #[serde(rename = "isError")]
-    pub is_error: bool,
-    #[serde(default)]
-    pub timestamp: i64,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase")]
-pub enum ToolResultContent {
-    Text(TextContent),
-    Image(ImageContent),
-}
-
-impl ToolResultContent {
-    pub fn text(s: impl Into<String>) -> Self {
-        ToolResultContent::Text(TextContent {
-            text: s.into(),
-            text_signature: None,
-        })
-    }
-}
+pub use phoenix_agent_types::ai::AssistantMessage;
+pub use phoenix_agent_types::ai::ToolResultMessage;
+pub type ToolResultContent = phoenix_agent_types::ai::UserContentBlock;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "camelCase")]
@@ -371,8 +146,8 @@ impl AgentMessage {
     pub fn timestamp(&self) -> i64 {
         match self {
             AgentMessage::Standard(Message::User(m)) => m.timestamp,
-            AgentMessage::Standard(Message::Assistant(m)) => m.timestamp,
-            AgentMessage::Standard(Message::ToolResult(m)) => m.timestamp,
+            AgentMessage::Standard(Message::Assistant(m)) => m.timestamp as i64,
+            AgentMessage::Standard(Message::ToolResult(m)) => m.timestamp as i64,
             // Custom messages carry arbitrary payloads; a missing/absent
             // timestamp property reads as 0.
             AgentMessage::Custom(m) => m
@@ -476,7 +251,9 @@ pub struct AgentToolResult {
 impl AgentToolResult {
     pub fn text(s: impl Into<String>) -> Self {
         AgentToolResult {
-            content: vec![ToolResultContent::text(s)],
+            content: vec![phoenix_agent_types::ai::UserContentBlock::Text(
+                phoenix_agent_types::ai::TextContent::new(s),
+            )],
             details: serde_json::Value::Null,
             terminate: None,
         }
@@ -484,7 +261,9 @@ impl AgentToolResult {
 
     pub fn error(s: impl Into<String>) -> Self {
         AgentToolResult {
-            content: vec![ToolResultContent::text(s)],
+            content: vec![phoenix_agent_types::ai::UserContentBlock::Text(
+                phoenix_agent_types::ai::TextContent::new(s),
+            )],
             details: serde_json::Value::Object(serde_json::Map::new()),
             terminate: None,
         }

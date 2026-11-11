@@ -6,6 +6,7 @@ publish = false
 description = "Provider-agnostic agent loop primitives staged for Phoenix. The message vocabulary it speaks is owned by phoenix-agent-types."
 
 [dependencies]
+phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

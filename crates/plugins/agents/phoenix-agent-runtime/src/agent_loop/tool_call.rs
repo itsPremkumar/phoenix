@@ -59,17 +59,19 @@ async fn prepare_tool_call_inner(
     config: &AgentLoopConfig,
     signal: Option<&AbortSignal>,
 ) -> anyhow::Result<Preparation> {
-    let prepared_tool_call = match tool.prepare_arguments(&tool_call.arguments) {
-        Some(prepared) => ToolCall {
+    let args_val = serde_json::Value::Object(tool_call.arguments.clone());
+    let prepared_tool_call = match tool.prepare_arguments(&args_val) {
+        Some(serde_json::Value::Object(prepared)) => ToolCall {
             arguments: prepared,
             ..tool_call.clone()
         },
-        None => tool_call.clone(),
+        _ => tool_call.clone(),
     };
+    let prepared_args_val = serde_json::Value::Object(prepared_tool_call.arguments.clone());
     let validated_args = crate::validation::validate_tool_arguments(
         tool_call.name.as_str(),
         tool.parameters(),
-        &prepared_tool_call.arguments,
+        &prepared_args_val,
     )
     .map_err(anyhow::Error::msg)?;
 
@@ -125,7 +127,7 @@ pub(crate) async fn execute_prepared_tool_call(
 
     let tool_call_id = prepared.tool_call.id.clone();
     let tool_name = prepared.tool.name().to_string();
-    let args = prepared.tool_call.arguments.clone();
+    let args = serde_json::Value::Object(prepared.tool_call.arguments.clone());
     let sink = Arc::clone(emit);
     let started_at = std::time::Instant::now();
     // Lifecycle heartbeat: quiet until `progress.after_ms`, then one
@@ -408,7 +410,8 @@ pub(crate) fn create_tool_result_message(
             Some(finalized.result.details.clone())
         },
         is_error: finalized.is_error,
-        timestamp: crate::now_ms(),
+        timestamp: crate::now_ms().max(0) as u64,
+        rest: phoenix_agent_types::JsonMap::new(),
     }
 }
 
@@ -477,8 +480,9 @@ mod tests {
             tool_call: ToolCall {
                 id: "call-1".to_string(),
                 name: "never".to_string(),
-                arguments: serde_json::json!({}),
+                arguments: serde_json::Map::new(),
                 thought_signature: None,
+                rest: phoenix_agent_types::JsonMap::new(),
             },
             tool: Arc::new(NeverTool),
             args: serde_json::json!({}),
