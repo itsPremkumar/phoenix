@@ -248,6 +248,28 @@ pub struct WorkspaceDependency {
     pub default_features: Option<bool>,
 }
 
+/// The crates in the tree, whether or not the workspace lists them.
+///
+/// The workspace members are only part of the tree: the experimental zone holds
+/// crates that are path dependencies but not members, and one of them shares
+/// seventy-six type names with the rest of the tree. A gate that only reads the
+/// members is blind to a quarter of the duplication, so the tree is the scope.
+pub fn tree_crates(repo_root: &Path) -> Vec<Member> {
+    let mut crates = Vec::new();
+    for path in crates_in_the_tree(repo_root) {
+        let manifest_path = repo_root.join(&path).join("Cargo.toml");
+        let Ok(manifest) = load_manifest(&manifest_path) else {
+            continue;
+        };
+        crates.push(Member {
+            package: manifest.package.clone(),
+            member_path: path,
+            manifest,
+        });
+    }
+    crates
+}
+
 /// The member manifests of the workspace, read from disk.
 ///
 /// Members whose manifest cannot be parsed are reported as an error: a manifest the
@@ -1008,7 +1030,10 @@ pub fn concern_owners(
                 }
                 if path
                     .components()
-                    .any(|component| component.as_os_str() == "target")
+                    .any(|component| {
+                        let name = component.as_os_str();
+                        name == "target" || name == "vendor"
+                    })
                 {
                     continue;
                 }
@@ -1620,6 +1645,243 @@ pub fn shadow_description_findings(
     }
     found.sort();
     found
+}
+
+// ---------------------------------------------------------------------------
+// G12 — every shared name has a decision
+// ---------------------------------------------------------------------------
+
+/// The manifest that decides what happens to each shared type name.
+pub const VOCABULARY_MANIFEST: &str = "crates/kernel/phoenix-arch-tests/shared-vocabulary.toml";
+
+/// What to do about a name that more than one crate declares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VocabularyDecision {
+    /// The name.
+    pub name: String,
+    /// `same`, `boundary` or `different`.
+    pub decision: String,
+    /// The crate that owns it, for a `same` decision.
+    pub owner: Option<String>,
+    /// The concern it belongs to, for a `same` decision.
+    pub concern: Option<String>,
+    /// The crates that declare it.
+    pub crates: Vec<String>,
+}
+
+/// A shared name nobody decided about, or a decision the tree does not keep.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct VocabularyViolation {
+    /// The name.
+    pub name: String,
+    /// What is wrong with it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for VocabularyViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the shared name `{}` is not decided correctly: {}",
+            self.name, self.reason
+        )
+    }
+}
+
+/// Read the decisions.
+pub fn vocabulary_decisions(manifest_path: &Path) -> Result<Vec<VocabularyDecision>, GateError> {
+    #[derive(Deserialize)]
+    struct Raw {
+        #[serde(default)]
+        names: Vec<RawName>,
+    }
+    #[derive(Deserialize)]
+    struct RawName {
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        decision: String,
+        #[serde(default)]
+        owner: Option<String>,
+        #[serde(default)]
+        concern: Option<String>,
+        #[serde(default)]
+        crates: Vec<String>,
+    }
+    let contents = std::fs::read_to_string(manifest_path).map_err(|error| {
+        GateError::Io(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    let raw: Raw = toml::from_str(&contents).map_err(|error| {
+        GateError::Parse(
+            manifest_path.display().to_string(),
+            error.to_string(),
+        )
+    })?;
+    Ok(raw
+        .names
+        .into_iter()
+        .map(|entry| VocabularyDecision {
+            name: entry.name,
+            decision: entry.decision,
+            owner: entry.owner,
+            concern: entry.concern,
+            crates: entry.crates,
+        })
+        .collect())
+}
+
+/// The crates that *declare* each public type name.
+///
+/// A crate that says `pub type Usage = phoenix_core::Usage;` is using the type,
+/// not declaring a second one, so only the real declarations count here.
+pub fn declared_type_names(repo_root: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    let pattern = Regex::new(
+        r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:struct|enum|trait|union)\s+([A-Z][A-Za-z0-9_]*)",
+    )
+    .expect("the type pattern compiles");
+    let mut declared: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for member in tree_crates(repo_root) {
+        let member_root = repo_root.join(&member.member_path);
+        for entry in walkdir::WalkDir::new(&member_root)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+                continue;
+            }
+            if path.components().any(|component| {
+                let name = component.as_os_str();
+                name == "target" || name == "vendor"
+            }) {
+                continue;
+            }
+            let Ok(contents) = std::fs::read_to_string(path) else {
+                continue;
+            };
+            for found in pattern.captures_iter(&contents) {
+                let Some(name) = found.get(1).map(|value| value.as_str().to_string()) else {
+                    continue;
+                };
+                declared
+                    .entry(name)
+                    .or_default()
+                    .insert(member.package.clone());
+            }
+        }
+    }
+    declared
+}
+
+/// The recorded G12 baseline: the shared names that break their decision today.
+///
+/// The decision table says what *should* be true; the baseline says what is
+/// still true. A name that starts breaking its decision fails the gate, and a
+/// collapse lowers the baseline.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VocabularyBaseline {
+    /// The names that break their decision.
+    #[serde(default)]
+    pub names: BTreeSet<String>,
+}
+
+/// The G12 violations: a shared name with no decision, or a decision the tree breaks.
+///
+/// A `same` decision is a promise that only the owner declares the name: every
+/// other crate uses it. That is what makes the collapse checkable — a second
+/// declaration is a second copy, and the gate says so.
+pub fn vocabulary_findings(
+    repo_root: &Path,
+    decisions: &[VocabularyDecision],
+) -> Vec<VocabularyViolation> {
+    let declared = declared_type_names(repo_root);
+    let mut found = Vec::new();
+
+    let decided = decisions
+        .iter()
+        .map(|decision| decision.name.as_str())
+        .collect::<std::collections::BTreeSet<_>>();
+
+    for (name, crates) in &declared {
+        if crates.len() < 2 {
+            continue;
+        }
+        if !decided.contains(name.as_str()) {
+            found.push(VocabularyViolation {
+                name: name.clone(),
+                reason: "it is declared by more than one crate and nobody decided about it"
+                    .to_string(),
+            });
+        }
+    }
+
+    for decision in decisions {
+        let Some(crates) = declared.get(&decision.name) else {
+            continue;
+        };
+        if crates.len() < 2 {
+            continue;
+        }
+        match decision.decision.as_str() {
+            "same" => {
+                let Some(owner) = decision.owner.as_deref() else {
+                    found.push(VocabularyViolation {
+                        name: decision.name.clone(),
+                        reason: "it is decided `same` but names no owner".to_string(),
+                    });
+                    continue;
+                };
+                // The crates that agreed to share it are the ones the promise is
+                // about: the owner declares it, and the others use it. A crate
+                // that declares a name of its own is a different concept and
+                // belongs in a `different` decision.
+                let others = decision
+                    .crates
+                    .iter()
+                    .filter(|crate_name| crate_name.as_str() != owner)
+                    .filter(|crate_name| crates.contains(crate_name.as_str()))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                if !others.is_empty() {
+                    found.push(VocabularyViolation {
+                        name: decision.name.clone(),
+                        reason: format!(
+                            "it is owned by `{owner}` but {} still declare{} it",
+                            others.join(", "),
+                            if others.len() == 1 { "s" } else { "" }
+                        ),
+                    });
+                }
+            }
+            "boundary" | "different" => {}
+            other => found.push(VocabularyViolation {
+                name: decision.name.clone(),
+                reason: format!("its decision `{other}` is not one of the known decisions"),
+            }),
+        }
+    }
+
+    found.sort();
+    found
+}
+
+/// The G12 violations the baseline does not record.
+///
+/// The ratchet shape: a name that starts breaking its decision fails, and a
+/// collapse lowers the baseline. A name that stops breaking it is always
+/// allowed.
+pub fn vocabulary_new_findings(
+    baseline: &VocabularyBaseline,
+    current: &[VocabularyViolation],
+) -> Vec<VocabularyViolation> {
+    current
+        .iter()
+        .filter(|finding| !baseline.names.contains(&finding.name))
+        .cloned()
+        .collect()
 }
 
 #[cfg(test)]

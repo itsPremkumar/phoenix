@@ -11,11 +11,17 @@
       "phoenix-agent-types": [
         "src/ai/mod.rs"
       ],
+      "phoenix-brain-agent": [
+        "src/provider/types.rs"
+      ],
       "phoenix-provider-types": [
         "src/formats/google.rs"
       ]
     },
     "browser control": {
+      "phoenix-brain-agent": [
+        "src/shim/config/types.rs"
+      ],
       "phoenix-browser": [
         "src/browser.rs",
         "src/lib.rs"

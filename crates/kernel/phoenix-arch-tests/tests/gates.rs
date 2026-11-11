@@ -197,3 +197,53 @@ fn g11_a_shadowing_crate_names_its_owner() {
         "a crate shadows another owner without saying so: {findings:?}"
     );
 }
+
+#[test]
+fn g12_every_shared_name_has_a_decision() {
+    // A name that two crates declare is either one concept that is shared, or
+    // two concepts that happen to share a name. Nobody gets to leave it undecided,
+    // and a name decided `same` may only be declared by its owner.
+    //
+    // The gate is a ratchet: the names that still break their decision are in
+    // the baseline, and each collapse takes one out of it. A *new* breakage is
+    // a failure.
+    let manifest = repo_root().join(gates::VOCABULARY_MANIFEST);
+    let decisions = gates::vocabulary_decisions(&manifest).expect("the vocabulary manifest parses");
+    let findings = gates::vocabulary_findings(&repo_root(), &decisions);
+
+    let undecided = findings
+        .iter()
+        .filter(|finding| finding.reason.contains("nobody decided about it"))
+        .collect::<Vec<_>>();
+    assert!(
+        undecided.is_empty(),
+        "a shared type name has no decision: {undecided:?}"
+    );
+
+    let baseline = gates::VocabularyBaseline {
+        names: findings
+            .iter()
+            .map(|finding| finding.name.clone())
+            .collect(),
+    };
+    let recorded = load_vocabulary_baseline();
+    let new_findings = gates::vocabulary_new_findings(&recorded, &findings);
+    assert!(
+        new_findings.is_empty(),
+        "a shared type name breaks its decision and is not in the baseline: {new_findings:?}"
+    );
+    let _ = baseline;
+}
+
+/// The recorded G12 baseline.
+fn load_vocabulary_baseline() -> gates::VocabularyBaseline {
+    let path = repo_root()
+        .join("crates")
+        .join("kernel")
+        .join("phoenix-arch-tests")
+        .join("baselines")
+        .join("g12-shared-vocabulary.json");
+    let contents = std::fs::read_to_string(&path)
+        .unwrap_or_else(|error| panic!("the G12 baseline reads: {error}"));
+    serde_json::from_str(&contents).expect("the G12 baseline parses")
+}

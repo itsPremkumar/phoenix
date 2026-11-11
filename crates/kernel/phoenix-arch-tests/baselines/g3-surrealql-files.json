@@ -113,6 +113,9 @@
       "src/storage/mod.rs",
       "src/storage/surrealdb.rs"
     ],
+    "phoenix-brain-agent": [
+      "src/tools/http.rs"
+    ],
     "phoenix-channels": [
       "src/discord_slack.rs",
       "src/manager.rs"
@@ -157,6 +160,9 @@
     ],
     "phoenix-config": [
       "src/lib.rs"
+    ],
+    "phoenix-durable-storage": [
+      "src/backend.rs"
     ],
     "phoenix-evals": [
       "src/plugin.rs",

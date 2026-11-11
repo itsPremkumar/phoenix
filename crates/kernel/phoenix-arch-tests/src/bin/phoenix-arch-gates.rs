@@ -108,7 +108,7 @@ fn update_baselines(
         engine_deps.len()
     );
 
-    let files = gates::surreal_files(root, members);
+    let files = gates::surreal_files(root, &gates::tree_crates(root));
     let total: usize = files.values().map(BTreeSet::len).sum();
     let baseline = SurrealFilesBaseline { files };
     if !write_baseline(&baselines.join("g3-surrealql-files.json"), &baseline) {
@@ -141,7 +141,7 @@ fn update_baselines(
     }
     println!("  G6: {count} compat shims");
 
-    let owners = gates::concern_owners(root, members);
+    let owners = gates::concern_owners(root, &gates::tree_crates(root));
     let baseline = ConcernBaseline { owners };
     if !write_baseline(&baselines.join("g7-concern-owners.json"), &baseline) {
         return ExitCode::from(2);
@@ -164,6 +164,24 @@ fn update_baselines(
         return ExitCode::from(2);
     }
     println!("  G8: {} crate(s) have no consumer", unreachable.len());
+
+    // The shared names that still break their decision. Each collapse lowers this.
+    let vocabulary = root.join(gates::VOCABULARY_MANIFEST);
+    let Ok(decisions) = gates::vocabulary_decisions(&vocabulary) else {
+        eprintln!("could not read the shared-vocabulary manifest");
+        return ExitCode::from(2);
+    };
+    let current = gates::vocabulary_findings(root, &decisions);
+    let baseline = gates::VocabularyBaseline {
+        names: current.iter().map(|finding| finding.name.clone()).collect(),
+    };
+    if !write_baseline(&baselines.join("g12-shared-vocabulary.json"), &baseline) {
+        return ExitCode::from(2);
+    }
+    println!(
+        "  G12: {} shared name(s) still break their decision",
+        baseline.names.len()
+    );
 
     // The crate index is generated from the manifest, so it cannot go stale the
     // way a hand-written index does.
@@ -243,7 +261,7 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
-    let files = gates::surreal_files(root, members);
+    let files = gates::surreal_files(root, &gates::tree_crates(root));
     let Ok(baseline) =
         load_baseline::<SurrealFilesBaseline>(&baselines.join("g3-surrealql-files.json"), "G3")
     else {
@@ -284,7 +302,7 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
-    let owners = gates::concern_owners(root, members);
+    let owners = gates::concern_owners(root, &gates::tree_crates(root));
     let Ok(baseline) =
         load_baseline::<ConcernBaseline>(&baselines.join("g7-concern-owners.json"), "G7")
     else {
@@ -336,6 +354,25 @@ fn check_baselines(
             eprintln!("could not read the owners manifest: {error}");
             return ExitCode::from(2);
         }
+    }
+
+    // Every shared type name has a decision, and a `same` decision means only
+    // the owner declares it. The baseline records the names that still break
+    // theirs, so a collapse lowers it and a new copy fails.
+    let vocabulary = root.join(gates::VOCABULARY_MANIFEST);
+    let Ok(decisions) = gates::vocabulary_decisions(&vocabulary) else {
+        eprintln!("could not read the shared-vocabulary manifest");
+        return ExitCode::from(2);
+    };
+    let current = gates::vocabulary_findings(root, &decisions);
+    let Ok(baseline) = load_baseline::<gates::VocabularyBaseline>(
+        &baselines.join("g12-shared-vocabulary.json"),
+        "G12",
+    ) else {
+        return ExitCode::from(2);
+    };
+    for finding in gates::vocabulary_new_findings(&baseline, &current) {
+        violations.push(finding.to_string());
     }
 
     if violations.is_empty() {
