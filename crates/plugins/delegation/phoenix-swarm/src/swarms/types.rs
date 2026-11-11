@@ -397,6 +397,8 @@ impl SwarmType {
 /// Approximate token count (chars/4). Exact provider tokenizers are unavailable in
 /// the library layer; the 4:1 ratio is the documented swarms-side approximation and
 /// is only used for context-window bookkeeping, never billing.
+///
+/// Delegates to the workspace-canonical [`phoenix_agent_types::usage::estimate_tokens_ceil`].
 pub fn estimate_tokens(text: &str) -> u64 {
-    (text.chars().count() as u64).div_ceil(4)
+    phoenix_agent_types::usage::estimate_tokens_ceil(text)
 }

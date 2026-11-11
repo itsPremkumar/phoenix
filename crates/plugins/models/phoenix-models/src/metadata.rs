@@ -239,9 +239,10 @@ pub fn lookup_by_name(upstream: &str) -> Option<(String, ModelMetadata)> {
 /// Estimate a token count from a character count.
 ///
 /// The ratio is the one the reference uses. It is an estimate, and it is used only to decide
-/// when to compact — never to bill.
+/// when to compact — never to bill. Delegates to the workspace-canonical
+/// [`phoenix_agent_types::usage::estimate_tokens_from_chars`].
 pub fn estimate_tokens(chars: usize) -> usize {
-    chars / 4
+    phoenix_agent_types::usage::estimate_tokens_from_chars(chars)
 }
 
 /// Estimate a character count from a token count.

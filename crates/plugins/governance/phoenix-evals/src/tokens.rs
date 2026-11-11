@@ -133,9 +133,12 @@ pub fn check(runs: &[TokenUsage]) -> TokenReport {
 /// Estimate a token count from a character count.
 ///
 /// The ratio is the one the reference uses: four characters to a token. It is an estimate,
-/// and it is recorded as one.
+/// and it is recorded as one. Delegates to the workspace-canonical
+/// [`phoenix_agent_types::usage::estimate_tokens_from_chars`].
 pub fn estimate_tokens(chars: usize) -> TokenAccount {
-    TokenAccount::estimated((chars / 4) as u64)
+    TokenAccount::estimated(
+        phoenix_agent_types::usage::estimate_tokens_from_chars(chars) as u64,
+    )
 }
 
 #[cfg(test)]

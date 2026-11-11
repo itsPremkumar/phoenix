@@ -97,6 +97,27 @@ pub fn estimate_tokens(message: &Value) -> u64 {
     chars.div_ceil(4)
 }
 
+/// The chars-per-token ratio of the workspace estimate: four characters ≈ one
+/// token. Provider tokenizers are unavailable in the library layer; the ratio
+/// is only for bookkeeping, never billing.
+pub const CHARS_PER_TOKEN: u64 = 4;
+
+/// The chars/4 heuristic on raw text, rounded **up** — the workspace-canonical
+/// text estimator. `phoenix-swarm`'s swarms-side approximation and the faux
+/// provider's token meter delegate here.
+#[must_use]
+pub fn estimate_tokens_ceil(text: &str) -> u64 {
+    (text.chars().count() as u64).div_ceil(CHARS_PER_TOKEN)
+}
+
+/// The chars/4 heuristic on an already-counted character total, rounded
+/// **down** — the workspace-canonical chars estimator. `phoenix-models`' and
+/// `phoenix-evals`' char-count estimates delegate here.
+#[must_use]
+pub fn estimate_tokens_from_chars(chars: usize) -> usize {
+    chars / CHARS_PER_TOKEN as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

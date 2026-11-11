@@ -269,14 +269,9 @@ impl FauxProviderRegistration {
 }
 
 fn estimate_tokens(text: &str) -> u64 {
-    // The faux token estimate is f64 math by design (chars/4, rounded up); ceil() makes it integral and non-negative.
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    let tokens = (text.chars().count() as f64 / 4.0).ceil() as u64;
-    tokens
+    // Same math the faux provider always used (chars/4, rounded up), now via the
+    // canonical integer `div_ceil` instead of f64 `ceil()`.
+    phoenix_agent_types::usage::estimate_tokens_ceil(text)
 }
 
 #[must_use]
