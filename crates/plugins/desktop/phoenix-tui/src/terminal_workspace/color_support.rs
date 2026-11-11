@@ -270,32 +270,9 @@ fn color_distance(r1: u8, g1: u8, b1: u8, r2: u8, g2: u8, b2: u8) -> u32 {
     (2 * dr * dr + 4 * dg * dg + 3 * db * db) as u32
 }
 
+#[inline]
 pub fn indexed_to_rgb(idx: u8) -> (u8, u8, u8) {
-    if idx >= 232 {
-        let v = gray_index_to_value(idx - 232);
-        (v, v, v)
-    } else if idx >= 16 {
-        cube_index_to_rgb((idx - 16) as u16)
-    } else {
-        match idx {
-            0 => (0, 0, 0),
-            1 => (128, 0, 0),
-            2 => (0, 128, 0),
-            3 => (128, 128, 0),
-            4 => (0, 0, 128),
-            5 => (128, 0, 128),
-            6 => (0, 128, 128),
-            7 => (192, 192, 192),
-            8 => (128, 128, 128),
-            9 => (255, 0, 0),
-            10 => (0, 255, 0),
-            11 => (255, 255, 0),
-            12 => (0, 0, 255),
-            13 => (255, 0, 255),
-            14 => (0, 255, 255),
-            _ => (255, 255, 255),
-        }
-    }
+    crate::style::color::indexed_to_rgb(idx)
 }
 
 #[cfg(test)]

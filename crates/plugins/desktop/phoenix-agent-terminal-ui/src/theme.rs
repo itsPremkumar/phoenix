@@ -378,27 +378,14 @@ fn luminance(rgb: (u16, u16, u16)) -> f64 {
     0.299 * f64::from(rgb.0) + 0.587 * f64::from(rgb.1) + 0.114 * f64::from(rgb.2)
 }
 
-/// The xterm-256 palette slot's RGB: the 6x6x6 cube and the gray ramp;
-/// base ANSI slots (0-15) are terminal-defined.
+/// The xterm-256 palette slot's RGB: delegates to canonical `phoenix_tui::style::color::indexed_to_rgb`
+/// for the 6x6x6 cube and the gray ramp; base ANSI slots (0-15) are terminal-defined.
 fn indexed_to_rgb(index: u8) -> Option<(u16, u16, u16)> {
-    const CUBE_VALUES: [u16; 6] = [0, 95, 135, 175, 215, 255];
-    match index {
-        16..=231 => {
-            let slot = u16::from(index) - 16;
-            let (red, rest) = (slot / 36, slot % 36);
-            let (green, blue) = (rest / 6, rest % 6);
-            Some((
-                CUBE_VALUES[red as usize],
-                CUBE_VALUES[green as usize],
-                CUBE_VALUES[blue as usize],
-            ))
-        }
-        232..=255 => {
-            let gray = u16::from(index) * 10 - 2312;
-            Some((gray, gray, gray))
-        }
-        _ => None,
+    if index < 16 {
+        return None;
     }
+    let (r, g, b) = phoenix_tui::style::color::indexed_to_rgb(index);
+    Some((u16::from(r), u16::from(g), u16::from(b)))
 }
 
 /// The luminance of what actually renders: a 256-color terminal paints the
