@@ -1,6 +1,9 @@
 //! Mistral Conversations conversion: tools, chat messages, tool-result text,
 //! chat payload assembly, and tool-call-id derivation/normalization.
 
+#[allow(unused_imports)]
+pub use phoenix_provider_types::formats::openai as contract;
+
 use std::cell::RefCell;
 use std::collections::HashMap;
 

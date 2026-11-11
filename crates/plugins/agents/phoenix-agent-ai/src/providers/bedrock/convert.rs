@@ -1,6 +1,9 @@
 //! Bedrock Converse request conversion: messages, system prompt, tool config, and model-capability
 //! classification.
 
+#[allow(unused_imports)]
+pub use phoenix_provider_types::formats::anthropic as contract;
+
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
 

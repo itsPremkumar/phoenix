@@ -1,5 +1,8 @@
 //! `OpenAI` Completions conversion: reasoning-details signatures, messages, and tools.
 
+#[allow(unused_imports)]
+pub use phoenix_provider_types::formats::openai as contract;
+
 use serde_json::{json, Map, Value};
 
 use crate::models::{calculate_cost, CostOverrides};

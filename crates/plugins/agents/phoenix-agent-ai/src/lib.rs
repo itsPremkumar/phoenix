@@ -22,6 +22,7 @@ mod stream;
 mod prime_inference_differential_test;
 
 pub use event_stream::{AssistantMessageEventExt, AssistantMessageEventStream};
+pub use phoenix_provider_types::formats;
 pub use providers::faux;
 
 /// Codex WebSocket session debugging and cleanup surface (TS
