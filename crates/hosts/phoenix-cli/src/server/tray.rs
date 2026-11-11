@@ -17,6 +17,10 @@
 //! runtime state on each launch so it can never drift from the binary, and started
 //! hidden. Registration for login is a per-user `Run` key, which is what
 //! `phoenix service install` does for the server itself.
+//!
+//! The icon is the project's own logo (`assets/phoenix.ico`), embedded the same way
+//! and written next to the host on each launch. The notification area shows the same
+//! mark the product's own surfaces use, rather than a drawing of it.
 
 use anyhow::{Context, Result};
 use std::path::PathBuf;
