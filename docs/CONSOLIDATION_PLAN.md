@@ -110,11 +110,18 @@ work. So Phase 1 does what the measurement supports:
    covers them all, so a new unwired crate fails the gate until someone says why
    it is acceptable. The knowledge is kept; the hole is named.
 
-**Gate:** G6 drops from 49 to 0, G8's declared list is complete, the workspace
-builds, and the harness is unchanged at 69 probes, 0 failed.
+**Gate:** G6 is at 0, the workspace builds, the harness is unchanged at 69
+probes, 0 failed, and the agent still answers.
 
 **Risk:** low. Every deletion is a re-export or an uncompiled file, and each one
 is checked against the tree before it goes.
+
+**Done.** All 49 shims are gone and `crates/compat/` is empty. The 21 that still
+had consumers were flipped onto the crate that owns the code — the dependency,
+the import paths and the feature flags — with every canonical module verified
+public first. The workspace went from 178 members to 123, the crates touching
+Surreal outside the store from 367 to 275, and the crates pulling in the storage
+engine from 37 to 32.
 
 ## Phase 2 — One provider stack
 
@@ -245,15 +252,38 @@ already has one live bug class (the owner split) behind it.
 | Phase | Removes | Risk | Why here |
 | --- | --- | --- | --- |
 | 0 instrument | — | none | every later phase is checked by something |
-| 1 dead names | 50 crates, 11.9 MB | low | deletes what nothing loads; shrinks every later review |
-| 2 provider stack | ~2.27 MB | medium | the largest real duplication, and none of it is live |
-| 3 terminal UI | ~5.7 MB | medium-high | after phase 1 has removed the competing stack's bulk |
+| 1 dead names | 49 shims, 225 uncompiled files | low | deletes what nothing loads; shrinks every later review |
+| 2 provider stack | ~90 KB of conversion | medium | the canonical formats already exist in the contract crate |
+| 3 terminal UI | ~5.7 MB | medium-high | a second complete UI with its own theme system |
 | 4 browser / web | ~0.5 MB | low-medium | self-contained inside two crates |
 | 5 agent vocabulary | wide | medium | mechanical, but crosses crate boundaries |
 | 6 retrieval vocabulary | small | medium | the layer the agent's own memory runs on |
 
-Phases 1 and 2 are independent and can run in parallel on different worktrees.
-Phases 3–6 each touch one concern and should be sequential.
+### What each phase is worth, measured
+
+The audit changed two of the estimates. The provider stack is **not** 2.27 MB of
+duplication: of `phoenix-agent-ai`'s 56 provider files only the four
+`convert.rs` files duplicate the contract crate's formats. The rest — the
+streams, the OAuth flows, the Bedrock and Codex transports, the Faux provider —
+is unique work that happens to live in the same directory. And the terminal UI
+is the phase that carries the risk: it is the only one with a visible surface.
+
+### Who does what
+
+The five work items in `docs/AGENT_PROMPTS.md` already partition the crates
+this plan touches, so the phases map onto them:
+
+| Phase | Owner | Crates |
+| --- | --- | --- |
+| 2 provider stack | the provider and model layer | `phoenix-provider-types`, `phoenix-models`, `phoenix-agent-ai` |
+| 3 terminal UI | the terminal-UI crate | `phoenix-tui` and `phoenix-agent-terminal-ui` |
+| 4 browser / web | the live web family | `phoenix-web`, `phoenix-browser` |
+| 5 agent vocabulary | the agent's tool families | `phoenix-agent`, `phoenix-agent-types`, `phoenix-agent-runtime` |
+| 6 retrieval vocabulary | the memory and storage layer | `phoenix-memory`, `phoenix-graph-engine`, `phoenix-models` |
+
+The operator's work — the instrumentation, the safe deletions and the map — is
+done. The gates are the handoff: each agent's phase lowers a baseline, and the
+gate fails if a concern gains an owner.
 
 ## What each phase leaves behind
 
