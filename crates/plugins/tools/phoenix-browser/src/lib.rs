@@ -64,7 +64,7 @@ pub use setup::{
 pub const DEFAULT_DEBUG_PORT: u16 = 9222;
 
 /// The largest a screenshot may be, in bytes.
-pub const MAX_SCREENSHOT_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
 
 /// How long a command may take.
 pub const DEFAULT_COMMAND_TIMEOUT_MS: u64 = 30_000;

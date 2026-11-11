@@ -104,7 +104,7 @@ pub fn action_for(name: &str) -> Option<Action> {
 /// The largest page text a tool result carries. The rest is cut; the page remains readable
 /// because the cut is on a character boundary.
 pub const MAX_PAGE_BYTES: usize = 128 * 1024;
-const MAX_SCREENSHOT_BYTES: usize = 32 * 1024 * 1024;
+pub use crate::MAX_SCREENSHOT_BYTES;
 const MAX_FRAME_BYTES: u64 = 64 * 1024 * 1024;
 const WS_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
 
