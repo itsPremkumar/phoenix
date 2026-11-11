@@ -39,6 +39,7 @@ pub use phoenix_agent_types::ai::ImageContent;
 pub type AssistantContent = phoenix_agent_types::ai::AssistantContentBlock;
 
 pub use phoenix_agent_types::ai::ToolCall;
+pub use phoenix_agent_types::ai::ProviderResponse;
 pub use phoenix_agent_types::ai::UsageCost;
 pub use phoenix_agent_types::ai::Usage;
 pub use phoenix_agent_types::ai::AssistantMessageDiagnostic;
