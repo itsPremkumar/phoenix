@@ -7742,6 +7742,7 @@ dependencies = [
  "ignore",
  "notify",
  "phoenix-agent-types",
+ "phoenix-tui",
  "proptest",
  "ratatui",
  "regex",
