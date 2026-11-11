@@ -94,6 +94,9 @@ qrcode = "0.14"
 # WhatsApp wire protocol
 wacore-binary = { version = "0.7.0", default-features = false, features = ["serde"] }
 
+# Phoenix tools & analysis
+phoenix-command-analysis = { path = "../../plugins/tools/phoenix-command-analysis" }
+
 # Phoenix shared storage engine: the SurrealDB backend that replaces the
 # upstream SQLite `db` module (see src/shim/db.rs).
 phoenix-storage-surrealdb = { path = "../../platform/storage/phoenix-storage-surrealdb" }
