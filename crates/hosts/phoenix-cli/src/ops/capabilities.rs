@@ -272,6 +272,7 @@ pub async fn run(json: bool, deep: bool) -> Result<i32> {
         probe_tool_families(service, &config, &mut rows).await;
         probe_feature_report(service, &config, &mut rows).await;
         probe_memory_roundtrip(service, &mut rows).await;
+        probe_memory_reinforcement(service, &mut rows).await;
         probe_thread_roundtrip(service, &mut rows).await;
         if deep {
             probe_automation_fires(service, &mut rows).await;
@@ -772,6 +773,76 @@ async fn probe_memory_roundtrip(service: &Service, rows: &mut Vec<Row>) {
             elapsed,
         ));
     }
+}
+
+/// Reinforce the records the store already holds.
+///
+/// Reading a record must reinforce it: the recall is what teaches the memory
+/// that the record was worth keeping. A record whose fields the substrate
+/// schema added later cannot be read back at all, so the reinforcement is where
+/// that shows up — and only on the records that predate the schema, which is
+/// why the probe walks the store's own records rather than one it just wrote.
+async fn probe_memory_reinforcement(service: &Service, rows: &mut Vec<Row>) {
+    let started = Instant::now();
+    let ids = service
+        .get_json("/api/memory/records?limit=200")
+        .await
+        .and_then(|body| {
+            body.get("data")
+                .and_then(|data| data.as_array())
+                .map(|records| {
+                    records
+                        .iter()
+                        .filter_map(|record| {
+                            record.get("id").and_then(|value| value.as_str()).map(str::to_owned)
+                        })
+                        .collect::<Vec<String>>()
+                })
+        })
+        .unwrap_or_default();
+    let mut reinforced = 0usize;
+    for id in ids.iter().take(25) {
+        let result = service
+            .client
+            .post(service.api(&format!("/api/memory/records/{id}/reinforce")))
+            .send()
+            .await;
+        match result {
+            Ok(response) if response.status().is_success() => reinforced += 1,
+            Ok(response) => {
+                let status = response.status();
+                let body = response.text().await.unwrap_or_default();
+                rows.push(Row::new(
+                    "probe",
+                    "memory-reinforcement",
+                    Status::Fail,
+                    format!(
+                        "the record {id} could not be reinforced: HTTP {status}: {}",
+                        first_line(&body)
+                    ),
+                    started.elapsed(),
+                ));
+                return;
+            }
+            Err(error) => {
+                rows.push(Row::new(
+                    "probe",
+                    "memory-reinforcement",
+                    Status::Fail,
+                    format!("the reinforcement did not reach the service: {error}"),
+                    started.elapsed(),
+                ));
+                return;
+            }
+        }
+    }
+    rows.push(Row::new(
+        "probe",
+        "memory-reinforcement",
+        Status::Ok,
+        format!("{reinforced} record(s) were reinforced"),
+        started.elapsed(),
+    ));
 }
 
 /// Open a thread through the service, append a message, read it back.

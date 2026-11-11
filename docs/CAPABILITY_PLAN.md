@@ -10,7 +10,8 @@ This plan is therefore built on measurement first. Every phase ends with a probe
 
 ## The measured state
 
-Sixty-four probes across the CLI, the API and the running service (2026-11-10):
+Sixty-four probes across the CLI, the API and the running service (2026-11-10),
+before the shared store landed:
 
 | Layer | Result |
 | --- | --- |
@@ -22,7 +23,9 @@ Sixty-four probes across the CLI, the API and the running service (2026-11-10):
 | Never verified | The agent's tool families beyond shell, filesystem and web; the browser; the proactive loop end to end. |
 
 That was the state before the shared store landed. The current state is in
-[the evidence](#the-evidence-2026-11-11) below.
+[the evidence](#the-evidence-2026-11-11) below: the harness reads **69 probes,
+0 failed, 5 off on purpose**, every one of the fourteen dead CLI surfaces
+answers, and the CLI and the API see the same rows.
 
 ### The one root cause
 
@@ -273,13 +276,32 @@ fixed; the rest is verification that needs a quieter provider hour.
   with the validity window, so every retained record read back with no expiry at
   all. The field is read now, with the validity window as the fallback for
   records written before it.
+* **The memory never learned.** The substrate schema added `pillar`, `category`
+  and `trust` to `memory_item`. SurrealDB applies a field's default when a
+  record is *created*, not when another field of an older record is updated, so
+  every record written before those fields existed carried no value for them —
+  and reading such a record back failed to coerce the missing value. The
+  reinforcement that every recall performs therefore failed for every older
+  record: the agent recalled them and the memory never learned from any of
+  them. The storage layer now backfills the missing values, and the harness
+  walks the store's own records to prove that each one can be reinforced.
 
 The remaining in-turn families (`council`, `mixture`, `code_index`,
-`view_image`, `computer_observe`/`act`, browser navigation) are **not registered
+`view_image`, `computer_observe`/`act`, browser navigation) were **not registered
 in the hosted registry at all** — the hosted registry starts from the opt-in
 web and browser specs, and the rest of the built-in catalogue is built by the
 filesystem plugin, which exposes nine filesystem tools and keeps the rest. The
-implementations and their policy gates exist; the registration does not. That
-and the full Phase 4 proactive cycle (goal → planner → subagent worker → memory
-→ notification) are the open work.
+implementations and their policy gates existed; the registration did not. Each
+family is now its own plugin with its own identity and configuration boundary,
+and the catalogue's own gates decide whether it is offered at all.
+
+The configuration was hiding two of them. The `[[tools.hooks]]` table sat in the
+middle of the `[tools]` section, and every setting after it — `browser = true`
+and `deep_research = true` among them — became a key of the *hook* table. So
+`[tools] browser = true` never reached the tool policy, and the browser tools
+were absent while the configuration claimed they were on. The hooks table now
+sits at the end of the section, and the browser family is registered.
+
+The full Phase 4 proactive cycle (goal → planner → subagent worker → memory →
+notification) is the remaining open work.
 

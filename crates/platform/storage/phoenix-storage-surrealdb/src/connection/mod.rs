@@ -314,7 +314,27 @@ impl SurrealEngine {
             self.repair_owner_scope().await?;
             self.mark_owner_scope_repaired().await?;
         }
+        self.repair_memory_defaults().await?;
         Ok(())
+    }
+
+    /// Give the memory records the fields the substrate schema added.
+    ///
+    /// The substrate schema added `pillar`, `category` and `trust` to
+    /// `memory_item`. SurrealDB applies a field's default when a record is
+    /// *created*, not when another field of an older record is updated, so a
+    /// record written before those fields existed carries no value for them —
+    /// and reading it back fails to coerce the missing value. The reinforcement
+    /// every recall performs therefore failed for every older record, and the
+    /// memory never learned from them.
+    async fn repair_memory_defaults(&self) -> SurrealResult<()> {
+        self.execute_with(
+            "UPDATE memory_item SET pillar = pillar ?? 'experiential', \
+             category = category ?? 'knowledge', trust = trust ?? 0.5 \
+             WHERE pillar IS NONE OR category IS NONE OR trust IS NONE;",
+            vec![],
+        )
+        .await
     }
 
     /// Fold the ad-hoc `local` owner label into the canonical local operator scope.
