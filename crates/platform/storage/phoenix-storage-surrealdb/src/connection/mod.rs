@@ -306,9 +306,14 @@ impl SurrealEngine {
                     SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
                 })?;
         }
-        // The repair runs after the schema: the tables it works on are the ones
-        // the schema declares, and a table that does not exist cannot hold a row.
-        self.migrate_local_owner_scope().await?;
+        // The owner-scope repair runs once per datastore, not once per open: it
+        // touches every owner-scoped table, and a datastore that has been repaired
+        // does not become unrepaired by being closed. The marker records that it
+        // ran, so a repaired datastore pays for it once.
+        if !self.owner_scope_is_repaired().await? {
+            self.repair_owner_scope().await?;
+            self.mark_owner_scope_repaired().await?;
+        }
         Ok(())
     }
 
@@ -325,30 +330,39 @@ impl SurrealEngine {
     /// The statement is idempotent and runs on every open: once the rows have moved,
     /// it matches nothing. Only rows under the legacy label are touched — a row
     /// owned by a real principal keeps its owner.
-    async fn migrate_local_owner_scope(&self) -> SurrealResult<()> {
+    /// Fold the ad-hoc `local` owner label into the canonical local operator scope.
+    ///
+    /// The server composition and the operator's own commands used to bind the
+    /// store with the literal `local`, while the API resolved the local,
+    /// authentication-disabled operator to [`crate::LOCAL_OWNER_SCOPE`]. Two
+    /// labels for one operator means two disjoint sets of rows: a thread the
+    /// automation created was invisible to `/api/threads`, and the API's threads
+    /// were invisible to `phoenix threads list`. The repair rewrites every
+    /// owner-scoped table, so the records written under either label end up under
+    /// one.
+    ///
+    /// The statement is idempotent: once the rows have moved, it matches nothing.
+    /// Only rows under the legacy label are touched — a row owned by a real
+    /// principal keeps its owner.
+    pub async fn repair_owner_scope(&self) -> SurrealResult<()> {
         const LEGACY_LABEL: &str = "local";
-
-        let info: surrealdb::types::Value = self
-            .db
-            .query("INFO FOR DB;")
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
-            .check()
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
-            .take(0)
-            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
 
         // The tables that exist right now. `INFO FOR DB` reports a table's name and
         // its `DEFINE TABLE` statement, not its fields, so the field list comes
         // from the schema and the table list comes from the store.
-        let existing: Vec<String> = match info.get("tables") {
-            surrealdb::types::Value::Object(tables) => tables
-                .clone()
-                .into_iter()
-                .map(|(name, _)| name)
-                .collect(),
-            _ => return Ok(()),
-        };
+        let existing = self.table_names().await?;
+
+        // A table whose unique index includes the owner cannot hold two rows with
+        // the same logical key under two labels: the second row is a duplicate.
+        // The duplicate is resolved first - the newer row wins - so the rows that
+        // remain can move without colliding.
+        for (table, columns) in schema::owner_scoped_keys() {
+            if columns.is_empty() || !existing.iter().any(|name| name == &table) {
+                continue;
+            }
+            self.resolve_owner_duplicates(&table, &columns, LEGACY_LABEL)
+                .await?;
+        }
 
         for table in schema::owner_scoped_tables() {
             if !existing.iter().any(|name| name == &table) {
@@ -365,6 +379,156 @@ impl SurrealEngine {
             .await?;
         }
         Ok(())
+    }
+
+    /// Whether the owner-scope repair has already run on this datastore.
+    async fn owner_scope_is_repaired(&self) -> SurrealResult<bool> {
+        let row: Option<EngineMarker> = self
+            .db
+            .select(surrealdb::types::RecordId::new(
+                schema::META_TABLE,
+                "owner_scope",
+            ))
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot read the marker: {error}")))?;
+        Ok(row.and_then(|row| row.value).as_deref() == Some(crate::LOCAL_OWNER_SCOPE))
+    }
+
+    /// Record that the owner-scope repair has run.
+    async fn mark_owner_scope_repaired(&self) -> SurrealResult<()> {
+        let _: Option<EngineMarker> = self
+            .db
+            .upsert(surrealdb::types::RecordId::new(
+                schema::META_TABLE,
+                "owner_scope",
+            ))
+            .content(EngineMarker {
+                key: "owner_scope".to_string(),
+                value: Some(crate::LOCAL_OWNER_SCOPE.to_string()),
+            })
+            .await
+            .map_err(|error| {
+                SurrealError::Query(format!("cannot write the owner-scope marker: {error}"))
+            })?;
+        Ok(())
+    }
+
+    /// The tables the datastore holds right now.
+    async fn table_names(&self) -> SurrealResult<Vec<String>> {
+        let info: surrealdb::types::Value = self
+            .db
+            .query("INFO FOR DB;")
+            .await
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .check()
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?
+            .take(0)
+            .map_err(|error| SurrealError::Query(format!("cannot read the schema: {error}")))?;
+        Ok(match info.get("tables") {
+            surrealdb::types::Value::Object(tables) => tables
+                .clone()
+                .into_iter()
+                .map(|(name, _)| name)
+                .collect(),
+            _ => Vec::new(),
+        })
+    }
+
+    /// Remove the older of the two rows that hold the same logical key.
+    ///
+    /// The rows are the same record under two owner labels, so one of them has
+    /// to go before the other can move. The newer row wins: it carries the
+    /// fresher content, and the repair that follows moves it to the canonical
+    /// owner. Only the duplicate is removed — nothing else is touched.
+    async fn resolve_owner_duplicates(
+        &self,
+        table: &str,
+        columns: &[String],
+        legacy: &str,
+    ) -> SurrealResult<()> {
+        let legacy_rows: Vec<serde_json::Value> = self
+            .query_with(
+                &format!("SELECT * FROM {table} WHERE owner_id = $legacy;"),
+                vec![("legacy", value(legacy))],
+            )
+            .await?;
+        if legacy_rows.is_empty() {
+            return Ok(());
+        }
+        let canonical_rows: Vec<serde_json::Value> = self
+            .query_with(
+                &format!("SELECT * FROM {table} WHERE owner_id = $owner;"),
+                vec![("owner", value(crate::LOCAL_OWNER_SCOPE))],
+            )
+            .await?;
+
+        // The logical key is the unique index's columns without the owner: the
+        // owner is the one thing the two copies differ in, so it cannot be part
+        // of the key that matches them.
+        let logical = columns
+            .iter()
+            .filter(|column| column.as_str() != "owner_id")
+            .cloned()
+            .collect::<Vec<_>>();
+        if logical.is_empty() {
+            return Ok(());
+        }
+        for row in &legacy_rows {
+            let Some(key) = row_key(row, &logical) else {
+                continue;
+            };
+            let Some(other) = canonical_rows
+                .iter()
+                .find(|candidate| row_key(candidate, &logical).as_ref() == Some(&key))
+            else {
+                continue;
+            };
+            let legacy_wins = match (row_stamp(row), row_stamp(other)) {
+                (Some(left), Some(right)) => left > right,
+                (Some(_), None) => true,
+                _ => false,
+            };
+            let (owner, values) = if legacy_wins {
+                (crate::LOCAL_OWNER_SCOPE.to_string(), row_key(other, &logical))
+            } else {
+                (legacy.to_string(), Some(key))
+            };
+            let Some(values) = values else {
+                continue;
+            };
+            self.delete_by_key(table, &logical, &owner, &values).await?;
+        }
+        Ok(())
+    }
+
+    /// Delete the rows of one table that match an owner and a logical key.
+    async fn delete_by_key(
+        &self,
+        table: &str,
+        columns: &[String],
+        owner: &str,
+        values: &[serde_json::Value],
+    ) -> SurrealResult<()> {
+        // The bound parameters are homogeneous, so their names come from one
+        // fixed list rather than from built strings.
+        const NAMES: [&str; 8] = ["k0", "k1", "k2", "k3", "k4", "k5", "k6", "k7"];
+        let mut where_clause = String::from("owner_id = $owner");
+        let mut params: Vec<Param> = vec![("owner", value(owner))];
+        for (index, column) in columns.iter().enumerate() {
+            let Some(name) = NAMES.get(index) else {
+                continue;
+            };
+            let Some(item) = values.get(index) else {
+                continue;
+            };
+            where_clause.push_str(&format!(" AND {column} = ${name}"));
+            params.push((name, surrealdb::types::Value::from_t(item.clone())));
+        }
+        self.execute_with(
+            &format!("DELETE FROM {table} WHERE {where_clause};"),
+            params,
+        )
+        .await
     }
 
     /// Bring an already-created `memory_fact` table up to `SCHEMAFULL`.
@@ -825,4 +989,37 @@ fn describe_connect_error(
             SurrealError::Connect(format!("cannot open the in-memory datastore: {error}"))
         }
     }
+}
+
+/// The logical key of a row, read from the columns that make it unique.
+///
+/// `None` when a column is missing: a row whose key cannot be read cannot be
+/// matched against another one, so the repair leaves it alone rather than
+/// guessing.
+fn row_key(row: &serde_json::Value, columns: &[String]) -> Option<Vec<serde_json::Value>> {
+    let object = row.as_object()?;
+    let mut key = Vec::with_capacity(columns.len());
+    for column in columns {
+        let value = object.get(column)?.clone();
+        if value.is_null() {
+            return None;
+        }
+        key.push(value);
+    }
+    Some(key)
+}
+
+/// When a row was last written, for deciding which of two copies is newer.
+///
+/// The timestamps are RFC3339 strings in one format, so the later one sorts
+/// later. A row without a timestamp is treated as the older one: the copy that
+/// can prove it is newer wins.
+fn row_stamp(row: &serde_json::Value) -> Option<String> {
+    let object = row.as_object()?;
+    for column in ["updated_at", "created_at"] {
+        if let Some(serde_json::Value::String(stamp)) = object.get(column) {
+            return Some(stamp.clone());
+        }
+    }
+    None
 }

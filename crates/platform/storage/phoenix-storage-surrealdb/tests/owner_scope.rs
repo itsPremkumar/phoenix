@@ -33,7 +33,7 @@ async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
     );
 
     // Every open applies the schema, and the schema carries the repair.
-    repositories.engine.apply_schema().await.unwrap();
+    repositories.engine.repair_owner_scope().await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert!(
@@ -66,7 +66,7 @@ async fn a_row_owned_by_a_real_principal_keeps_its_owner() {
         .await
         .unwrap();
 
-    repositories.engine.apply_schema().await.unwrap();
+    repositories.engine.repair_owner_scope().await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert!(
@@ -99,14 +99,76 @@ async fn the_repair_is_idempotent() {
         .await
         .unwrap();
 
-    repositories.engine.apply_schema().await.unwrap();
-    repositories.engine.apply_schema().await.unwrap();
+    repositories.engine.repair_owner_scope().await.unwrap();
+    repositories.engine.repair_owner_scope().await.unwrap();
 
     let canonical = repositories.store_for_owner(LOCAL_OWNER_SCOPE);
     assert_eq!(
         canonical.list_threads(20).await.unwrap().len(),
         1,
         "applying the schema twice must not duplicate or lose the row"
+    );
+}
+
+#[tokio::test]
+async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
+    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
+    let engine = &repositories.engine;
+
+    // `memory_profile` has a unique index over (owner_id, scope, kind, subject),
+    // so the same profile under two owner labels is a duplicate: the second row
+    // cannot be moved without merging the pair.
+    let profile = |owner: &str, stamp: &str, name: &str| {
+        // The timestamps are datetimes in the schema, so they are written as the
+        // datetime literal rather than as a string.
+        format!(
+            "{{ record_id: 'profile-{owner}', owner_id: '{owner}', scope: 'workspace', \
+             kind: 'agent', subject: 'default', display_name: '{name}', summary: '', \
+             facts: [], version: 1, source_refs: [], created_at: d'{stamp}', updated_at: d'{stamp}' }}"
+        )
+    };
+    for (owner, stamp, name) in [
+        ("local", "2026-11-09T20:41:22.589399600Z", "the newer copy"),
+        (
+            "local-user",
+            "2026-10-29T05:54:30.731536500Z",
+            "the older copy",
+        ),
+    ] {
+        engine
+            .execute_with(
+                &format!("CREATE $id CONTENT {};", profile(owner, stamp, name)),
+                vec![(
+                    "id",
+                    surrealdb::types::Value::from_t(surrealdb::types::RecordId::new(
+                        "memory_profile",
+                        format!("profile-{owner}"),
+                    )),
+                )],
+            )
+            .await
+            .unwrap();
+    }
+
+    repositories.engine.repair_owner_scope().await.unwrap();
+
+    let rows: Vec<serde_json::Value> = engine
+        .query_with(
+            "SELECT owner_id, display_name FROM memory_profile WHERE subject = 'default';",
+            vec![],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1, "the duplicate must be merged away: {rows:?}");
+    assert_eq!(
+        rows[0].get("owner_id").and_then(|value| value.as_str()),
+        Some(LOCAL_OWNER_SCOPE),
+        "the surviving row must be under the canonical scope"
+    );
+    assert_eq!(
+        rows[0].get("display_name").and_then(|value| value.as_str()),
+        Some("the newer copy"),
+        "the newer row wins the merge"
     );
 }
 

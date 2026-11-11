@@ -3945,6 +3945,45 @@ pub fn all_statements() -> Vec<&'static str> {
     out
 }
 
+/// The tables that carry an owner label, with the columns that make a row
+/// unique inside one owner.
+///
+/// The list is read from the schema statements themselves rather than kept
+/// beside them, so a table that declares an `owner_id` field is owner-scoped by
+/// construction and the repairs that work on owner labels cover exactly those
+/// tables. A field that merely ends in `owner_id` (`conversation_owner_id`) is a
+/// different thing and is not one of them.
+///
+/// The columns are the unique index's, when the table has one that includes the
+/// owner. Such a table cannot hold two rows with the same logical key under two
+/// owner labels: the second row is a duplicate, and the repair has to merge the
+/// pair instead of moving the second one.
+pub fn owner_scoped_tables() -> Vec<String> {
+    let mut tables: Vec<String> = Vec::new();
+    for (table, _) in owner_scoped_keys() {
+        if !tables.iter().any(|existing| existing == &table) {
+            tables.push(table);
+        }
+    }
+    tables
+}
+
+/// The owner-scoped tables with their unique key columns.
+///
+/// Only the tables whose unique index includes the owner carry a key: the others
+/// are free to hold the same logical row under two labels.
+pub fn owner_scoped_keys() -> Vec<(String, Vec<String>)> {
+    let unique = owner_unique_index_columns();
+    let mut keys: Vec<(String, Vec<String>)> = Vec::new();
+    for table in owner_scoped_fields() {
+        let columns = unique.get(&table).cloned().unwrap_or_default();
+        if !keys.iter().any(|(existing, _)| existing == &table) {
+            keys.push((table, columns));
+        }
+    }
+    keys
+}
+
 /// The tables that carry an owner label.
 ///
 /// The list is read from the schema statements themselves rather than kept
@@ -3952,7 +3991,7 @@ pub fn all_statements() -> Vec<&'static str> {
 /// construction and the repairs that work on owner labels cover exactly those
 /// tables. A field that merely ends in `owner_id` (`conversation_owner_id`) is a
 /// different thing and is not one of them.
-pub fn owner_scoped_tables() -> Vec<String> {
+fn owner_scoped_fields() -> Vec<String> {
     let mut tables: Vec<String> = Vec::new();
     for statement in all_statements() {
         for clause in statement.split(';') {
@@ -3979,6 +4018,55 @@ pub fn owner_scoped_tables() -> Vec<String> {
         }
     }
     tables
+}
+
+/// The unique index columns of every table whose unique index names the owner.
+///
+/// A table whose unique index names the owner cannot hold the same logical key
+/// twice under two owner labels, and the repair needs to know the key to merge
+/// the pair. The index is read from the schema's own statements, so a table that
+/// gains one is covered without a second list to keep in step.
+fn owner_unique_index_columns() -> std::collections::BTreeMap<String, Vec<String>> {
+    let mut columns = std::collections::BTreeMap::new();
+    for statement in all_statements() {
+        for clause in statement.split(';') {
+            let clause = clause.trim();
+            let Some(rest) = clause.strip_prefix("DEFINE INDEX") else {
+                continue;
+            };
+            let rest = rest.trim_start();
+            let rest = rest
+                .strip_prefix("IF NOT EXISTS")
+                .or_else(|| rest.strip_prefix("OVERWRITE"))
+                .unwrap_or(rest)
+                .trim_start();
+            let Some((_, after)) = rest.split_once(" ON TABLE ") else {
+                continue;
+            };
+            let mut parts = after.split_whitespace();
+            let Some(table) = parts.next() else {
+                continue;
+            };
+            if !matches!(parts.next(), Some("FIELDS") | Some("COLUMNS")) {
+                continue;
+            }
+            let listed = parts
+                .filter(|part| *part != "UNIQUE")
+                .collect::<Vec<_>>()
+                .join(" ");
+            let listed = listed
+                .split(',')
+                .map(|column| column.trim().to_string())
+                .filter(|column| !column.is_empty())
+                .collect::<Vec<_>>();
+            if listed.iter().any(|column| column == "owner_id") {
+                columns
+                    .entry(table.to_string())
+                    .or_insert(listed);
+            }
+        }
+    }
+    columns
 }
 
 /// Durable schema for Phoenix's evidence-backed proactive agenda. These tables
