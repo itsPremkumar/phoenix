@@ -31,6 +31,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.149", features = ["preserve_order", "raw_value"] }
 regex = "1"
 dirs = "7.0.0"
+phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

@@ -2,6 +2,11 @@
 //! semantics -
 //! `HOME` when set, then on Windows `USERPROFILE`, else `HOMEDRIVE` + `HOMEPATH`. Where
 //! `os.homedir()` throws, this port returns `None` and each caller owns its fallback.
+//!
+//! This module is also the workspace-canonical home for the product home directory
+//! (`codewhale_home`, the `$CODEWHALE_HOME` override + `<user home>/.codewhale` resolution):
+//! `phoenix-tui` and `phoenix-lane` carry byte-identical copies of that logic in their
+//! local config shims and delegate here so the resolution rules cannot drift apart.
 
 use std::path::PathBuf;
 
@@ -48,20 +53,135 @@ pub fn agent_dir() -> Option<PathBuf> {
     home_dir().map(|home| home.join(CONFIG_DIR_NAME))
 }
 
-/// Expand a leading `~`/`~/` - and on Windows `~\` - against [`home_dir`]; other values pass
-/// through (`~foo` is not an expansion).
-fn expand_tilde(path: &str) -> PathBuf {
+/// Expand a leading `~`/`~/` - and on Windows `~\` - against the resolved home
+/// directory; other values pass through (`~foo` is not an expansion).
+///
+/// The home resolves through the Node `os.homedir()` env chain ([`home_dir`]) first and
+/// falls back to the platform resolver (`dirs`) so user-provided paths still expand when
+/// the environment carries no home variables. This is the workspace-canonical expansion:
+/// `phoenix-brain-agent`'s tool-path helper delegates here instead of re-rolling the
+/// branch ladder.
+#[must_use]
+pub fn expand_tilde(path: &str) -> PathBuf {
     if let Some(rest) = path.strip_prefix("~/") {
-        return home_dir().map_or_else(|| PathBuf::from(path), |home| home.join(rest));
+        return resolved_home().map_or_else(|| PathBuf::from(path), |home| home.join(rest));
     }
     #[cfg(windows)]
     if let Some(rest) = path.strip_prefix("~\\") {
-        return home_dir().map_or_else(|| PathBuf::from(path), |home| home.join(rest));
+        return resolved_home().map_or_else(|| PathBuf::from(path), |home| home.join(rest));
     }
     if path == "~" {
-        return home_dir().unwrap_or_else(|| PathBuf::from(path));
+        return resolved_home().unwrap_or_else(|| PathBuf::from(path));
     }
     PathBuf::from(path)
+}
+
+/// The home for tilde expansion: the env chain first, then the platform resolver.
+fn resolved_home() -> Option<PathBuf> {
+    home_dir().or_else(dirs::home_dir)
+}
+
+/// The canonical app directory name under the user home (source product layout).
+const CODEWHALE_APP_DIR: &str = ".codewhale";
+
+/// The product home directory override variable (byte-compatible with the source product).
+const ENV_CODEWHALE_HOME: &str = "CODEWHALE_HOME";
+
+/// Resolve the canonical product home directory: `$CODEWHALE_HOME` wins when set
+/// (trimmed; `~` expanded; must be absolute), otherwise `<user home>/.codewhale`.
+/// `HOME` is preferred over `USERPROFILE`, then the Windows `HOMEDRIVE`+`HOMEPATH`
+/// pair, then the platform resolver; only an absolute candidate is a home.
+///
+/// Errors carry the reason as a plain message. This is the workspace-canonical
+/// implementation: `phoenix-tui` (plain-message errors) and `phoenix-lane` (anyhow
+/// errors) delegate here so the resolution rules and messages stay identical.
+///
+/// # Errors
+///
+/// Returns the failure reason when `$CODEWHALE_HOME` is set to a relative path or a
+/// `~`-prefixed value cannot be resolved to a home directory.
+pub fn codewhale_home() -> Result<PathBuf, String> {
+    if let Some(path) = path_env(ENV_CODEWHALE_HOME) {
+        let expanded = expand_codewhale_tilde(path)?;
+        if expanded.is_absolute() {
+            return Ok(expanded);
+        }
+        return Err(format!(
+            "CODEWHALE_HOME must be an absolute path, got {}",
+            expanded.display()
+        ));
+    }
+    codewhale_user_home()
+        .map(|home| home.join(CODEWHALE_APP_DIR))
+        .ok_or_else(|| "failed to resolve home directory".to_string())
+}
+
+/// Expand a leading `~` (with or without a separator) against the product user
+/// home. Non-UTF-8 paths are passed through untouched.
+fn expand_codewhale_tilde(path: PathBuf) -> Result<PathBuf, String> {
+    let Some(text) = path.to_str() else {
+        return Ok(path);
+    };
+    if text == "~" {
+        return codewhale_user_home().ok_or_else(|| {
+            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved".to_string()
+        });
+    }
+    if let Some(suffix) = text.strip_prefix('~')
+        && (suffix.starts_with('/') || suffix.starts_with('\\'))
+    {
+        let mut home = codewhale_user_home().ok_or_else(|| {
+            "CODEWHALE_HOME uses '~', but the user home directory could not be resolved".to_string()
+        })?;
+        let suffix = suffix.trim_start_matches(['/', '\\']);
+        if !suffix.is_empty() {
+            home.push(suffix);
+        }
+        return Ok(home);
+    }
+    Ok(PathBuf::from(text))
+}
+
+/// Resolve the product user's platform home, preferring `HOME` before
+/// `USERPROFILE`; on Windows also try `HOMEDRIVE`+`HOMEPATH` and the platform
+/// resolver. Only an absolute candidate is a home.
+fn codewhale_user_home() -> Option<PathBuf> {
+    if let Some(home) = path_env("HOME") {
+        return home.is_absolute().then_some(home);
+    }
+    path_env("USERPROFILE")
+        .filter(|path| path.is_absolute())
+        .or_else(windows_home_from_environment)
+        .or_else(dirs::home_dir)
+        .filter(|path| path.is_absolute())
+}
+
+#[cfg(windows)]
+fn windows_home_from_environment() -> Option<PathBuf> {
+    let mut path = path_env("HOMEDRIVE")?;
+    path.push(path_env("HOMEPATH")?);
+    (!path.as_os_str().is_empty()).then_some(path)
+}
+
+#[cfg(not(windows))]
+fn windows_home_from_environment() -> Option<PathBuf> {
+    None
+}
+
+/// Read an optional path environment variable; empty and whitespace-only
+/// values are treated as unset.
+fn path_env(name: &str) -> Option<PathBuf> {
+    let value = std::env::var_os(name)?;
+    if value.is_empty() {
+        return None;
+    }
+    match value.to_str() {
+        Some(value) => {
+            let value = value.trim();
+            (!value.is_empty()).then(|| PathBuf::from(value))
+        }
+        None => Some(PathBuf::from(value)),
+    }
 }
 
 #[cfg(test)]
@@ -84,16 +204,26 @@ mod tests {
             .map(|(name, _)| (*name, std::env::var_os(name)))
             .collect();
         for (name, value) in names {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+            // SAFETY: env mutation in tests. Single-threaded with respect to
+            // other env readers: every reader in this module's tests holds
+            // `ENV_LOCK`, and no other crate code runs concurrently here.
+            #[allow(unsafe_op_in_unsafe_fn)]
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
             }
         }
         body();
         for (name, value) in previous {
-            match value {
-                Some(value) => std::env::set_var(name, value),
-                None => std::env::remove_var(name),
+            // SAFETY: see above — the same single-threaded test context.
+            #[allow(unsafe_op_in_unsafe_fn)]
+            unsafe {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
             }
         }
     }
@@ -251,5 +381,116 @@ mod tests {
                 assert_eq!(home_dir(), None);
             },
         );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn codewhale_home_env_override_is_absolute() {
+        with_env(
+            &[
+                ("CODEWHALE_HOME", Some("/opt/codewhale")),
+                ("HOME", None),
+                ("USERPROFILE", None),
+                ("HOMEDRIVE", None),
+                ("HOMEPATH", None),
+            ],
+            || {
+                assert_eq!(
+                    codewhale_home(),
+                    Ok(PathBuf::from("/opt/codewhale")),
+                    "an absolute override wins over the home directory"
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn codewhale_home_env_override_is_absolute_windows() {
+        with_env(
+            &[
+                ("CODEWHALE_HOME", Some(r"C:\opt\codewhale")),
+                ("HOME", None),
+                ("USERPROFILE", None),
+                ("HOMEDRIVE", None),
+                ("HOMEPATH", None),
+            ],
+            || {
+                assert_eq!(
+                    codewhale_home(),
+                    Ok(PathBuf::from(r"C:\opt\codewhale")),
+                    "an absolute override wins over the home directory"
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn codewhale_home_relative_override_is_an_error() {
+        with_env(&[("CODEWHALE_HOME", Some("relative/path"))], || {
+            let error = codewhale_home().unwrap_err();
+            assert!(
+                error.starts_with("CODEWHALE_HOME must be an absolute path, got "),
+                "{error}"
+            );
+        });
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn codewhale_home_expands_the_tilde_override() {
+        with_env(
+            &[
+                ("CODEWHALE_HOME", Some("~/codewhale-state")),
+                ("HOME", Some("/home/tester")),
+            ],
+            || {
+                assert_eq!(
+                    codewhale_home(),
+                    Ok(PathBuf::from("/home/tester/codewhale-state"))
+                );
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn codewhale_home_defaults_to_the_home_app_dir() {
+        with_env(
+            &[
+                ("CODEWHALE_HOME", None),
+                ("HOME", Some("/home/tester")),
+                ("USERPROFILE", None),
+                ("HOMEDRIVE", None),
+                ("HOMEPATH", None),
+            ],
+            || {
+                assert_eq!(codewhale_home(), Ok(PathBuf::from("/home/tester/.codewhale")));
+            },
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn codewhale_home_trims_repeated_separators_in_the_tilde_override() {
+        with_env(
+            &[
+                ("CODEWHALE_HOME", Some("~//codewhale-state")),
+                ("HOME", Some("/home/tester")),
+            ],
+            || {
+                assert_eq!(
+                    codewhale_home(),
+                    Ok(PathBuf::from("/home/tester/codewhale-state"))
+                );
+            },
+        );
+    }
+
+    #[test]
+    fn expand_tilde_passes_non_tilde_paths_through() {
+        assert_eq!(expand_tilde("/opt/state"), PathBuf::from("/opt/state"));
+        assert_eq!(expand_tilde("~user/state"), PathBuf::from("~user/state"));
+        assert_eq!(expand_tilde(""), PathBuf::from(""));
     }
 }

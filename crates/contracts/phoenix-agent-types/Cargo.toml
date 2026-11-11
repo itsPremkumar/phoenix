@@ -14,3 +14,4 @@ tokio = { version = "1", features = ["full"] }
 libc = "0.2"
 socket2 = "0.6"
 regex = "1"
+dirs = "7.0.0"

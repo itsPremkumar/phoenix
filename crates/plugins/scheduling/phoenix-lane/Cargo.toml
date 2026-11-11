@@ -7,13 +7,15 @@ description = "Lane registry and Runtime backends for Phoenix workflow instances
 
 # Port of the Codewhale `lane` crate. The upstream config-crate dependency
 # (home-dir + state-dir helpers only) is shimmed locally in
-# `src/config_shim.rs`.
+# `src/config_shim.rs`; the shim delegates the home resolution to the
+# workspace-canonical `phoenix-agent-types::platform::dirs`.
 
 [dependencies]
 anyhow = "1.0.100"
 chrono = { version = "0.4.43", features = ["serde"] }
 dirs = "7.0.0"
 fd-lock = "4.0.4"
+phoenix-agent-types = { path = "../../../contracts/phoenix-agent-types" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.149"
 tracing = "0.1"

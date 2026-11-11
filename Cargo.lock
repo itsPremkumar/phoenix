@@ -7764,6 +7764,7 @@ name = "phoenix-agent-types"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "dirs 7.0.0",
  "libc",
  "regex",
  "serde",
@@ -8844,6 +8845,7 @@ dependencies = [
  "chrono",
  "dirs 7.0.0",
  "fd-lock",
+ "phoenix-agent-types",
  "serde",
  "serde_json",
  "tempfile",
@@ -9853,6 +9855,7 @@ dependencies = [
  "crossterm",
  "dirs 7.0.0",
  "libc",
+ "phoenix-agent-types",
  "phoenix-usage-types",
  "ratatui",
  "regex",
