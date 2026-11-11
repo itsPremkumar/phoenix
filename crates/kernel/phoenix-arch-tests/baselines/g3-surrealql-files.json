@@ -28,6 +28,7 @@
       "src/routes/cognitive/context_windows.rs",
       "src/routes/cognitive/experience.rs",
       "src/routes/cognitive/memory.rs",
+      "src/routes/cognitive/plan_mode.rs",
       "src/routes/cognitive/proactive.rs",
       "src/routes/collaboration/assistants.rs",
       "src/routes/collaboration/capability_mesh.rs",
@@ -84,6 +85,7 @@
       "src/routes/parity/channels_ext.rs",
       "src/routes/parity/company_ops.rs",
       "src/routes/parity/completion.rs",
+      "src/routes/parity/completion_engine.rs",
       "src/routes/parity/evolution_ext.rs",
       "src/routes/parity/free_router.rs",
       "src/routes/parity/goals_ext.rs",
@@ -230,6 +232,7 @@
       "src/tasks/service.rs"
     ],
     "phoenix-memory": [
+      "src/brain/mod.rs",
       "src/cognition/consensus.rs",
       "src/cognition/consequence.rs",
       "src/cognition/epistemic.rs",

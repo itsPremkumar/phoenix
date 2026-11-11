@@ -198,6 +198,11 @@ decision = "boundary"
 crates = ["phoenix-brain-agent", "phoenix-graph-engine"]
 
 [[names]]
+name = "ChannelManager"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-channels"]
+
+[[names]]
 name = "Candidate"
 decision = "different"
 crates = ["phoenix-evolution", "phoenix-proactive", "phoenix-subagents"]
@@ -353,6 +358,11 @@ decision = "different"
 crates = ["phoenix-models", "phoenix-swarm"]
 
 [[names]]
+name = "CronJob"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-swarm"]
+
+[[names]]
 name = "CronSchedule"
 decision = "different"
 crates = ["phoenix-scheduler", "phoenix-superagent"]
@@ -396,6 +406,11 @@ crates = ["phoenix-agent-sdk", "phoenix-models"]
 name = "DecisionRecord"
 decision = "different"
 crates = ["phoenix-evolution", "phoenix-orchestrator", "phoenix-superagent"]
+
+[[names]]
+name = "DecisionStats"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-decisions"]
 
 [[names]]
 name = "DecisionRequest"
@@ -783,6 +798,11 @@ decision = "different"
 crates = ["phoenix-security", "phoenix-swarm"]
 
 [[names]]
+name = "Ledger"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-harness"]
+
+[[names]]
 name = "LedgerEntry"
 decision = "boundary"
 crates = ["phoenix-brain-agent", "phoenix-learning"]
@@ -1036,6 +1056,11 @@ crates = ["phoenix-company-workspace", "phoenix-projects"]
 name = "ProjectPatch"
 decision = "different"
 crates = ["phoenix-projects", "phoenix-storage-surrealdb"]
+
+[[names]]
+name = "ProjectRepository"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
 
 [[names]]
 name = "ProjectService"
@@ -1397,6 +1422,11 @@ decision = "boundary"
 crates = ["phoenix-acp", "phoenix-voice"]
 
 [[names]]
+name = "SessionRow"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
+
+[[names]]
 name = "SessionSearchTool"
 decision = "boundary"
 crates = ["phoenix-brain-agent", "phoenix-session-query"]
@@ -1445,6 +1475,11 @@ crates = ["phoenix-brain-agent", "phoenix-contracts", "phoenix-skills"]
 name = "SkillRoot"
 decision = "different"
 crates = ["phoenix-agent-engine", "phoenix-skills"]
+
+[[names]]
+name = "SkillRow"
+decision = "different"
+crates = ["phoenix-brain-agent", "phoenix-storage-surrealdb"]
 
 [[names]]
 name = "SkillSource"
