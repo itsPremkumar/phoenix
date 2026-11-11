@@ -34,7 +34,7 @@ until the staged execution in §9 is explicitly approved.
 6. **`plugins/` mixes roles.** A crate under `plugins/` might be a mountable capability, a support library, a proc-macro crate, or a stub (`phoenix-python` is a one-comment stub; `phoenix-agent-terminal-ui` has zero consumers). Nothing distinguishes them mechanically.
 7. **Dead dependencies are invisible.** `phoenix-events` is declared by `phoenix-proactive` and referenced by zero source files. `phoenix-runtime`'s six plugin deps are unused. The boundary matrix gates *edges that exist*, not *edges that should not*.
 8. **49 empty shims still compile and are still imported** by hosts and 4 non-host crates (`phoenix-http-client`, `phoenix-core-plugin-common`, `phoenix-direct-tool-timing`, `phoenix-agent-sdk`).
-9. **Version skew.** `plugins/delegation/phoenix-subagents` declares an optional direct `surrealdb = "3.3.4"` while the workspace pins `surrealdb = "=3.3.5"` — a second, untracked way into the database.
+9. **Direct database access.** `plugins/delegation/phoenix-subagents` and `phoenix-swarm` declare an optional `surrealdb` workspace dependency (the workspace pins `surrealdb = "=4.0.1"`, so the former 3.3.4 version skew is resolved) — still a second, untracked way into the database outside the storage contracts.
 10. **`experimental/` bypasses membership.** 7 crates are outside `members`, auto-pulled via path deps; `phoenix-brain-agent` duplicates model clients, agent loop, tools, channels, and storage — the exact "one capability, one canonical implementation" violation V1 warns about.
 
 ---
@@ -307,7 +307,7 @@ handles, and shrinks the G2 baseline. Host construction sites (`serve.rs`,
 | `agents/phoenix-agent-eye` | plugin | keep (`phoenix.agent_eye`) |
 | `delegation/phoenix-fleet` `-workforce` | plugin | keep |
 | `delegation/phoenix-orchestrator` | plugin | keep; swap storage dep → contracts |
-| `delegation/phoenix-subagents` | plugin | keep; **fix surrealdb 3.3.4 skew (G5)**, route through contracts |
+| `delegation/phoenix-subagents` | plugin | keep; version skew resolved (workspace dep, `=4.0.1`); route through contracts |
 | `delegation/phoenix-swarm` | plugin | keep; fold `SwarmStore` into storage contracts |
 | `desktop/phoenix-tui`, `-localization`, `-agent-terminal-ui` | mixed | `phoenix-tui` + `phoenix-tui-style/render/...` → `shared/`; make `phoenix.agent-terminal-ui` a real *surface* plugin or move to `hosts/` (decide in Phase B; zero-consumer crate → candidate for archive) |
 | `diagnostics/phoenix-diagnostics`, `-notify` | support → decide | either give each a plugin identity (notify has operator-visible config) or move to `shared/` — decide by "independent enable/disable?" test |

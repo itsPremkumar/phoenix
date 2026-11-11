@@ -1,7 +1,7 @@
 # Phoenix Agentic Memory — Complete Implementation Roadmap
 
 **Status:** implementation plan; not a claim that every capability below is shipped.
-**Target database:** SurrealDB 4, using the workspace-pinned `surrealdb = "=4.0.0"` dependency.
+**Target database:** SurrealDB 4, using the workspace-pinned `surrealdb = "=4.0.1"` dependency.
 **Canonical record owner:** `phoenix-storage-surrealdb`; canonical substrate records remain in the existing `memory_item` table.
 **Purpose:** cover the broad agent-memory catalog in `MEMORY_TYPES_IMPLEMENTATION_PLAN.md` and the accompanying taxonomy while preventing duplicate durable stores.
 
@@ -26,7 +26,7 @@ The following is based on repository inspection on 2026-11-08. Confirm again bef
 
 | Area | Evidence in checkout | Plan status |
 |---|---|---|
-| SurrealDB dependency | Workspace pins `surrealdb = "=4.0.0"`; storage crate uses the workspace dependency. | v4 is the current target; do not describe this as a planned upgrade. Audit remaining v3 references and compatibility shims separately. |
+| SurrealDB dependency | Workspace pins `surrealdb = "=4.0.1"`; storage crate uses the workspace dependency. | v4 is the current target; do not describe this as a planned upgrade. Audit remaining v3 references and compatibility shims separately. |
 | Canonical records | `phoenix-storage-surrealdb::memory_substrate::MemorySubstrate` extends `memory_item`; schema and repositories live in the storage crate. | Substrate exists. Keep `memory_record` examples in older design docs explicitly historical or reconcile them to `memory_item`. |
 | Retrieval and trust | `recall_hybrid`, recall traces, calibration gate, reconciliation, corroboration, graph links and soft forgetting exist in substrate code. | Primitives exist; benchmark, plugin presets, call-path coverage, transaction behavior and scale gates still need evidence. |
 | Core strategies | `phoenix-memory` has typed memory service, retrieval/context/consolidation, preferences, grounding, epistemic functions, and memory tools. | Existing foundations should be reused; map each strategy to the substrate and runtime before adding new implementations. |

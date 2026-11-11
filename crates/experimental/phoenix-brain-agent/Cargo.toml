@@ -98,19 +98,8 @@ wacore-binary = { version = "0.7.0", default-features = false, features = ["serd
 phoenix-command-analysis = { path = "../../plugins/tools/phoenix-command-analysis" }
 phoenix-json-repair = { path = "../../plugins/agents/phoenix-json-repair" }
 
-# Phoenix shared storage engine: the SurrealDB backend that replaces the
-# upstream SQLite `db` module (see src/shim/db.rs).
+# Phoenix shared storage engine: the only path to SurrealDB in this crate.
+# The shim repositories are backed by its typed repositories; no direct
+# `surrealdb` dependency is needed — the engine version (SurrealDB 4.0.1 on
+# the SurrealKV engine) is owned by the workspace pin.
 phoenix-storage-surrealdb = { path = "../../platform/storage/phoenix-storage-surrealdb" }
-
-# The shim repositories bind values through the SDK's native value type
-# (`surrealdb::types::Value`) and derive `SurrealValue` for their row structs,
-# so the SDK is a direct dependency too. Same version/features as the storage
-# engine, so cargo unifies to one build.
-surrealdb = { version = "3.3.4", default-features = false, features = [
-    "kv-surrealkv",
-    "kv-mem",
-    "protocol-ws",
-    "rustls",
-    "parse",
-    "cjk",
-] }

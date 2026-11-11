@@ -144,7 +144,7 @@ traversal moves to SurrealQL.
 The v4 blocker was `rig-surrealdb 0.46.0` requiring `surrealdb ^3.2.5`. Two paths:
 1. **Preferred:** implement the vector store natively on v4 in
    `phoenix-rig-agent/src/vector_store.rs` (rig's `VectorStoreIndex` + insert over a
-   `documents` table — bounded module), then re-pin `surrealdb = "=4.0.0"`.
+   `documents` table — bounded module), then re-pin `surrealdb = "=4.0.1"`.
 2. **Alternative:** SurrealDB 4's built-in **MCP / Agent Memory** surface can back the
    recall/store tools without rig's SurrealDB integration at all — the rig agent keeps
    its model loop, memory moves to native SurrealDB tools.

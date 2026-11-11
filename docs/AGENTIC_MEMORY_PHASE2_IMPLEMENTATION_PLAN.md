@@ -1,7 +1,7 @@
 # Phoenix Agentic Memory — Phase 2 Complete Implementation Plan (Waves 8–13)
 
 **Status:** Active implementation plan and architecture specification for Phase 2 of Phoenix Agentic Memory.  
-**Target database:** SurrealDB 4 (`surrealdb = "=4.0.0"`).  
+**Target database:** SurrealDB 4 (`surrealdb = "=4.0.1"`).  
 **Canonical record owner:** `phoenix-storage-surrealdb` (`memory_item`, `memory_blackboard`, `memory_parametric_registry`, and typed relation tables).
 
 ---
