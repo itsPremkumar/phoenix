@@ -22,6 +22,51 @@ fn request(name: &str, key: &str) -> ProvisionRequest {
 }
 
 #[tokio::test]
+async fn a_companys_employees_are_bot_profiles() {
+    // A company's employee is a bot profile: the same bot the roster shows and
+    // the Bots view lists, with the same soul and the same capabilities.
+    //
+    // Without this, a company has two lists of bots that look alike and are not
+    // the same bots.
+    let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await
+    .unwrap();
+    let service = Arc::new(phoenix_bot::BotService::new(Arc::new(
+        phoenix_bot::SurrealBotStore::new(repositories.bots.clone()),
+    )));
+    let workspace = CompanyWorkspace::new(Arc::new(InMemoryCompanyRepository::new()));
+    workspace.with_profiles(service.clone());
+
+    let company = workspace
+        .provision(request("Alpha Works", "software_agency"))
+        .await
+        .unwrap();
+    let roster = workspace.bots(&company.company_id).unwrap();
+    assert!(!roster.is_empty(), "the company staffs its teams");
+
+    for bot in &roster {
+        let profile_id = bot
+            .profile_id
+            .as_deref()
+            .expect("the employee has a bot profile");
+        let profile = service
+            .get_bot(profile_id)
+            .await
+            .unwrap()
+            .expect("the bot profile is there");
+        assert_eq!(profile.name, bot.name.to_lowercase());
+        assert!(profile.soul.is_some(), "the profile carries a soul");
+    }
+
+    // And the company's bots are on the shared roster, so the Bots view lists
+    // them with the rest.
+    let listed = service.list_bots(None, None, 100).await.unwrap();
+    assert_eq!(listed.len(), roster.len());
+}
+
+#[tokio::test]
 async fn provisioning_staffs_and_equips_a_company() {
     let workspace = workspace();
     let company = workspace
