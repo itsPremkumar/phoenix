@@ -53,6 +53,12 @@ which = "8.0"
 rand = "0.9"
 urlencoding = "2.1"
 once_cell = "1.20"
+notify = "7"
+flate2 = "1"
+tar = "0.4"
+zeroize = "1"
+serde_ignored = "0.1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 dirs = "6.0"
 url = "2.5.8"
 unicode-normalization = "0.1.25"
@@ -99,7 +105,26 @@ phoenix-command-analysis = { path = "../../plugins/tools/phoenix-command-analysi
 phoenix-json-repair = { path = "../../plugins/agents/phoenix-json-repair" }
 
 # Phoenix shared storage engine: the only path to SurrealDB in this crate.
-# The shim repositories are backed by its typed repositories; no direct
-# `surrealdb` dependency is needed — the engine version (SurrealDB 4.0.1 on
-# the SurrealKV engine) is owned by the workspace pin.
+# The shim repositories are backed by its typed repositories; the engine
+# version (SurrealDB 4.0.1 on the SurrealKV engine) is owned by the
+# workspace pin.
 phoenix-storage-surrealdb = { path = "../../platform/storage/phoenix-storage-surrealdb" }
+
+# The shim row structs bind values through the SDK's native value type
+# (`surrealdb::types::Value`) and derive `SurrealValue`, so the SDK is a
+# direct dependency too. Same version/features as the storage engine, so
+# cargo unifies to one build.
+surrealdb = { version = "4.0.1", default-features = false, features = [
+    "kv-surrealkv",
+    "kv-mem",
+    "protocol-ws",
+    "rustls",
+    "parse",
+    "cjk",
+] }
+
+[features]
+# Local GGUF embeddings via llama.cpp. Off by default: the API embedder
+# ([memory.embedding]) is the only path in a default build, so no C++
+# toolchain is needed. SurrealDB remains the only database in both builds.
+local-gguf = []

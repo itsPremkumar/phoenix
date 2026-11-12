@@ -7156,6 +7156,132 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_command_catalog_lists_every_family_and_dispatches_the_new_ones() {
+        // The catalog the frontend palette reads must advertise the full
+        // command set with `has_handler`/`executable` true, and a two-token
+        // spelling must reach the native handler through the family remap —
+        // not a 404 "unknown command" and not a 501 "no handler". The
+        // fixture has no goal/scheduled-job repositories, so the handlers
+        // answer their honest failure verdict instead of pretending.
+        let directory = tempdir().unwrap();
+        let store = Store::new(&directory.path().join("phoenix.db")).unwrap();
+        let mut config = Config::default();
+        config.commands.enabled = true;
+        let models = build_router(&config, None, None).unwrap();
+        let tools = ToolRegistry::new(&[], true, &[]).unwrap();
+        let app = router(store, config, models, tools);
+
+        let response = app
+            .clone()
+            .oneshot(Request::get("/api/commands").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 4 * 1024 * 1024)
+            .await
+            .unwrap();
+        let catalog: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        let commands = catalog["commands"].as_array().unwrap();
+        let find = |name: &str| {
+            commands
+                .iter()
+                .find(|command| command["name"] == json!(name))
+                .unwrap_or_else(|| panic!("command /{name} missing from the catalog"))
+        };
+        for name in [
+            "loop:start",
+            "loop:status",
+            "loop:pause",
+            "loop:resume",
+            "goal:pause",
+            "goal:resume",
+            "goal:cancel",
+            "goal:list",
+            "schedule:list",
+            "schedule:pause",
+            "schedule:resume",
+            "schedule:remove",
+            "schedule:runs",
+            "memory:remember",
+            "memory:forget",
+            "memory:search",
+            "session:list",
+            "session:new",
+            "swarm",
+            "research",
+            "code",
+            "verify",
+            "browser",
+            "mcp",
+        ] {
+            let command = find(name);
+            assert_eq!(
+                command["has_handler"],
+                true,
+                "/{name} must report a native handler"
+            );
+            assert_eq!(
+                command["executable"],
+                true,
+                "/{name} must be executable with the catalog enabled"
+            );
+        }
+
+        let execute = |app: axum::Router, line: serde_json::Value| async move {
+            app.oneshot(
+                Request::post("/api/commands/execute")
+                    .header(http::header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(line.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        };
+
+        // `/loop start` joins through the family remap and reaches the
+        // goal-loop create handler.
+        let response = execute(
+            app.clone(),
+            json!({
+                "command": "/loop start ship the port",
+                "context": {"thread_id": "01900000-0000-7000-8000-000000000000"},
+            }),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(outcome["command"], "/loop start");
+        assert_eq!(
+            outcome["data"]["created_goal_record"],
+            false,
+            "the fixture has no goal repository, so the handler must refuse honestly"
+        );
+
+        // Bare `/loop` defaults to the read-only status handler.
+        let response = execute(app.clone(), json!({"command": "/loop"})).await;
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(outcome["command"], "/loop status");
+
+        // `/schedule list` reaches the schedule family; `/schedule */15 * * * * list`
+        // stays a create payload, never misread as a listing.
+        let response = execute(app.clone(), json!({"command": "/schedule list"})).await;
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(outcome["command"], "/schedule list");
+
+        let response = execute(
+            app,
+            json!({"command": "/schedule */15 * * * * list the queue"}),
+        )
+        .await;
+        let body = to_bytes(response.into_body(), 1024 * 1024).await.unwrap();
+        let outcome: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(outcome["command"], "/schedule");
+    }
+
+    #[tokio::test]
     async fn configured_bearer_token_protects_api_and_rejects_invalid_credentials() {
         let directory = tempdir().unwrap();
         let store = Store::new(&directory.path().join("phoenix.db")).unwrap();

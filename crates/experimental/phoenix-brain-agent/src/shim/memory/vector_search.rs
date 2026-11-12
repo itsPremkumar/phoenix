@@ -1,28 +1,26 @@
 //! Chunk-aware vector search over the memory store (#998).
 //!
-//! A vector search that joins `vectors_vec` on `d.hash || '_0'` can only
-//! ever see a document's FIRST chunk. Once documents are chunked, every
-//! chunk past the first would be embedded, stored, and then never queried,
-//! which is the worst of both worlds: the cost of chunking with none of the
-//! benefit. This was written as a shim around that bug in the then-qmd
-//! store and became the real implementation when qmd was dropped (#1028).
+//! The upstream implementation joined `documents`, `content_vectors` and
+//! `vectors_vec` in SQL over a read-only SQLite connection. The SurrealDB
+//! port reads the same information from the denormalized
+//! `brain_chunk_vector` table (see `shim::db::schema`): one scan, no join,
+//! no separate read-only connection — the engine handle is cloneable and
+//! concurrent reads never block the writers.
 //!
-//! It reads on its own connection rather than through `Store`:
-//!
-//! - The connection is opened read-only. The database runs in WAL mode, so
-//!   this reader never blocks the store's writer and vice versa, and the
-//!   search path can run it while holding the store lock.
-//! - No schema of its own. It queries what `db.rs` writes.
-//!
-//! Scoring: cosine similarity computed in Rust over f32 vectors stored as
-//! little-endian bytes. `vectors_vec` is a plain table, not a vector-index
-//! extension, so this is a linear scan — the right trade at memory-index
-//! scale (hundreds to low thousands of chunks).
+//! Scoring: cosine similarity computed in Rust over the stored `array<f32>`
+//! embeddings. There is no vector index on purpose (the embedder dimension
+//! is configurable), so this is a bounded linear scan — the right trade at
+//! memory-index scale (hundreds to low thousands of chunks), exactly as
+//! before.
 
 use std::collections::HashMap;
-use std::path::Path;
 
-use rusqlite::{Connection, OpenFlags};
+// The derive and the trait share this name; importing it once makes the
+// derive resolve under edition 2024's stricter path rules.
+use surrealdb::types::SurrealValue;
+
+use crate::shim::db::BrainStore;
+use crate::shim::db::store::{optional, value};
 
 /// One matching chunk, identified by the document it belongs to.
 #[derive(Debug, Clone)]
@@ -46,10 +44,16 @@ pub struct ChunkHit {
 /// result slot.
 const SKIPPED_MODEL: &str = "skipped-too-large";
 
-/// Decode a little-endian f32 blob, the encoding `db.rs` writes.
-fn decode_embedding(bytes: &[u8]) -> Vec<f32> {
-    let (chunks, _remainder) = bytes.as_chunks::<4>();
-    chunks.iter().map(|c| f32::from_le_bytes(*c)).collect()
+/// One scanned row of `brain_chunk_vector`.
+#[derive(SurrealValue)]
+struct ChunkRow {
+    collection: String,
+    path: String,
+    title: String,
+    hash: String,
+    seq: i64,
+    pos: i64,
+    embedding: Vec<f32>,
 }
 
 /// Cosine similarity between two f32 vectors. 0.0 on length mismatch or
@@ -79,8 +83,8 @@ fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
 ///
 /// `collection` scopes the search when set, which is what keeps separate bodies
 /// of indexed content from bleeding into each other's results.
-pub fn search_chunks(
-    db_path: &Path,
+pub async fn search_chunks(
+    store: &BrainStore,
     query_embedding: &[f32],
     limit: usize,
     collection: Option<&str>,
@@ -89,51 +93,32 @@ pub fn search_chunks(
         return Ok(Vec::new());
     }
 
-    let conn = Connection::open_with_flags(
-        db_path,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .map_err(|e| format!("Failed to open memory store for vector search: {e}"))?;
-
     // Bodies are deliberately not selected here. The scan touches every
     // embedded chunk, and joining document text onto it would pull the whole
     // corpus into memory to rank it.
-    let sql = "
-        SELECT d.collection, d.path, d.title, d.hash, cv.seq, cv.pos, v.embedding
-        FROM documents d
-        JOIN content_vectors cv ON cv.hash = d.hash
-        JOIN vectors_vec v ON v.hash_seq = d.hash || '_' || cv.seq
-        WHERE d.active = 1 AND cv.model <> ?1
-          AND (?2 IS NULL OR d.collection = ?2)
-    ";
-
-    let mut stmt = conn
-        .prepare(sql)
-        .map_err(|e| format!("Failed to prepare vector search: {e}"))?;
-
-    let rows = stmt
-        .query_map(rusqlite::params![SKIPPED_MODEL, collection], |row| {
-            let embedding: Vec<u8> = row.get(6)?;
-            Ok((
-                row.get::<_, String>(0)?,
-                row.get::<_, String>(1)?,
-                row.get::<_, String>(2)?,
-                row.get::<_, String>(3)?,
-                row.get::<_, i64>(4)? as usize,
-                row.get::<_, i64>(5)? as usize,
-                embedding,
-            ))
-        })
+    let mut response = store
+        .db()
+        .query(
+            "SELECT collection, path, title, hash, seq, pos, embedding \
+             FROM brain_chunk_vector \
+             WHERE active = true AND model != $skipped \
+               AND ($collection = NONE OR collection = $collection);",
+        )
+        .bind(("skipped", value(SKIPPED_MODEL.to_string())))
+        .bind(("collection", optional(collection.map(str::to_string))))
+        .await
+        .map_err(|e| format!("Vector search query failed: {e}"))?
+        .check()
         .map_err(|e| format!("Vector search query failed: {e}"))?;
+    let rows: Vec<ChunkRow> = response
+        .take(0)
+        .map_err(|e| format!("Vector row decode failed: {e}"))?;
 
     // Keep only the strongest chunk per document as we go, so peak memory is
     // bounded by the document count rather than the chunk count.
     let mut best: HashMap<(String, String), ChunkHit> = HashMap::new();
     for row in rows {
-        let (collection, path, title, hash, seq, pos, blob) =
-            row.map_err(|e| format!("Vector row decode failed: {e}"))?;
-
-        let embedding = decode_embedding(&blob);
+        let embedding = row.embedding;
         if embedding.len() != query_embedding.len() {
             // A stored vector from a different embedding model. Comparing
             // across dimensions is meaningless, so skip rather than score it.
@@ -141,18 +126,18 @@ pub fn search_chunks(
         }
 
         let score = cosine_similarity(query_embedding, &embedding);
-        let key = (collection.clone(), path.clone());
+        let key = (row.collection.clone(), row.path.clone());
         let better = best.get(&key).is_none_or(|prev| score > prev.score);
         if better {
             best.insert(
                 key,
                 ChunkHit {
-                    collection,
-                    path,
-                    title,
-                    hash,
-                    seq,
-                    pos,
+                    collection: row.collection,
+                    path: row.path,
+                    title: row.title,
+                    hash: row.hash,
+                    seq: row.seq as usize,
+                    pos: row.pos as usize,
                     score,
                 },
             );

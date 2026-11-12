@@ -100,7 +100,7 @@ fn strip_heredoc_bodies(command: &str) -> String {
 /// can keep the byte offsets it already has. `sudo` detection needs exactly
 /// that: it has to rewrite the `sudo` word it finds, and must not touch one
 /// that only appears inside a body (#2157).
-pub(crate) fn heredoc_body_ranges(command: &str) -> Vec<std::ops::Range<usize>> {
+pub fn heredoc_body_ranges(command: &str) -> Vec<std::ops::Range<usize>> {
     let mut ranges = Vec::new();
     let mut pending: Option<String> = None;
     let mut body_start: Option<usize> = None;

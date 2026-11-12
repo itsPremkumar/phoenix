@@ -1,11 +1,13 @@
 //! Goal manager — CRUD and post-turn evaluation for session goals.
+//!
+//! Persistence runs on the SurrealDB store (`shim::db`), replacing the
+//! upstream SQLite `goal_state` table with the `brain_goal_state` table.
 
 use crate::goal::judge::judge_goal;
 use crate::goal::types::{GoalDecision, GoalVerdict, MAX_PARSE_FAILURES};
 use crate::provider::Provider;
 use crate::shim::db::models::GoalState;
 use crate::shim::services::ServiceContext;
-use chrono::Utc;
 use uuid::Uuid;
 
 /// Goal manager: handles goal lifecycle and post-turn evaluation.
@@ -20,7 +22,7 @@ impl GoalManager {
 
     /// Set a new goal for a session. Replaces any existing active goal.
     /// If `max_turns` is None, falls back to `agent.goal_max_turns` from config,
-    /// or `DEFAULT_MAX_TURNS` (20).
+    /// or the model default (20).
     pub async fn set_goal(
         &self,
         session_id: Uuid,
@@ -43,30 +45,11 @@ impl GoalManager {
             channel_chat_id,
             effective_max_turns,
         );
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
+        self.ctx
+            .pool()
+            .insert_goal_state(&goal)
             .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-
-        let id = goal.id.to_string();
-        let sid = goal.session_id.to_string();
-        let goal_text_clone = goal.goal_text.clone();
-        let max_turns = goal.max_turns;
-        let now = Utc::now().to_rfc3339();
-
-        conn.interact(move |conn| {
-            conn.execute(
-                "INSERT INTO goal_state \
-                 (id, session_id, goal_text, state, turns_used, max_turns, \
-                  consecutive_parse_failures, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, 'active', 0, ?4, 0, ?5, ?5)",
-                rusqlite::params![id, sid, goal_text_clone, max_turns, now],
-            )
-        })
-        .await
-        .map_err(|e| format!("DB interact failed: {}", e))?
-        .map_err(|e| format!("DB insert failed: {}", e))?;
+            .map_err(|e| format!("DB insert failed: {}", e))?;
 
         tracing::info!("Goal set for session {}: {}", session_id, goal.goal_text);
         Ok(goal)
@@ -74,53 +57,18 @@ impl GoalManager {
 
     /// Clear (delete) the goal for a session.
     pub async fn clear_goal(&self, session_id: Uuid) -> Result<(), String> {
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
+        self.ctx
+            .pool()
+            .delete_goal_state_by_session(&session_id.to_string())
             .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-        let sid = session_id.to_string();
-
-        conn.interact(move |conn| {
-            conn.execute(
-                "DELETE FROM goal_state WHERE session_id = ?1",
-                rusqlite::params![sid],
-            )
-        })
-        .await
-        .map_err(|e| format!("DB interact failed: {}", e))?
-        .map_err(|e| format!("DB delete failed: {}", e))?;
-
-        Ok(())
     }
 
     /// Get the active goal for a session, if any.
     pub async fn get_goal(&self, session_id: Uuid) -> Result<Option<GoalState>, String> {
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
+        self.ctx
+            .pool()
+            .get_goal_state_by_session(&session_id.to_string())
             .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-        let sid = session_id.to_string();
-
-        let row: Option<GoalState> = conn
-            .interact(move |conn| -> rusqlite::Result<Option<GoalState>> {
-                let mut stmt = conn.prepare(
-                    "SELECT id, session_id, goal_text, state, turns_used, max_turns, \
-                     consecutive_parse_failures, judge_verdict, judge_reason, \
-                     channel, channel_chat_id, created_at, updated_at \
-                     FROM goal_state WHERE session_id = ?1 LIMIT 1",
-                )?;
-                let result = stmt
-                    .query_row(rusqlite::params![sid], GoalState::from_row)
-                    .optional()?;
-                Ok(result)
-            })
-            .await
-            .map_err(|e| format!("DB interact failed: {}", e))?
-            .map_err(|e| format!("DB query failed: {}", e))?;
-
-        Ok(row)
     }
 
     /// Pause a goal.
@@ -135,27 +83,10 @@ impl GoalManager {
 
     /// Update the goal state string.
     async fn set_state(&self, session_id: Uuid, state: &str) -> Result<(), String> {
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
+        self.ctx
+            .pool()
+            .set_goal_state(&session_id.to_string(), state)
             .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-        let sid = session_id.to_string();
-        let st = state.to_string();
-        let now = Utc::now().to_rfc3339();
-
-        conn.interact(move |conn| {
-            conn.execute(
-                "UPDATE goal_state SET state = ?1, updated_at = ?2 \
-                 WHERE session_id = ?3",
-                rusqlite::params![st, now, sid],
-            )
-        })
-        .await
-        .map_err(|e| format!("DB interact failed: {}", e))?
-        .map_err(|e| format!("DB update failed: {}", e))?;
-
-        Ok(())
     }
 
     /// Record a judge verdict in the DB.
@@ -165,31 +96,14 @@ impl GoalManager {
         verdict: &GoalVerdict,
         reason: &str,
     ) -> Result<(), String> {
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
-            .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-        let sid = session_id.to_string();
         let v = match verdict {
-            GoalVerdict::Done => "DONE".to_string(),
-            GoalVerdict::Continue => "CONTINUE".to_string(),
+            GoalVerdict::Done => "DONE",
+            GoalVerdict::Continue => "CONTINUE",
         };
-        let r = reason.to_string();
-        let now = Utc::now().to_rfc3339();
-
-        conn.interact(move |conn| {
-            conn.execute(
-                "UPDATE goal_state SET judge_verdict = ?1, judge_reason = ?2, updated_at = ?3 \
-                 WHERE session_id = ?4",
-                rusqlite::params![v, r, now, sid],
-            )
-        })
-        .await
-        .map_err(|e| format!("DB interact failed: {}", e))?
-        .map_err(|e| format!("DB update failed: {}", e))?;
-
-        Ok(())
+        self.ctx
+            .pool()
+            .record_goal_verdict(&session_id.to_string(), v, reason)
+            .await
     }
 
     /// Increment the turn counter and parse failure count.
@@ -198,36 +112,10 @@ impl GoalManager {
         session_id: Uuid,
         parse_failed: bool,
     ) -> Result<(), String> {
-        let pool = self.ctx.pool();
-        let conn = pool
-            .get()
+        self.ctx
+            .pool()
+            .increment_goal_turns(&session_id.to_string(), parse_failed)
             .await
-            .map_err(|e| format!("DB connection failed: {}", e))?;
-        let sid = session_id.to_string();
-        let now = Utc::now().to_rfc3339();
-
-        conn.interact(move |conn| {
-            if parse_failed {
-                conn.execute(
-                    "UPDATE goal_state SET turns_used = turns_used + 1, \
-                     consecutive_parse_failures = consecutive_parse_failures + 1, \
-                     updated_at = ?1 WHERE session_id = ?2",
-                    rusqlite::params![now, sid],
-                )
-            } else {
-                conn.execute(
-                    "UPDATE goal_state SET turns_used = turns_used + 1, \
-                     consecutive_parse_failures = 0, updated_at = ?1 \
-                     WHERE session_id = ?2",
-                    rusqlite::params![now, sid],
-                )
-            }
-        })
-        .await
-        .map_err(|e| format!("DB interact failed: {}", e))?
-        .map_err(|e| format!("DB update failed: {}", e))?;
-
-        Ok(())
     }
 
     /// Evaluate the goal after a turn completes. This is the core hook.
@@ -283,7 +171,7 @@ impl GoalManager {
         }
 
         // Check consecutive parse failures
-        if goal.consecutive_parse_failures >= MAX_PARSE_FAILURES as i32 {
+        if goal.consecutive_parse_failures >= MAX_PARSE_FAILURES as i64 {
             tracing::warn!(
                 "Goal auto-paused after {} consecutive parse failures",
                 goal.consecutive_parse_failures
@@ -345,5 +233,3 @@ impl GoalManager {
         }
     }
 }
-
-use rusqlite::OptionalExtension;

@@ -9789,6 +9789,13 @@ impl crate::GoalRepository for Store {
             .record_goal_turn(goal_id, turn, run_id, judgement, acceptance_met)
             .await
     }
+    async fn set_goal_state(
+        &self,
+        goal_id: &str,
+        state: crate::GoalState,
+    ) -> phoenix_core::Result<crate::GoalState> {
+        self.repositories.goals.set_goal_state(goal_id, state).await
+    }
     async fn list_goal_turns(
         &self,
         goal_id: &str,

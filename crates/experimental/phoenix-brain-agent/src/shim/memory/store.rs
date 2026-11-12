@@ -32,7 +32,7 @@ static STORES: LazyLock<Mutex<HashMap<PathBuf, &'static Mutex<Store>>>> =
 /// initializes the schema via `Store::open` and creates the vector table (only
 /// when vector embeddings are enabled in config).
 pub fn get_store() -> Result<&'static Mutex<Store>, String> {
-    let db_path = memory_dir().join("memory.db");
+    let db_path = memory_dir().join("brain.surrealdb");
 
     // Fast path: already open for this profile.
     {
@@ -124,42 +124,12 @@ pub(crate) fn memory_dir() -> PathBuf {
 /// keys on the presence of a `seq = 0` row, so a placeholder makes a document
 /// invisible to backfill forever.
 ///
-/// Idempotent: deletes nothing once the sweep has run. Uses its own read-write
-/// connection because `Store` exposes no raw statement access; WAL plus a
-/// busy timeout makes that safe alongside the store's own connection.
+/// Idempotent: deletes nothing once the sweep has run. Runs through the
+/// profile's shared store, so the sweep and the backfill see the same rows.
 pub(crate) fn clear_skipped_placeholders() -> Result<usize, String> {
-    let db_path = memory_dir().join("memory.db");
-    if !db_path.exists() {
-        return Ok(0);
-    }
-
-    let conn = rusqlite::Connection::open(&db_path)
-        .map_err(|e| format!("Failed to open store for placeholder sweep: {e}"))?;
-    conn.busy_timeout(std::time::Duration::from_secs(5))
-        .map_err(|e| format!("Failed to set busy timeout: {e}"))?;
-
-    // Drop the vector blobs first: content_vectors is what identifies them, so
-    // removing it first would orphan the blobs with no way to find them again.
-    conn.execute(
-        "DELETE FROM vectors_vec WHERE hash_seq IN (
-             SELECT hash || '_' || seq FROM content_vectors WHERE model = 'skipped-too-large'
-         )",
-        [],
-    )
-    .map_err(|e| format!("Failed to clear placeholder vectors: {e}"))?;
-
-    let removed = conn
-        .execute(
-            "DELETE FROM content_vectors WHERE model = 'skipped-too-large'",
-            [],
-        )
-        .map_err(|e| format!("Failed to clear placeholder rows: {e}"))?;
-
-    if removed > 0 {
-        tracing::info!(
-            "Cleared {removed} skipped-too-large embedding placeholders; \
-             those documents will be chunked and embedded on the next backfill"
-        );
-    }
-    Ok(removed)
+    let store = get_store()?;
+    let locked = store
+        .lock()
+        .map_err(|e| format!("Store registry lock poisoned: {e}"))?;
+    locked.clear_skipped_placeholders()
 }

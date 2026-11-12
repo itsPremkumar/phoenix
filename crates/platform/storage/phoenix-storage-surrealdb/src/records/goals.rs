@@ -6,30 +6,51 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum GoalState {
     Active,
+    Paused,
     Satisfied,
     Failed,
     Exhausted,
+    Cancelled,
 }
 
 impl GoalState {
     pub fn as_str(&self) -> &'static str {
         match self {
             GoalState::Active => "active",
+            GoalState::Paused => "paused",
             GoalState::Satisfied => "satisfied",
             GoalState::Failed => "failed",
             GoalState::Exhausted => "exhausted",
+            GoalState::Cancelled => "cancelled",
         }
     }
+    /// Records written before `Paused`/`Cancelled` existed parse as `Active`,
+    /// so older rows stay readable; unknown spellings keep that fallback.
     pub fn parse(value: &str) -> Self {
         match value {
+            "paused" => GoalState::Paused,
             "satisfied" => GoalState::Satisfied,
             "failed" => GoalState::Failed,
             "exhausted" => GoalState::Exhausted,
+            "cancelled" => GoalState::Cancelled,
             _ => GoalState::Active,
         }
     }
     pub fn is_active(&self) -> bool {
         matches!(self, GoalState::Active)
+    }
+    /// Whether a loop in this state may be paused: only a running loop can.
+    pub fn is_pausable(&self) -> bool {
+        matches!(self, GoalState::Active)
+    }
+    /// Whether a loop in this state may be resumed: a paused loop can come
+    /// back; satisfied, failed, exhausted and cancelled ones cannot.
+    pub fn is_resumable(&self) -> bool {
+        matches!(self, GoalState::Paused)
+    }
+    /// Whether a loop in this state may still be cancelled.
+    pub fn is_cancellable(&self) -> bool {
+        matches!(self, GoalState::Active | GoalState::Paused)
     }
 }
 

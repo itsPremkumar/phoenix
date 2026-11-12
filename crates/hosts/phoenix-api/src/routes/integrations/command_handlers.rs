@@ -33,10 +33,13 @@
 //!    Phoenix counterpart are disclosed as not verified and never count as
 //!    passes.
 //!
-//! Legacy `/loop:start`, `/loop:pause` and `/loop:resume` refuse by name with
-//! Alpha's retirement reasoning, because no worker stands behind that retired
-//! record format here either; the real loop surfaces are the perpetual-project
-//! autonomy routes and the dispatched goal loops.
+//! Legacy `/loop:start`, `/loop:pause` and `/loop:resume` used to refuse by
+//! name with Alpha's retirement reasoning, because no worker stood behind that
+//! retired record format. They now map onto the loop surface this module's own
+//! doc names as real: the dispatched goal loops. `/loop:start` records a
+//! durable goal loop exactly like `/goal create`; `/loop:pause|resume` flip the
+//! loop's operator state through `GoalRepository::set_goal_state`. The retired
+//! record format stays retired — nothing here resurrects it.
 
 use std::path::Path;
 use std::str::FromStr;
@@ -47,8 +50,8 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use phoenix_memory::brain::{Command, CommandAction, CommandCatalog};
 use phoenix_security::identity::Principal;
-use phoenix_storage_surrealdb::scheduled::NewScheduledJob;
-use phoenix_storage_surrealdb::{ManagedSubagentRow, ThreadHistoryRow};
+use phoenix_storage_surrealdb::scheduled::{JobState, NewScheduledJob};
+use phoenix_storage_surrealdb::{GoalState, ManagedSubagentRow, ThreadHistoryRow};
 use regex::Regex;
 use serde_json::{json, Value};
 
@@ -127,7 +130,7 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
             ),
             system(
                 "loop:start",
-                "Refused: the legacy loop surface is retired; use the project autonomy loop.",
+                "Record an objective as a dispatched goal loop on the active thread.",
                 &["loop start"],
             ),
             system(
@@ -137,12 +140,12 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
             ),
             system(
                 "loop:pause",
-                "Refused: the legacy loop surface is retired.",
+                "Pause the active goal loop; the agent stops continuing until it resumes.",
                 &["loop pause"],
             ),
             system(
                 "loop:resume",
-                "Refused: the legacy loop surface is retired.",
+                "Resume a paused goal loop.",
                 &["loop resume"],
             ),
             system(
@@ -161,14 +164,84 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
                 &["goal decompose"],
             ),
             system(
+                "goal:pause",
+                "Pause a goal loop by id or the thread's active loop.",
+                &["goal pause"],
+            ),
+            system(
+                "goal:resume",
+                "Resume a paused goal loop.",
+                &["goal resume"],
+            ),
+            system(
+                "goal:cancel",
+                "Cancel a goal loop; a cancelled loop stays as durable history.",
+                &["goal cancel", "goal stop"],
+            ),
+            system(
+                "goal:list",
+                "List the goal loops recorded for the active thread.",
+                &["goal list"],
+            ),
+            system(
                 "subagent:spawn",
                 "Register an asynchronous specialist subagent contract.",
-                &["subagent spawn"],
+                &["subagent spawn", "agent spawn"],
             ),
             system(
                 "subagent:list",
                 "List spawn contracts and managed subagents.",
-                &["subagent list"],
+                &["subagent list", "agent list"],
+            ),
+            system(
+                "schedule:list",
+                "List the durable scheduled jobs.",
+                &["schedule list"],
+            ),
+            system(
+                "schedule:pause",
+                "Pause a scheduled job so its occurrences stop firing.",
+                &["schedule pause"],
+            ),
+            system(
+                "schedule:resume",
+                "Resume a paused scheduled job.",
+                &["schedule resume"],
+            ),
+            system(
+                "schedule:remove",
+                "Remove a scheduled job and its queue entries.",
+                &["schedule remove"],
+            ),
+            system(
+                "schedule:runs",
+                "Show the recent run history of a scheduled job.",
+                &["schedule runs"],
+            ),
+            system(
+                "memory:remember",
+                "Write a durable memory record for this owner.",
+                &["memory remember"],
+            ),
+            system(
+                "memory:forget",
+                "Withdraw one memory record by id.",
+                &["memory forget"],
+            ),
+            system(
+                "memory:search",
+                "Search this owner's durable memories.",
+                &["memory search"],
+            ),
+            system(
+                "session:list",
+                "List the operator's conversation threads.",
+                &["session list", "sessions"],
+            ),
+            system(
+                "session:new",
+                "Create a new conversation thread.",
+                &["session new"],
             ),
             system(
                 "doctor",
@@ -247,6 +320,10 @@ pub(crate) fn has_handler(command: &Command) -> bool {
                 | "goal:create"
                 | "goal:status"
                 | "goal:decompose"
+                | "goal:pause"
+                | "goal:resume"
+                | "goal:cancel"
+                | "goal:list"
                 | "subagent:spawn"
                 | "subagent:list"
                 | "doctor"
@@ -259,10 +336,117 @@ pub(crate) fn has_handler(command: &Command) -> bool {
                 | "usage"
                 | "boost"
                 | "schedule"
+                | "schedule:list"
+                | "schedule:pause"
+                | "schedule:resume"
+                | "schedule:remove"
+                | "schedule:runs"
+                | "memory:remember"
+                | "memory:forget"
+                | "memory:search"
+                | "session:list"
+                | "session:new"
                 | "grill-me"
                 | "teamwork-preview"
                 | "self-heal"
         ),
+    }
+}
+
+/// One family-verb lookup shared by [`canonical_name`] and
+/// [`remapped_arguments`], so the two can never disagree about whether a
+/// two-token spelling was consumed.
+///
+/// Returns the canonical catalog name and the arguments left after the verb
+/// was consumed, or `None` when the family/verb pair is not a two-token
+/// spelling and the input should stand unchanged.
+fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, String)> {
+    let verb = arguments
+        .split_whitespace()
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let rest = arguments
+        .split_whitespace()
+        .skip(1)
+        .collect::<Vec<_>>()
+        .join(" ");
+    match family {
+        "skill" | "skills" => match verb.as_str() {
+            "create" => Some(("skill:create", rest)),
+            "list" => Some(("skill:list", rest)),
+            "test" => Some(("skill:test", rest)),
+            _ => None,
+        },
+        "loop" => match verb.as_str() {
+            "start" => Some(("loop:start", rest)),
+            "status" => Some(("loop:status", rest)),
+            "pause" => Some(("loop:pause", rest)),
+            "resume" => Some(("loop:resume", rest)),
+            // A bare `/loop` defaults to the read-only status view rather
+            // than an unknown-command error.
+            "" => Some(("loop:status", rest)),
+            _ => None,
+        },
+        "goal" => match verb.as_str() {
+            "create" => Some(("goal:create", rest)),
+            "status" => Some(("goal:status", rest)),
+            "decompose" => Some(("goal:decompose", rest)),
+            "pause" => Some(("goal:pause", rest)),
+            "resume" => Some(("goal:resume", rest)),
+            "cancel" | "stop" => Some(("goal:cancel", rest)),
+            "list" => Some(("goal:list", rest)),
+            // A bare `/goal` or `/goal <text>` stays the built-in prompt
+            // command: an objective, not a family verb.
+            _ => None,
+        },
+        "subagent" | "subagents" | "agent" => match verb.as_str() {
+            "spawn" => Some(("subagent:spawn", rest)),
+            "list" | "status" => Some(("subagent:list", rest)),
+            _ => None,
+        },
+        "security" => match verb.as_str() {
+            "review" => Some(("security-review", rest)),
+            "audit" => Some(("security-audit", rest)),
+            _ => None,
+        },
+        "schedule" => {
+            // Only remap when what follows the verb is empty or a single job
+            // id: `/schedule */15 * * * * list` is a cron payload whose
+            // prompt happens to start with "list", not a schedule:list call.
+            let known = matches!(
+                verb.as_str(),
+                "list" | "pause" | "resume" | "remove" | "runs"
+            );
+            if !known || rest.contains(char::is_whitespace) {
+                return None;
+            }
+            Some((
+                match verb.as_str() {
+                    "list" => "schedule:list",
+                    "pause" => "schedule:pause",
+                    "resume" => "schedule:resume",
+                    "remove" => "schedule:remove",
+                    _ => "schedule:runs",
+                },
+                rest,
+            ))
+        }
+        "memory" | "memories" => match verb.as_str() {
+            "remember" => Some(("memory:remember", rest)),
+            "forget" => Some(("memory:forget", rest)),
+            "search" => Some(("memory:search", rest)),
+            // Bare `/memory` and `/memory <text>` stay the built-in prompt
+            // command that lists memories through a turn.
+            _ => None,
+        },
+        "session" | "sessions" => match verb.as_str() {
+            "new" => Some(("session:new", rest)),
+            // Bare `/session` and `/session list` both list.
+            "list" | "" => Some(("session:list", rest)),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -274,63 +458,17 @@ pub(crate) fn has_handler(command: &Command) -> bool {
 /// unchanged so ordinary single-token commands are unaffected.
 pub(crate) fn canonical_name(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
-    let verb = arguments
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .to_ascii_lowercase();
-    let joined = match family.as_str() {
-        "skill" | "skills" => match verb.as_str() {
-            "create" => Some("skill:create"),
-            "list" => Some("skill:list"),
-            "test" => Some("skill:test"),
-            _ => None,
-        },
-        "loop" => match verb.as_str() {
-            "start" => Some("loop:start"),
-            "status" => Some("loop:status"),
-            "pause" => Some("loop:pause"),
-            "resume" => Some("loop:resume"),
-            _ => None,
-        },
-        "goal" => match verb.as_str() {
-            "create" => Some("goal:create"),
-            "status" => Some("goal:status"),
-            "decompose" => Some("goal:decompose"),
-            _ => None,
-        },
-        "subagent" | "subagents" => match verb.as_str() {
-            "spawn" => Some("subagent:spawn"),
-            "list" => Some("subagent:list"),
-            _ => None,
-        },
-        "security" => match verb.as_str() {
-            "review" => Some("security-review"),
-            "audit" => Some("security-audit"),
-            _ => None,
-        },
-        _ => None,
-    };
-    joined
-        .map(str::to_string)
+    family_remapping(&family, arguments)
+        .map(|(canonical, _)| canonical.to_string())
         .unwrap_or_else(|| name.trim().to_ascii_lowercase())
 }
 
 /// The arguments left after [`canonical_name`] consumed a two-token verb.
 pub(crate) fn remapped_arguments(name: &str, arguments: &str) -> String {
     let family = name.trim().to_ascii_lowercase();
-    if matches!(
-        family.as_str(),
-        "skill" | "skills" | "loop" | "goal" | "subagent" | "subagents" | "security"
-    ) {
-        arguments
-            .split_whitespace()
-            .skip(1)
-            .collect::<Vec<_>>()
-            .join(" ")
-    } else {
-        arguments.to_string()
-    }
+    family_remapping(&family, arguments)
+        .map(|(_, rest)| rest)
+        .unwrap_or_else(|| arguments.to_string())
 }
 
 /// Dispatch one system command. The caller has already authenticated the
@@ -347,11 +485,39 @@ pub(crate) async fn execute(
         "skill:create" => skill_create(state, arguments, context).await,
         "skill:list" => skill_list(),
         "skill:test" => skill_test(arguments),
-        "loop:start" | "loop:pause" | "loop:resume" => loop_refused(&command.name, arguments),
+        "loop:start" => goal_loop_create(state, &owner, "/loop start", arguments, context).await,
+        "loop:pause" => {
+            goal_loop_transition(state, &owner, "/loop pause", GoalState::Paused, arguments, context)
+                .await
+        }
+        "loop:resume" => {
+            goal_loop_transition(state, &owner, "/loop resume", GoalState::Active, arguments, context)
+                .await
+        }
         "loop:status" | "goal:status" => {
             goal_status(state, &owner, &command.name, arguments, context).await
         }
         "goal:create" => goal_create(state, &owner, arguments, context).await,
+        "goal:pause" => {
+            goal_loop_transition(state, &owner, "/goal pause", GoalState::Paused, arguments, context)
+                .await
+        }
+        "goal:resume" => {
+            goal_loop_transition(state, &owner, "/goal resume", GoalState::Active, arguments, context)
+                .await
+        }
+        "goal:cancel" => {
+            goal_loop_transition(
+                state,
+                &owner,
+                "/goal cancel",
+                GoalState::Cancelled,
+                arguments,
+                context,
+            )
+            .await
+        }
+        "goal:list" => goal_list(state, &owner, context).await,
         "goal:decompose" => goal_decompose(arguments),
         "subagent:spawn" => subagent_spawn(state, &owner, arguments, context).await,
         "subagent:list" => subagent_list(state, &owner, context).await,
@@ -365,6 +531,20 @@ pub(crate) async fn execute(
         "usage" => usage(state, &owner).await,
         "boost" => boost(arguments),
         "schedule" => schedule(state, &owner, arguments, context).await,
+        "schedule:list" => schedule_list(state, &owner).await,
+        "schedule:pause" => {
+            schedule_set_state(state, &owner, "/schedule pause", arguments, JobState::Paused).await
+        }
+        "schedule:resume" => {
+            schedule_set_state(state, &owner, "/schedule resume", arguments, JobState::Active).await
+        }
+        "schedule:remove" => schedule_remove(state, &owner, arguments).await,
+        "schedule:runs" => schedule_runs(state, &owner, arguments).await,
+        "memory:remember" => memory_remember(state, &owner, arguments).await,
+        "memory:forget" => memory_forget(state, &owner, arguments).await,
+        "memory:search" => memory_search(state, &owner, arguments).await,
+        "session:list" => session_list(state, &owner).await,
+        "session:new" => session_new(state, &owner, arguments).await,
         "grill-me" => grill_me(state, &owner, arguments).await,
         "teamwork-preview" => teamwork_preview(state, &owner).await,
         "self-heal" => self_heal(state).await,
@@ -953,42 +1133,613 @@ fn skill_test(arguments: &str) -> Result<Value, Response> {
 
 // ---- legacy loop surface -----------------------------------------------------
 
-/// The retired `/loop:*` mutators refuse by name, exactly like Alpha: no worker
-/// ever stood behind those records, and Phoenix's real loop surfaces are named
-/// in the refusal instead.
-fn loop_refused(command: &str, arguments: &str) -> Result<Value, Response> {
-    let requested_id = arguments
-        .trim()
-        .split_whitespace()
-        .next()
-        .unwrap_or_default();
-    let migration = "Migrate to the project autonomy loop (POST /api/projects/{id}/autonomy/perpetual/*) or a dispatched goal loop (POST /api/goals/*).";
-    let retirement =
-        "no worker dispatches these records, so a row that says executing would stand in for work";
-    Ok(json!({
-        "status": "error",
-        "verdict": "failed",
-        "command": format!("/{command}"),
-        "output": format!(
-            "/{command} is retired. {retirement}\nNo record was changed{}. {migration}",
-            if requested_id.is_empty() {
+/// `/goal:pause`, `/goal:resume`, `/goal:cancel`, `/loop:pause` and
+/// `/loop:resume` — flip a goal loop's operator state through the repository.
+///
+/// The loop is resolved by id argument first, then by the request's thread
+/// scope (its active loop). Transition validity is enforced here: only an
+/// active loop pauses, only a paused loop resumes, and only an active or
+/// paused loop cancels — matching the transition table the lifecycle rules
+/// endpoint serves the UI.
+async fn goal_loop_transition(
+    state: &AppState,
+    owner: &str,
+    command: &str,
+    target: GoalState,
+    arguments: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
+    let Some(repository) = state.goal_repository.clone() else {
+        return failure(
+            command,
+            "No durable goal repository is configured; Phoenix cannot change goal-loop state. Select SurrealDB as the primary engine.".to_string(),
+            json!({"changed": false, "reason": "goal repository unconfigured"}),
+        );
+    };
+    let repository = repository.scoped_to(owner);
+    let (goal, thread_id) = if !arguments.trim().is_empty() {
+        let requested = arguments.trim();
+        let goal = repository
+            .get_goal_loop(requested)
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                crate::api_error(
+                    StatusCode::NOT_FOUND,
+                    format!("goal loop {requested} was not found"),
+                )
+            })?;
+        (goal, None)
+    } else if let Some(thread_raw) = context_str(context, "thread_id") {
+        let thread_id = phoenix_core::ThreadId::from_str(thread_raw)
+            .map_err(|_| crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"))?;
+        let goal = repository
+            .active_goal_loop(&thread_id.to_string())
+            .await
+            .map_err(storage_error)?
+            .ok_or_else(|| {
+                crate::api_error(
+                    StatusCode::NOT_FOUND,
+                    format!("thread {thread_id} has no active goal loop to {command}"),
+                )
+            })?;
+        (goal, Some(thread_id.to_string()))
+    } else {
+        return failure(
+            command,
+            "Name a goal-loop id, or supply thread_id in the request context so the thread's active goal loop can be resolved.".to_string(),
+            json!({"changed": false}),
+        );
+    };
+
+    let allowed = match target {
+        GoalState::Paused => goal.state.is_pausable(),
+        GoalState::Active => goal.state.is_resumable(),
+        GoalState::Cancelled => goal.state.is_cancellable(),
+        _ => false,
+    };
+    if !allowed {
+        return failure(
+            command,
+            format!(
+                "Goal loop {} is {} — that state cannot be driven to {} here. Only an active loop pauses, a paused loop resumes, and an active or paused loop cancels.",
+                goal.id,
+                goal.state.as_str(),
+                target.as_str()
+            ),
+            json!({
+                "changed": false,
+                "goal_id": goal.id,
+                "state": goal.state.as_str(),
+            }),
+        );
+    }
+
+    let previous = goal.state.as_str().to_string();
+    let new_state = repository
+        .set_goal_state(&goal.id, target)
+        .await
+        .map_err(storage_error)?;
+    let verdict_line = match new_state {
+        GoalState::Paused => format!(
+            "Goal loop {} paused: it is no longer the thread's active loop, so agent continuation stops here. /goal resume or /loop resume re-arms it.",
+            goal.id
+        ),
+        GoalState::Active => format!(
+            "Goal loop {} resumed: it is the thread's active loop again, and the driver continues from its last verdict.",
+            goal.id
+        ),
+        GoalState::Cancelled => format!(
+            "Goal loop {} cancelled: the record and its turns stay as durable history, and no further turns will be dispatched.",
+            goal.id
+        ),
+        other => format!("Goal loop {} is now {}.", goal.id, other.as_str()),
+    };
+    success(
+        command,
+        format!("{}\n  objective: {}", verdict_line, goal.objective),
+        json!({
+            "changed": true,
+            "goal_id": goal.id,
+            "objective": goal.objective,
+            "previous_state": previous,
+            "state": new_state.as_str(),
+            "thread_id": thread_id,
+        }),
+    )
+}
+
+/// `/goal:list` — the goal loops recorded for the request's thread.
+async fn goal_list(state: &AppState, owner: &str, context: Option<&Value>) -> Result<Value, Response> {
+    let Some(thread_raw) = context_str(context, "thread_id") else {
+        return failure(
+            "/goal list",
+            "A thread_id in the request context is required: goal loops are recorded per thread, so the list is scoped to one thread.".to_string(),
+            json!({"goals": [], "reported": false}),
+        );
+    };
+    let Some(repository) = state.goal_repository.clone() else {
+        return failure(
+            "/goal list",
+            "No durable goal repository is configured; Phoenix cannot read goal loops. Select SurrealDB as the primary engine.".to_string(),
+            json!({"goals": [], "reported": false, "reason": "goal repository unconfigured"}),
+        );
+    };
+    let thread_id = phoenix_core::ThreadId::from_str(thread_raw)
+        .map_err(|_| crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"))?;
+    let repository = repository.scoped_to(owner);
+    let loops = repository
+        .list_goal_loops(&thread_id.to_string())
+        .await
+        .map_err(storage_error)?;
+    let mut out = vec![format!("=== Goal loops on thread {thread_id} ===")];
+    for goal in loops.iter().take(20) {
+        out.push(format!(
+            "  {} | {} | State: {} | Turns: {}/{}",
+            goal.id,
+            truncate_line(&goal.objective, 60),
+            goal.state.as_str(),
+            goal.turns_used,
+            goal.max_turns
+        ));
+    }
+    if loops.is_empty() {
+        out.push("  (no goal loops recorded for this thread)".to_string());
+    }
+    success(
+        "/goal list",
+        out.join("\n"),
+        json!({
+            "thread_id": thread_id.to_string(),
+            "count": loops.len(),
+            "goals": loops.iter().map(|goal| json!({
+                "id": goal.id,
+                "objective": goal.objective,
+                "state": goal.state.as_str(),
+                "turns_used": goal.turns_used,
+                "max_turns": goal.max_turns,
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+/// `/schedule:list` — the durable scheduled jobs this owner can see.
+async fn schedule_list(state: &AppState, owner: &str) -> Result<Value, Response> {
+    let Some(repository) = state.scheduled_job_repository.clone() else {
+        return failure(
+            "/schedule list",
+            "No durable scheduled-job repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"jobs": [], "reported": false, "reason": "scheduled-job repository unconfigured"}),
+        );
+    };
+    let repository = repository.scoped_to(owner);
+    let jobs = repository.list_scheduled_jobs().await.map_err(storage_error)?;
+    let mut out = vec![format!("=== Scheduled jobs ({}) ===", jobs.len())];
+    for job in jobs.iter().take(20) {
+        out.push(format!(
+            "  {} | {} | {} | next {} | last {}",
+            job.id,
+            truncate_line(&job.name, 40),
+            job.state.as_str(),
+            job.next_run_at,
+            job.last_status.as_deref().unwrap_or("never run")
+        ));
+    }
+    if jobs.is_empty() {
+        out.push("  (no scheduled jobs; /schedule <cron> <prompt> creates one)".to_string());
+    }
+    success(
+        "/schedule list",
+        out.join("\n"),
+        json!({
+            "count": jobs.len(),
+            "jobs": jobs.iter().map(|job| json!({
+                "id": job.id,
+                "name": job.name,
+                "state": job.state.as_str(),
+                "schedule": job.schedule,
+                "cron": job.schedule_cron,
+                "next_run_at": job.next_run_at,
+                "last_status": job.last_status,
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+/// `/schedule:pause` and `/schedule:resume` — flip a job's durable state so
+/// the scheduler's worker stops or restarts claiming its occurrences.
+async fn schedule_set_state(
+    state: &AppState,
+    owner: &str,
+    command: &str,
+    arguments: &str,
+    target: JobState,
+) -> Result<Value, Response> {
+    let job_id = arguments.trim();
+    if job_id.is_empty() || job_id.contains(char::is_whitespace) {
+        return failure(
+            command,
+            format!("Usage: {command} <job-id>\nList ids with /schedule list."),
+            json!({}),
+        );
+    }
+    let Some(repository) = state.scheduled_job_repository.clone() else {
+        return failure(
+            command,
+            "No durable scheduled-job repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"changed": false, "reason": "scheduled-job repository unconfigured"}),
+        );
+    };
+    let repository = repository.scoped_to(owner);
+    let job = repository
+        .get_scheduled_job(job_id)
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| {
+            crate::api_error(StatusCode::NOT_FOUND, format!("scheduled job {job_id} was not found"))
+        })?;
+    let allowed = match target {
+        JobState::Paused => job.state == JobState::Active,
+        JobState::Active => job.state == JobState::Paused,
+        _ => false,
+    };
+    if !allowed {
+        return failure(
+            command,
+            format!(
+                "Scheduled job {job_id} is {} — only an active job pauses and a paused job resumes.",
+                job.state.as_str()
+            ),
+            json!({"changed": false, "job_id": job_id, "state": job.state.as_str()}),
+        );
+    }
+    repository
+        .set_scheduled_job_state(job_id, target)
+        .await
+        .map_err(storage_error)?;
+    success(
+        command,
+        format!(
+            "Scheduled job {job_id} is now {}.\n  name: {}\n  cron: {}",
+            target.as_str(),
+            job.name,
+            job.schedule_cron.as_deref().unwrap_or(&job.schedule)
+        ),
+        json!({
+            "changed": true,
+            "job_id": job_id,
+            "previous_state": job.state.as_str(),
+            "state": target.as_str(),
+        }),
+    )
+}
+
+/// `/schedule:remove` — delete a job and its queue entries.
+async fn schedule_remove(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+    let job_id = arguments.trim();
+    if job_id.is_empty() || job_id.contains(char::is_whitespace) {
+        return failure(
+            "/schedule remove",
+            "Usage: /schedule remove <job-id>\nList ids with /schedule list.".to_string(),
+            json!({}),
+        );
+    }
+    let Some(repository) = state.scheduled_job_repository.clone() else {
+        return failure(
+            "/schedule remove",
+            "No durable scheduled-job repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"removed": false, "reason": "scheduled-job repository unconfigured"}),
+        );
+    };
+    let repository = repository.scoped_to(owner);
+    let removed = repository
+        .remove_scheduled_job(job_id)
+        .await
+        .map_err(storage_error)?;
+    if !removed {
+        return failure(
+            "/schedule remove",
+            format!("Scheduled job {job_id} was not found, so nothing was removed."),
+            json!({"removed": false, "job_id": job_id}),
+        );
+    }
+    success(
+        "/schedule remove",
+        format!("Scheduled job {job_id} removed; the scheduler will not claim further occurrences for it."),
+        json!({"removed": true, "job_id": job_id}),
+    )
+}
+
+/// `/schedule:runs` — recent run history for one job.
+async fn schedule_runs(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+    let job_id = arguments.trim();
+    if job_id.is_empty() || job_id.contains(char::is_whitespace) {
+        return failure(
+            "/schedule runs",
+            "Usage: /schedule runs <job-id>\nList ids with /schedule list.".to_string(),
+            json!({}),
+        );
+    }
+    let Some(repository) = state.scheduled_job_repository.clone() else {
+        return failure(
+            "/schedule runs",
+            "No durable scheduled-job repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"runs": [], "reported": false, "reason": "scheduled-job repository unconfigured"}),
+        );
+    };
+    let repository = repository.scoped_to(owner);
+    let job = repository
+        .get_scheduled_job(job_id)
+        .await
+        .map_err(storage_error)?
+        .ok_or_else(|| {
+            crate::api_error(StatusCode::NOT_FOUND, format!("scheduled job {job_id} was not found"))
+        })?;
+    let runs = repository
+        .list_scheduled_runs(job_id, 20)
+        .await
+        .map_err(storage_error)?;
+    let mut out = vec![format!("=== Runs of {job_id} ({}) ===", runs.len())];
+    for run in runs.iter() {
+        out.push(format!(
+            "  {} | {} | run {}{}",
+            run.scheduled_instant,
+            run.status,
+            run.run_id.as_deref().unwrap_or("-"),
+            run.detail
+                .as_deref()
+                .map(|detail| format!(" | {}", truncate_line(detail, 80)))
+                .unwrap_or_default()
+        ));
+    }
+    if runs.is_empty() {
+        out.push("  (no runs recorded yet)".to_string());
+    }
+    success(
+        "/schedule runs",
+        out.join("\n"),
+        json!({
+            "job_id": job_id,
+            "job_name": job.name,
+            "count": runs.len(),
+            "runs": runs.iter().map(|run| json!({
+                "scheduled_instant": run.scheduled_instant,
+                "status": run.status,
+                "run_id": run.run_id,
+                "detail": run.detail,
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+/// `/memory:remember` — write one durable memory record for this owner.
+async fn memory_remember(
+    state: &AppState,
+    owner: &str,
+    arguments: &str,
+) -> Result<Value, Response> {
+    let content = arguments.trim();
+    if content.is_empty() {
+        return failure(
+            "/memory remember",
+            "Usage: /memory remember <fact to keep>\nThe text is stored verbatim as a durable knowledge record for this owner.".to_string(),
+            json!({}),
+        );
+    }
+    if content.len() > 16_384 {
+        return failure(
+            "/memory remember",
+            format!("The record is {} bytes; the substrate accepts at most 16384.", content.len()),
+            json!({}),
+        );
+    }
+    let request: phoenix_storage_surrealdb::memory_substrate::RememberRequest =
+        serde_json::from_value(json!({
+            "content": content,
+            "source_kind": "slash_command",
+        }))
+        .map_err(|error| {
+            crate::api_error(
+                StatusCode::BAD_REQUEST,
+                format!("the memory record was rejected: {error}"),
+            )
+        })?;
+    let record_id = state
+        .memory
+        .for_owner(owner)
+        .remember_substrate_record(request)
+        .await
+        .map_err(|error| {
+            crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the memory record could not be stored: {error}"),
+            )
+        })?;
+    success(
+        "/memory remember",
+        format!("Remembered {record_id}: {}", truncate_line(content, 80)),
+        json!({"record_id": record_id, "content_length": content.len()}),
+    )
+}
+
+/// `/memory:forget` — withdraw one memory record by id.
+async fn memory_forget(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+    let record_id = arguments.trim();
+    if record_id.is_empty() || record_id.contains(char::is_whitespace) {
+        return failure(
+            "/memory forget",
+            "Usage: /memory forget <record-id>\nFind ids with /memory search.".to_string(),
+            json!({}),
+        );
+    }
+    let forgotten = state
+        .memory
+        .for_owner(owner)
+        .forget_substrate_or_invalidate(record_id)
+        .await
+        .map_err(|error| {
+            crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the memory record could not be forgotten: {error}"),
+            )
+        })?;
+    if !forgotten {
+        return failure(
+            "/memory forget",
+            format!("No live memory record with id {record_id} for this owner; already-forgotten records report no fresh success."),
+            json!({"forgotten": false, "record_id": record_id}),
+        );
+    }
+    success(
+        "/memory forget",
+        format!("Memory record {record_id} withdrawn; it will no longer be recalled."),
+        json!({"forgotten": true, "record_id": record_id}),
+    )
+}
+
+/// `/memory:search` — keyword search over this owner's durable memories.
+async fn memory_search(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+    let query = arguments.trim();
+    if query.is_empty() {
+        return failure(
+            "/memory search",
+            "Usage: /memory search <query>".to_string(),
+            json!({}),
+        );
+    }
+    let hits = state
+        .memory
+        .for_owner(owner)
+        .search(query, None, 10)
+        .await
+        .map_err(|error| {
+            crate::api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("the memory search failed: {error}"),
+            )
+        })?;
+    let mut out = vec![format!("=== Memories matching '{query}' ({}) ===", hits.len())];
+    for hit in hits.iter() {
+        out.push(format!(
+            "  {:.2} | {} | {}",
+            hit.score,
+            hit.item.id,
+            truncate_line(&hit.item.content, 120)
+        ));
+    }
+    if hits.is_empty() {
+        out.push("  (no memories matched)".to_string());
+    }
+    success(
+        "/memory search",
+        out.join("\n"),
+        json!({
+            "query": query,
+            "count": hits.len(),
+            "hits": hits.iter().map(|hit| json!({
+                "id": hit.item.id,
+                "score": hit.score,
+                "content": hit.item.content,
+                "summary": hit.item.summary,
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+/// `/session:list` — the operator's conversation threads, newest first.
+async fn session_list(state: &AppState, owner: &str) -> Result<Value, Response> {
+    let Some(repository) = state.conversation_repository.clone() else {
+        return failure(
+            "/session list",
+            "No conversation repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"threads": [], "reported": false, "reason": "conversation repository unconfigured"}),
+        );
+    };
+    let threads = repository
+        .scoped_to(owner)
+        .list_threads_page(0, 20)
+        .await
+        .map_err(storage_error)?;
+    let mut out = vec![format!("=== Sessions ({}) ===", threads.len())];
+    for thread in threads.iter() {
+        out.push(format!(
+            "  {} | {} | updated {}",
+            thread.id,
+            thread
+                .title
+                .as_deref()
+                .map(|title| truncate_line(title, 48))
+                .unwrap_or_else(|| "(untitled)".to_string()),
+            thread.updated_at
+        ));
+    }
+    if threads.is_empty() {
+        out.push("  (no sessions yet)".to_string());
+    }
+    success(
+        "/session list",
+        out.join("\n"),
+        json!({
+            "count": threads.len(),
+            "threads": threads.iter().map(|thread| json!({
+                "id": thread.id,
+                "title": thread.title,
+                "workspace": thread.workspace,
+                "created_at": thread.created_at,
+                "updated_at": thread.updated_at,
+            })).collect::<Vec<_>>(),
+        }),
+    )
+}
+
+/// `/session:new` — create a new conversation thread.
+async fn session_new(state: &AppState, owner: &str, arguments: &str) -> Result<Value, Response> {
+    let Some(repository) = state.conversation_repository.clone() else {
+        return failure(
+            "/session new",
+            "No conversation repository is configured; select SurrealDB as the primary engine.".to_string(),
+            json!({"created": false, "reason": "conversation repository unconfigured"}),
+        );
+    };
+    let title = arguments.trim();
+    if title.len() > 200 {
+        return failure(
+            "/session new",
+            format!("The title is {} bytes; use at most 200.", title.len()),
+            json!({}),
+        );
+    }
+    let thread_id = phoenix_core::ThreadId::new();
+    repository
+        .create_thread(thread_id, (!title.is_empty()).then_some(title), None)
+        .await
+        .map_err(storage_error)?;
+    success(
+        "/session new",
+        format!(
+            "New session {thread_id} created{}.",
+            if title.is_empty() {
                 String::new()
             } else {
-                format!(" for {requested_id}")
+                format!(" with title '{title}'")
             }
         ),
-        "data": {
-            "retired": true,
-            "changed": false,
-            "goal_id": if requested_id.is_empty() {
-                Value::Null
-            } else {
-                json!(requested_id)
-            },
-            "migration": migration,
-        },
-        "autonomous_directives": [],
-    }))
+        json!({
+            "created": true,
+            "thread_id": thread_id.to_string(),
+            "title": if title.is_empty() { Value::Null } else { json!(title) },
+        }),
+    )
+}
+
+/// The display truncation shared by the command renderers: a longer string is
+/// cut on a char boundary with an ellipsis, never mid-codepoint.
+fn truncate_line(text: &str, max_chars: usize) -> String {
+    if text.chars().count() <= max_chars {
+        return text.to_string();
+    }
+    let cut: String = text.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{cut}…")
 }
 
 // ---- goals -------------------------------------------------------------------
@@ -1126,6 +1877,20 @@ async fn goal_create(
     arguments: &str,
     context: Option<&Value>,
 ) -> Result<Value, Response> {
+    goal_loop_create(state, owner, "/goal create", arguments, context).await
+}
+
+/// `/goal:create` and `/loop:start` — record an objective as a durable,
+/// dispatched goal loop bound to the request's thread. The two commands are
+/// the same record on purpose: the dispatched goal-loop domain is the real
+/// loop surface, so `/loop start` creates exactly what `/goal create` does.
+async fn goal_loop_create(
+    state: &AppState,
+    owner: &str,
+    command: &str,
+    arguments: &str,
+    context: Option<&Value>,
+) -> Result<Value, Response> {
     let objective = {
         let trimmed = arguments.trim();
         if trimmed.is_empty() {
@@ -1136,7 +1901,7 @@ async fn goal_create(
     };
     let Some(thread_raw) = context_str(context, "thread_id") else {
         return failure(
-            "/goal create",
+            command,
             "A thread_id in the request context is required: Phoenix records the objective as a durable goal loop bound to that thread, so the worker has somewhere to dispatch it.".to_string(),
             json!({"created_goal_record": false}),
         );
@@ -1145,7 +1910,7 @@ async fn goal_create(
         .map_err(|_| crate::api_error(StatusCode::BAD_REQUEST, "invalid thread id"))?;
     let Some(repository) = state.goal_repository.clone() else {
         return failure(
-            "/goal create",
+            command,
             "No durable goal repository is configured; Phoenix cannot record the objective. Select SurrealDB as the primary engine.".to_string(),
             json!({"created_goal_record": false}),
         );
@@ -1158,7 +1923,7 @@ async fn goal_create(
     Ok(json!({
         "status": "success",
         "verdict": "succeeded",
-        "command": "/goal create",
+        "command": command,
         "output": format!(
             "Objective accepted and recorded as durable goal loop {goal_id} on thread {thread_id}: {objective}\nThe loop is dispatched by the agent task worker; a completed turn is still not a verified one until its acceptance criteria are met."
         ),
@@ -2757,5 +3522,86 @@ mod tests {
         assert_eq!(derive_overall(&[pass.clone(), unknown.clone()]), "degraded");
         let failed = probe_check("c", false, "no".into(), None);
         assert_eq!(derive_overall(&[pass, unknown, failed]), "not_ready");
+    }
+
+    #[test]
+    fn the_goal_and_loop_families_resolve_their_full_verb_sets() {
+        assert_eq!(canonical_name("goal", "pause"), "goal:pause");
+        assert_eq!(canonical_name("goal", "resume id-1"), "goal:resume");
+        assert_eq!(remapped_arguments("goal", "resume id-1"), "id-1");
+        assert_eq!(canonical_name("goal", "cancel"), "goal:cancel");
+        assert_eq!(canonical_name("goal", "stop"), "goal:cancel");
+        assert_eq!(canonical_name("goal", "list"), "goal:list");
+        // Bare `/goal` and free text stay the built-in prompt command.
+        assert_eq!(canonical_name("goal", ""), "goal");
+        assert_eq!(canonical_name("goal", "write the report"), "goal");
+        assert_eq!(remapped_arguments("goal", "write the report"), "write the report");
+        // `/loop` keeps its verbs and defaults bare `/loop` to read-only status.
+        assert_eq!(canonical_name("loop", "start"), "loop:start");
+        assert_eq!(canonical_name("loop", ""), "loop:status");
+        assert_eq!(canonical_name("loop", "pause"), "loop:pause");
+        assert_eq!(canonical_name("loop", "resume"), "loop:resume");
+    }
+
+    #[test]
+    fn the_schedule_family_only_consumes_single_id_arguments() {
+        assert_eq!(canonical_name("schedule", "list"), "schedule:list");
+        assert_eq!(canonical_name("schedule", "pause job-1"), "schedule:pause");
+        assert_eq!(remapped_arguments("schedule", "resume job-1"), "job-1");
+        assert_eq!(canonical_name("schedule", "runs job-1"), "schedule:runs");
+        assert_eq!(canonical_name("schedule", "remove job-1"), "schedule:remove");
+        // A cron payload whose prompt starts with a verb is create, not a remap.
+        assert_eq!(canonical_name("schedule", "*/15 * * * * list"), "schedule");
+        assert_eq!(remapped_arguments("schedule", "*/15 * * * * list"), "*/15 * * * * list");
+        // Bare `/schedule` stays the create handler with its usage message.
+        assert_eq!(canonical_name("schedule", ""), "schedule");
+    }
+
+    #[test]
+    fn the_memory_and_session_families_resolve_their_verbs() {
+        assert_eq!(canonical_name("memory", "remember ship the port"), "memory:remember");
+        assert_eq!(remapped_arguments("memory", "remember ship the port"), "ship the port");
+        assert_eq!(canonical_name("memory", "forget rec-1"), "memory:forget");
+        assert_eq!(canonical_name("memory", "search goals"), "memory:search");
+        // Bare `/memory` and free text stay the built-in prompt command.
+        assert_eq!(canonical_name("memory", ""), "memory");
+        assert_eq!(canonical_name("memory", "what do you know"), "memory");
+        assert_eq!(canonical_name("session", "list"), "session:list");
+        assert_eq!(canonical_name("session", ""), "session:list");
+        assert_eq!(canonical_name("session", "new release notes"), "session:new");
+        assert_eq!(remapped_arguments("session", "new release notes"), "release notes");
+        assert_eq!(canonical_name("sessions", "list"), "session:list");
+    }
+
+    #[test]
+    fn the_agent_family_maps_onto_the_subagent_handlers() {
+        assert_eq!(canonical_name("agent", "spawn reviewer"), "subagent:spawn");
+        assert_eq!(remapped_arguments("agent", "spawn reviewer"), "reviewer");
+        assert_eq!(canonical_name("agent", "list"), "subagent:list");
+        assert_eq!(canonical_name("agent", "status"), "subagent:list");
+        assert_eq!(canonical_name("subagents", "spawn"), "subagent:spawn");
+    }
+
+    #[test]
+    fn every_advertised_system_command_has_a_native_handler() {
+        // The catalog advertises `has_handler` per command; a name in the
+        // system catalog without a dispatch arm answers 501 at execute time.
+        // This pins the catalog and `has_handler` together.
+        for command in alpha_system_catalog().commands {
+            assert!(
+                has_handler(&command),
+                "system command `/{}` is advertised but has no registered handler",
+                command.name
+            );
+        }
+    }
+
+    #[test]
+    fn display_truncation_stays_on_char_boundaries() {
+        assert_eq!(truncate_line("short", 10), "short");
+        assert_eq!(truncate_line("x".repeat(10).as_str(), 10), "x".repeat(10));
+        let truncated = truncate_line("abcdef", 4);
+        assert_eq!(truncated, "abc…");
+        assert_eq!(truncate_line("héllo wörld", 5).chars().count(), 5);
     }
 }

@@ -7,10 +7,12 @@
 //! The API path eliminates the model download and ~2.9GB RAM overhead.
 
 use super::db::Store;
+#[cfg(feature = "local-gguf")]
 use super::local_engine::{DEFAULT_EMBED_MODEL_URI, EmbeddingEngine, pull_model};
 use once_cell::sync::OnceCell;
 use std::sync::Mutex;
 
+#[cfg(feature = "local-gguf")]
 static ENGINE: OnceCell<Mutex<EmbeddingEngine>> = OnceCell::new();
 
 /// Disable llama.cpp's C-level logging globally.
@@ -18,6 +20,7 @@ static ENGINE: OnceCell<Mutex<EmbeddingEngine>> = OnceCell::new();
 /// Must be called once before creating any EmbeddingEngine.
 /// Routes all llama.cpp log output through the tracing framework
 /// with logging disabled — zero stderr pollution.
+#[cfg(feature = "local-gguf")]
 fn silence_llama_logs() {
     use llama_cpp_2::{LogOptions, send_logs_to_tracing};
     send_logs_to_tracing(LogOptions::default().with_logs_enabled(false));
@@ -32,6 +35,8 @@ fn silence_llama_logs() {
 /// Returns Err immediately when:
 /// - `config.memory.vector_enabled = false`
 /// - `[memory.embedding]` API is configured (API path used instead)
+/// - the `local-gguf` feature is not compiled (API path only)
+#[cfg(feature = "local-gguf")]
 pub fn get_engine() -> Result<&'static Mutex<EmbeddingEngine>, String> {
     if !super::vector_enabled() {
         return Err(
@@ -69,6 +74,7 @@ pub fn get_engine() -> Result<&'static Mutex<EmbeddingEngine>, String> {
 
 /// Verify the CPU supports the instruction sets required by llama.cpp.
 /// Returns Err on x86 without AVX; passes through on ARM/other architectures.
+#[cfg(feature = "local-gguf")]
 fn check_cpu_features() -> Result<(), String> {
     #[cfg(target_arch = "x86_64")]
     {
@@ -84,6 +90,7 @@ fn check_cpu_features() -> Result<(), String> {
 }
 
 /// Returns the engine if already initialized, without triggering a download.
+#[cfg(feature = "local-gguf")]
 pub fn engine_if_ready() -> Option<&'static Mutex<EmbeddingEngine>> {
     ENGINE.get()
 }
@@ -131,6 +138,7 @@ const CHUNK_OVERLAP_CHARS: usize = 480;
 /// No-op when `config.memory.vector_enabled = false`.
 ///
 /// Lock ordering: engine first (embed), then store (insert). Never both at once.
+#[cfg(feature = "local-gguf")]
 pub fn embed_content(store: &Mutex<Store>, body: &str) -> Result<(), String> {
     if !super::vector_enabled() {
         return Ok(());
@@ -338,6 +346,7 @@ pub(super) async fn run_api_backfill(store: &'static Mutex<Store>) -> (usize, us
     (stored, count)
 }
 
+#[cfg(feature = "local-gguf")]
 pub(super) fn backfill_embeddings(store: &Mutex<Store>) {
     if !super::vector_enabled() {
         tracing::info!("Vector embeddings disabled — skipping backfill");
@@ -624,4 +633,33 @@ pub async fn embed_content_api(store: &'static Mutex<Store>, body: &str) -> Resu
 /// Returns the embedding vector, or Err if the API call fails.
 pub async fn embed_query_api(query: &str) -> Result<Vec<f32>, String> {
     embed_via_api(query).await
+}
+
+// ---------------------------------------------------------------------------
+// No-local-gguf stubs: the API embedder is the only path, and the local
+// engine surfaces exist as failures so callers' signatures hold unchanged.
+// ---------------------------------------------------------------------------
+
+#[cfg(not(feature = "local-gguf"))]
+pub fn get_engine() -> Result<&'static Mutex<EmbeddingEngine>, String> {
+    Err("local GGUF embedding not compiled (feature `local-gguf`); \
+         configure [memory.embedding] for the API path"
+        .into())
+}
+
+#[cfg(not(feature = "local-gguf"))]
+pub fn engine_if_ready() -> Option<&'static Mutex<EmbeddingEngine>> {
+    None
+}
+
+#[cfg(not(feature = "local-gguf"))]
+pub fn embed_content(_store: &Mutex<Store>, _body: &str) -> Result<(), String> {
+    Err("local GGUF embedding not compiled (feature `local-gguf`); \
+         configure [memory.embedding] for the API path"
+        .into())
+}
+
+#[cfg(not(feature = "local-gguf"))]
+pub(super) fn backfill_embeddings(_store: &Mutex<Store>) {
+    tracing::info!("Local GGUF backfill not compiled; the API backfill covers embeddings");
 }

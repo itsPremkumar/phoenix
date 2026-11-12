@@ -31,11 +31,35 @@ pub mod rsi_subsystem;
 pub mod rsi_sync;
 pub mod section_rank;
 pub mod self_update;
+pub mod shim;
 pub mod skills;
 pub mod timezone;
 pub mod tokenizer;
 pub mod toml_merge;
 pub mod tools;
+
+// Path bridges: much of the ported tree references the shim layers at the
+// crate root (`crate::db`, `crate::services`, `crate::config`,
+// `crate::utils`, `crate::memory`, `crate::decisions`) because that is
+// where the upstream OpenCrabs modules lived. The shim trees are the
+// canonical homes now.
+pub use shim::{
+    channels, cli, config, cron, db, decisions, memory, services, tui, usage, utils,
+};
+
+/// Upstream OpenCrabs rooted nearly everything at `crate::brain::…`. The
+/// ported homes are aliased here so callers' original paths resolve:
+/// `brain::provider` and `brain::tools` are the same modules at the crate
+/// root, and the child-brain prompt helpers live in the subagent tool tree.
+pub mod brain {
+    pub use crate::agent;
+    pub use crate::provider;
+    pub use crate::tools;
+    pub use crate::tools::subagent::brain::{brain_status_label, child_prompt, child_system_brain};
+}
+
+/// The crate version, as the upstream self-update path expects.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 // Brain re-exports
 pub use commands::{CommandLoader, UserCommand};

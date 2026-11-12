@@ -192,6 +192,13 @@ impl CommandCatalog {
                 "List the tools available in this session with a one-line description of each.",
             ),
             Command::builtin(
+                "mcp",
+                "List the MCP servers this session can reach and their tools.",
+                "List the MCP servers configured in this session and the tools each one \
+                 exposes, with a one-line description per tool. If no MCP servers are \
+                 connected, say so plainly.",
+            ),
+            Command::builtin(
                 "plan",
                 "Publish or update the plan for the current task.",
                 "Publish the plan for the current task as a list of steps with their status, \
@@ -244,6 +251,49 @@ impl CommandCatalog {
                 "Estimate what the current session has cost.",
                 "Estimate what the current session has cost, with the token counts and the \
                  price per model.",
+            ),
+            Command::builtin(
+                "swarm",
+                "Plan a multi-agent swarm for the requested objective.",
+                "The operator wants a multi-agent swarm. Break the requested objective into \
+                 specialized roles, propose the swarm roster with each agent's role and its \
+                 assigned subtasks, the coordination order between them, and how their \
+                 results merge. Do not claim any agent was spawned: present the plan and ask \
+                 for confirmation before dispatching. The operator's request follows.",
+            ),
+            Command::builtin(
+                "research",
+                "Run a structured multi-stage research pass.",
+                "Research the operator's topic in stages: first state what is being asked and \
+                 the search strategy, then gather sources with the available search and read \
+                 tools, then synthesize findings with citations, and end with what remains \
+                 unverified. Prefer primary sources and say when evidence conflicts. The \
+                 operator's request follows.",
+            ),
+            Command::builtin(
+                "code",
+                "Make a focused code change and report its verification.",
+                "Make the requested code change. Follow the repository's own conventions, \
+                 keep the change minimal, and finish by stating exactly which checks you ran \
+                 (build, tests, lint) with their results. Never report a check you did not \
+                 run. The operator's request follows.",
+            ),
+            Command::builtin(
+                "verify",
+                "Verify the current work by running real checks.",
+                "Verify the current work by running the project's own declared checks (test \
+                 scripts, typecheck, lint) rather than reading code. Report each command you \
+                 ran with its real exit status and output summary, and separate what passed \
+                 from what was not covered. Do not weaken a failing test to make it pass; \
+                 report the failure instead. The operator's request follows.",
+            ),
+            Command::builtin(
+                "browser",
+                "Drive the browser against a target and report what was observed.",
+                "Use the browser tools to open the target the operator names, exercise it, \
+                 and report what was actually observed — URLs, visible content, errors — \
+                 separating observation from inference. If no browser tool is available, say \
+                 so instead of simulating results. The operator's request follows.",
             ),
         ];
         Self { commands }

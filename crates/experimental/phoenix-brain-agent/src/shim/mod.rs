@@ -8,10 +8,13 @@
 //! brain calls.
 
 pub mod channels;
+pub mod cli;
 pub mod config;
+pub mod cron;
 pub mod db;
 pub mod decisions;
 pub mod memory;
 pub mod services;
 pub mod tui;
+pub mod usage;
 pub mod utils;

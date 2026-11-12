@@ -149,6 +149,13 @@ impl GoalRepository for SurrealGoalRepository {
             .map_err(storage)
     }
 
+    async fn set_goal_state(&self, goal_id: &str, state: GoalState) -> Result<GoalState> {
+        self.core
+            .set_goal_state_for_owner(goal_id, &self.owner_id, state)
+            .await
+            .map_err(storage)
+    }
+
     async fn list_goal_turns(&self, goal_id: &str) -> Result<Vec<GoalLoopTurn>> {
         let records: Vec<GoalLoopTurnRecord> = self
             .core

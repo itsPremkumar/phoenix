@@ -23,8 +23,8 @@ impl SessionService {
         Self { context }
     }
 
-    /// Access the underlying database pool
-    pub fn pool(&self) -> crate::db::Pool {
+    /// Access the underlying database store
+    pub fn pool(&self) -> crate::shim::db::Pool {
         self.context.pool()
     }
 
@@ -260,24 +260,10 @@ impl SessionService {
         id: Uuid,
         dir: Option<String>,
     ) -> Result<()> {
-        use crate::shim::db::interact_err;
-        use rusqlite::params;
-
-        let id_str = id.to_string();
-        let now = Utc::now().timestamp();
         self.context
             .pool()
-            .get()
+            .update_session_working_directory(&id.to_string(), dir)
             .await
-            .context("Failed to get connection")?
-            .interact(move |conn| {
-                conn.execute(
-                    "UPDATE sessions SET working_directory = ?1, updated_at = ?2 WHERE id = ?3",
-                    params![dir, now, id_str],
-                )
-            })
-            .await
-            .map_err(interact_err)?
             .context("Failed to update session working directory")?;
         Ok(())
     }
@@ -285,23 +271,10 @@ impl SessionService {
     /// Mark that auto-title generation has been attempted for this session.
     /// Prevents re-triggering auto-title on subsequent messages.
     pub async fn mark_auto_title_attempted(&self, id: Uuid) -> Result<()> {
-        use crate::shim::db::interact_err;
-        use rusqlite::params;
-
-        let id_str = id.to_string();
         self.context
             .pool()
-            .get()
+            .set_auto_title_attempted(&id.to_string(), true)
             .await
-            .context("Failed to get connection")?
-            .interact(move |conn| {
-                conn.execute(
-                    "UPDATE sessions SET auto_title_attempted = 1 WHERE id = ?1",
-                    params![id_str],
-                )
-            })
-            .await
-            .map_err(interact_err)?
             .context("Failed to mark auto_title_attempted")?;
         Ok(())
     }
@@ -313,23 +286,10 @@ impl SessionService {
     /// forever, because the attempt flag is set BEFORE the LLM call to
     /// prevent race conditions. Issue #118.
     pub async fn reset_auto_title_attempted(&self, id: Uuid) -> Result<()> {
-        use crate::shim::db::interact_err;
-        use rusqlite::params;
-
-        let id_str = id.to_string();
         self.context
             .pool()
-            .get()
+            .set_auto_title_attempted(&id.to_string(), false)
             .await
-            .context("Failed to get connection")?
-            .interact(move |conn| {
-                conn.execute(
-                    "UPDATE sessions SET auto_title_attempted = 0 WHERE id = ?1",
-                    params![id_str],
-                )
-            })
-            .await
-            .map_err(interact_err)?
             .context("Failed to reset auto_title_attempted")?;
         Ok(())
     }

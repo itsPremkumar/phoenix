@@ -47,7 +47,7 @@ pub(crate) mod shutdown;
 pub(crate) mod tool_loop;
 pub(crate) mod tool_repeat;
 pub(crate) mod truncation;
-mod types;
+pub mod types;
 
 pub use builder::{AgentService, BrainRebuild};
 pub use gaslighting::{is_gaslighting_preamble, strip_gaslighting_preamble};

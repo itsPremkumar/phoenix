@@ -10,10 +10,15 @@
 //! What was NOT copied: rerank, generation, query expansion, progress bars
 //! (callers already suppress stdio and log via tracing), session management.
 
+#[cfg(feature = "local-gguf")]
 use llama_cpp_2::context::params::LlamaContextParams;
+#[cfg(feature = "local-gguf")]
 use llama_cpp_2::llama_backend::LlamaBackend;
+#[cfg(feature = "local-gguf")]
 use llama_cpp_2::llama_batch::LlamaBatch;
+#[cfg(feature = "local-gguf")]
 use llama_cpp_2::model::params::LlamaModelParams;
+#[cfg(feature = "local-gguf")]
 use llama_cpp_2::model::{AddBos, LlamaModel};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -51,7 +56,11 @@ pub struct PullResult {
 /// `super::embedding`). Each embed call creates a context sized for the
 /// input, which is what makes arbitrary-length chunks safe together with
 /// the caller-side byte cap.
+/// Compiled only with the `local-gguf` feature (it carries the llama.cpp
+/// C++ dependency); without it this is an inert stub so callers'
+/// signatures hold and the API embedder is the only path.
 #[derive(Debug)]
+#[cfg(feature = "local-gguf")]
 pub struct EmbeddingEngine {
     backend: LlamaBackend,
     model: Arc<LlamaModel>,
@@ -76,6 +85,7 @@ pub(crate) fn embedding_model_params() -> LlamaModelParams {
     LlamaModelParams::default().with_n_gpu_layers(0)
 }
 
+#[cfg(feature = "local-gguf")]
 impl EmbeddingEngine {
     /// Load a GGUF model from disk.
     pub fn new(model_path: &Path) -> Result<Self, String> {
@@ -305,6 +315,7 @@ fn download_from_hf(hf: &HfRef, local_path: &Path, etag_path: &Path) -> Result<(
 /// Pull a model: download if missing or if the remote ETag moved.
 ///
 /// `refresh = true` forces a re-download. Returns the local path either way.
+#[cfg(feature = "local-gguf")]
 pub fn pull_model(model_uri: &str, refresh: bool) -> Result<PullResult, String> {
     let cache_dir = model_cache_dir();
 
@@ -345,3 +356,9 @@ pub fn pull_model(model_uri: &str, refresh: bool) -> Result<PullResult, String> 
         size_bytes,
     })
 }
+
+/// Inert engine stub for builds without the `local-gguf` feature: the type
+/// exists so `embedding::get_engine` / `engine_if_ready` signatures hold,
+/// while those functions always fail over to the API path.
+#[cfg(not(feature = "local-gguf"))]
+pub struct EmbeddingEngine;

@@ -5657,6 +5657,13 @@ impl SurrealCoreStore {
         } else {
             crate::GoalState::Active
         };
+        // An operator pause/cancel outranks the turn's own continuation: the
+        // judged turn is still recorded, but it must not resurrect a loop the
+        // operator stopped.
+        let next_state = match current_state {
+            crate::GoalState::Paused | crate::GoalState::Cancelled => current_state,
+            _ => next_state,
+        };
 
         goal.turns_used += 1;
         goal.last_verdict = Some(judgement.verdict.as_str().to_string());
@@ -5666,6 +5673,40 @@ impl SurrealCoreStore {
 
         self.upsert(goal.id.clone(), goal).await?;
         Ok(next_state)
+    }
+
+    /// Set a goal loop's state directly (`Paused`, `Cancelled`, back to `Active`).
+    ///
+    /// The operator control behind `/goal pause|resume|cancel` and
+    /// `/loop pause|resume`; transition validity is the caller's policy.
+    /// Fails when no loop with this record id exists for the owner, so a
+    /// stale id cannot silently no-op.
+    pub async fn set_goal_state_for_owner(
+        &self,
+        goal_record_id: &str,
+        owner_id: &str,
+        state: crate::GoalState,
+    ) -> SurrealResult<crate::GoalState> {
+        let goal_id = Self::id("goal_loop", goal_record_id);
+        let response = self
+            .engine
+            .query_with::<GoalLoopRecord>(
+                "SELECT * FROM $id WHERE owner_id = $owner;",
+                vec![
+                    ("id", value(goal_id)),
+                    ("owner", value(owner_id)),
+                ],
+            )
+            .await?;
+        let Some(mut goal) = response.into_iter().next() else {
+            return Err(SurrealError::Record(
+                "goal loop does not exist for owner".into(),
+            ));
+        };
+        goal.state = state.as_str().to_string();
+        goal.updated_at = Datetime::now();
+        self.upsert(goal.id.clone(), goal).await?;
+        Ok(state)
     }
 
     /// List the turns of a goal loop.
