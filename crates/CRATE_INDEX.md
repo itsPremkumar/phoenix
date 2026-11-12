@@ -43,6 +43,7 @@ same thing for the running binary.
 | `phoenix-provider-types` | contract | live | provider wire formats | - |
 | `phoenix-acp` | engine | live | agent wire vocabulary | phoenix-agent-types |
 | `phoenix-agent-runtime` | engine | parked | agent wire vocabulary | phoenix-agent-types |
+| `phoenix-bot` | engine | live | bot profile | - |
 | `phoenix-agent` | engine | live | conversation compaction | - |
 | `phoenix-graph-engine` | engine | live | deterministic embedder | phoenix-storage-surrealdb |
 | `phoenix-storage-surrealdb` | engine | live | deterministic embedder | - |
@@ -52,7 +53,6 @@ same thing for the running binary.
 | `phoenix-agent-engine` | engine | parked | phoenix-agent-engine | - |
 | `phoenix-agent-eye` | engine | live | phoenix-agent-eye | - |
 | `phoenix-agent-telemetry` | engine | wired-pending | phoenix-agent-telemetry | - |
-| `phoenix-bot` | engine | live | phoenix-bot | - |
 | `phoenix-channels` | engine | live | phoenix-channels | - |
 | `phoenix-company` | engine | live | phoenix-company | - |
 | `phoenix-company-workspace` | engine | live | phoenix-company-workspace | - |

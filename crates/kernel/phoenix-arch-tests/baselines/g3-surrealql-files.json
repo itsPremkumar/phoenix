@@ -1,15 +1,5 @@
 {
   "files": {
-    "phoenix-agent": [
-      "src/context_archive.rs",
-      "src/experts.rs",
-      "src/lib.rs",
-      "src/loop_contract.rs",
-      "src/recipes.rs",
-      "src/runs_surface.rs",
-      "src/scoped.rs",
-      "src/scorecard.rs"
-    ],
     "phoenix-agent-terminal-ui": [
       "src/autocomplete/file_index.rs",
       "src/autocomplete/fuzzy_file_search.rs",
@@ -19,102 +9,15 @@
     ],
     "phoenix-api": [
       "src/approval_tests.rs",
-      "src/auth.rs",
-      "src/lib.rs",
-      "src/ownership.rs",
-      "src/routes/cognitive/autopilot.rs",
-      "src/routes/cognitive/brain.rs",
-      "src/routes/cognitive/context_windows.rs",
-      "src/routes/cognitive/experience.rs",
-      "src/routes/cognitive/memory.rs",
-      "src/routes/cognitive/plan_mode.rs",
-      "src/routes/cognitive/proactive.rs",
-      "src/routes/collaboration/assistants.rs",
-      "src/routes/collaboration/capability_mesh.rs",
-      "src/routes/collaboration/group_coordination.rs",
-      "src/routes/collaboration/groups.rs",
-      "src/routes/collaboration/groups_nested.rs",
-      "src/routes/collaboration/peers.rs",
-      "src/routes/collaboration/subagent_batches.rs",
-      "src/routes/collaboration/supervision.rs",
-      "src/routes/core/auth.rs",
-      "src/routes/core/self_status.rs",
-      "src/routes/core/sessions.rs",
-      "src/routes/core/threads.rs",
-      "src/routes/enterprise/apex.rs",
-      "src/routes/enterprise/companies.rs",
-      "src/routes/enterprise/company.rs",
-      "src/routes/enterprise/company_blueprints.rs",
-      "src/routes/enterprise/enterprise_pipeline.rs",
-      "src/routes/enterprise/enterprise_releases.rs",
-      "src/routes/enterprise/war_rooms.rs",
-      "src/routes/enterprise/workforce.rs",
-      "src/routes/enterprise/workforce_restart_recovery.rs",
-      "src/routes/evolution/evolution.rs",
-      "src/routes/evolution/learning.rs",
-      "src/routes/evolution/skills.rs",
-      "src/routes/execution/checkpoints.rs",
-      "src/routes/execution/control_plane.rs",
-      "src/routes/execution/engines.rs",
-      "src/routes/execution/mods.rs",
-      "src/routes/execution/operations.rs",
-      "src/routes/execution/operator.rs",
-      "src/routes/execution/project_instructions.rs",
-      "src/routes/execution/projects.rs",
-      "src/routes/execution/workflows.rs",
-      "src/routes/execution/world.rs",
-      "src/routes/governance/audit.rs",
-      "src/routes/governance/batches.rs",
-      "src/routes/governance/contracts.rs",
-      "src/routes/governance/effects.rs",
-      "src/routes/governance/estop.rs",
-      "src/routes/governance/repair.rs",
-      "src/routes/integrations/a2a.rs",
-      "src/routes/integrations/browser.rs",
       "src/routes/integrations/browser_stream.rs",
-      "src/routes/integrations/channels.rs",
-      "src/routes/integrations/command_handlers.rs",
-      "src/routes/integrations/cron.rs",
-      "src/routes/integrations/mcp_tasks.rs",
-      "src/routes/integrations/tool_permissions.rs",
-      "src/routes/integrations/voice_session.rs",
-      "src/routes/parity/agents_ext.rs",
-      "src/routes/parity/arena_ext.rs",
-      "src/routes/parity/autonomy.rs",
-      "src/routes/parity/channels_ext.rs",
-      "src/routes/parity/company_ops.rs",
-      "src/routes/parity/completion.rs",
-      "src/routes/parity/completion_engine.rs",
-      "src/routes/parity/evolution_ext.rs",
-      "src/routes/parity/free_router.rs",
-      "src/routes/parity/goals_ext.rs",
-      "src/routes/parity/harness.rs",
-      "src/routes/parity/integrations.rs",
-      "src/routes/parity/intelligence.rs",
-      "src/routes/parity/mcp_ext.rs",
-      "src/routes/parity/mod.rs",
-      "src/routes/parity/office.rs",
-      "src/routes/parity/ops_tail.rs",
-      "src/routes/parity/peer_delivery.rs",
-      "src/routes/parity/peer_discovery.rs",
       "src/routes/parity/peer_invite.rs",
-      "src/routes/parity/peer_network.rs",
-      "src/routes/parity/peer_pairing_throttle.rs",
-      "src/routes/parity/projects.rs",
-      "src/routes/parity/scheduled.rs",
-      "src/routes/parity/surfaces.rs",
-      "src/routes/parity/tail.rs",
-      "src/routes/parity/workflows_ext.rs",
-      "src/workforce.rs"
+      "src/routes/parity/surfaces.rs"
     ],
     "phoenix-arch-tests": [
       "src/gates.rs"
     ],
     "phoenix-bot": [
-      "src/storage/directory.rs",
-      "src/storage/mod.rs",
-      "src/storage/repository.rs",
-      "src/storage/surrealdb.rs"
+      "src/storage/mod.rs"
     ],
     "phoenix-brain-agent": [
       "src/shim/channels/telegram.rs",
@@ -146,125 +49,45 @@
       "src/tools/http.rs"
     ],
     "phoenix-channels": [
-      "src/discord_slack.rs",
-      "src/manager.rs"
+      "src/discord_slack.rs"
     ],
     "phoenix-cli": [
-      "src/cognitive/memory.rs",
-      "src/cognitive/recipe_run.rs",
-      "src/commands/tui_adapter.rs",
-      "src/config/auth.rs",
-      "src/governance/audit.rs",
-      "src/governance/automation_runtime.rs",
-      "src/governance/automations.rs",
-      "src/governance/effects.rs",
-      "src/governance/estop.rs",
-      "src/governance/insights.rs",
-      "src/governance/jobs.rs",
-      "src/governance/repair.rs",
-      "src/ops/apply.rs",
-      "src/ops/capabilities.rs",
-      "src/ops/doctor.rs",
-      "src/ops/exec.rs",
-      "src/ops/kanban.rs",
-      "src/ops/sessions.rs",
-      "src/ops/threads.rs",
-      "src/server/acp.rs",
-      "src/server/app_server.rs",
       "src/server/serve.rs",
-      "src/server/superagent_intelligence.rs",
-      "src/server/superagent_runtime.rs",
-      "src/workspace/backup.rs",
-      "src/workspace/checkpoint.rs",
-      "src/workspace/trace.rs"
+      "src/workspace/backup.rs"
     ],
     "phoenix-company": [
-      "src/storage/mod.rs",
-      "src/storage/surrealdb.rs",
-      "tests/durability.rs"
-    ],
-    "phoenix-company-workspace": [
-      "src/lib.rs",
-      "src/persistence.rs"
-    ],
-    "phoenix-config": [
-      "src/lib.rs"
+      "src/storage/mod.rs"
     ],
     "phoenix-durable-storage": [
       "src/backend.rs"
     ],
-    "phoenix-evals": [
-      "src/plugin.rs",
-      "src/search.rs"
-    ],
     "phoenix-evolution": [
-      "src/registry.rs",
-      "src/service.rs",
-      "src/skill_evolution/agent_executor.rs",
       "src/skill_evolution/registry.rs"
     ],
     "phoenix-filesystem": [
       "src/utility.rs"
     ],
-    "phoenix-goals-core": [
-      "src/api.rs",
-      "src/lib.rs",
-      "src/service.rs"
-    ],
     "phoenix-graph-engine": [
-      "src/agent_graph_store/mod.rs",
       "src/agent_graph_store/surreal_store.rs",
-      "src/api.rs",
-      "src/lib.rs",
       "src/merge.rs",
       "src/rag/cache.rs",
-      "src/rag/error.rs",
-      "src/rag/mod.rs",
-      "src/rag/pipeline.rs",
       "src/rag/store.rs",
-      "src/report.rs",
       "src/routes.rs",
       "src/service.rs",
       "src/temporal.rs",
       "src/tools.rs"
     ],
-    "phoenix-groupchat": [
-      "src/group_chat.rs"
-    ],
-    "phoenix-harness": [
-      "src/service.rs",
-      "src/substrate/phoenix.rs"
-    ],
-    "phoenix-host-composition": [
-      "src/lib.rs",
-      "src/usage.rs"
-    ],
     "phoenix-http-client": [
       "src/request_builder.rs",
       "src/route_aware_client_pool_tests.rs"
     ],
-    "phoenix-journal": [
-      "src/bot_work_journal.rs"
-    ],
     "phoenix-kanban": [
-      "src/kanban.rs",
-      "src/storage/mod.rs",
-      "src/storage/surrealdb.rs"
+      "src/storage/mod.rs"
     ],
     "phoenix-lsp": [
       "src/lib.rs"
     ],
-    "phoenix-mcp": [
-      "src/tasks.rs",
-      "src/tasks/service.rs"
-    ],
     "phoenix-memory": [
-      "src/brain/mod.rs",
-      "src/cognition/consensus.rs",
-      "src/cognition/consequence.rs",
-      "src/cognition/epistemic.rs",
-      "src/cognition/failure.rs",
-      "src/cognition/preferences.rs",
       "src/cognition_engine/agent_state/metamemory.rs",
       "src/cognition_engine/agent_state/working.rs",
       "src/cognition_engine/coordination/blackboard.rs",
@@ -276,56 +99,21 @@
       "src/cognition_engine/maintenance/forgetting.rs",
       "src/cognition_engine/maintenance/prospective.rs",
       "src/cognition_engine/mod.rs",
-      "src/cognition_engine/plugins/plugin.rs",
       "src/cognition_engine/retrieval/zettel.rs",
       "src/cognition_engine/storage/repo.rs",
-      "src/context/context.rs",
-      "src/core/service.rs",
-      "src/core/types.rs",
       "src/letta/engine.rs",
       "src/letta/schema.rs",
-      "src/letta/store.rs",
-      "src/lib.rs",
-      "src/lifecycle/consolidation.rs",
-      "src/lifecycle/sentinel.rs",
-      "src/memory_tools.rs",
-      "src/operations/backup.rs",
-      "src/plugins/plugin.rs",
-      "src/retrieval/benchmark.rs",
-      "src/retrieval/retrieval.rs"
+      "src/letta/store.rs"
     ],
     "phoenix-messages": [
-      "src/storage/mod.rs",
-      "src/storage/surrealdb.rs",
-      "tests/durability.rs"
+      "src/storage/mod.rs"
     ],
     "phoenix-models": [
       "src/embeddings.rs",
-      "src/providers/openai.rs",
-      "src/usage_plugin.rs"
-    ],
-    "phoenix-orchestrator": [
-      "src/acceptance.rs",
-      "src/control_plane.rs",
-      "src/goal_engine/capability.rs",
-      "src/goal_engine/mod.rs",
-      "src/guardian.rs",
-      "src/lib.rs",
-      "src/mods.rs",
-      "src/scheduler.rs",
-      "src/supervision.rs"
-    ],
-    "phoenix-proactive": [
-      "src/engine.rs",
-      "src/item.rs",
-      "src/lib.rs",
-      "src/trigger.rs",
-      "src/watch.rs"
+      "src/providers/openai.rs"
     ],
     "phoenix-projects": [
-      "src/storage/mod.rs",
-      "src/storage/surrealdb.rs",
-      "tests/durability.rs"
+      "src/storage/mod.rs"
     ],
     "phoenix-rig-agent": [
       "src/lib.rs",
@@ -335,35 +123,17 @@
     "phoenix-sanitization": [
       "src/sanitize.rs"
     ],
-    "phoenix-scheduler": [
-      "src/automations/automations.rs",
-      "src/automations/service.rs",
-      "src/cron/cron_tool.rs",
-      "src/lib.rs"
-    ],
     "phoenix-subagents": [
       "src/plugin.rs",
       "src/surreal_store.rs"
     ],
     "phoenix-superagent": [
-      "src/api/routes.rs",
-      "src/cost_ledger.rs",
       "src/durable_store.rs",
-      "src/effects.rs",
-      "src/engine/coordinator.rs",
       "src/engine/gitlab_source.rs",
-      "src/engine/intake.rs",
       "src/project_tests.rs",
       "src/realtime.rs",
-      "src/receipts.rs",
-      "src/replay.rs",
-      "src/retrospective.rs",
       "src/storage/repository.rs",
-      "src/storage/schema.rs",
-      "tests/superagent_tests.rs"
-    ],
-    "phoenix-supervisor": [
-      "src/recovery.rs"
+      "src/storage/schema.rs"
     ],
     "phoenix-swarm": [
       "src/storage/migrate.rs",
@@ -377,20 +147,11 @@
     "phoenix-tcp-tunnel": [
       "src/lib.rs"
     ],
-    "phoenix-tools": [
-      "src/handlers.rs",
-      "src/lib.rs",
-      "src/sessions.rs"
-    ],
     "phoenix-voice": [
       "src/routes.rs"
     ],
     "phoenix-web": [
       "src/search/mod.rs"
-    ],
-    "phoenix-workforce": [
-      "src/lib.rs",
-      "src/router.rs"
     ]
   }
 }

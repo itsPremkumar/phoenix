@@ -27,6 +27,7 @@
         "src/domain/performance.rs",
         "src/domain/routines.rs",
         "src/domain/soul.rs",
+        "src/modes/mod.rs",
         "src/storage/directory.rs"
       ]
     },

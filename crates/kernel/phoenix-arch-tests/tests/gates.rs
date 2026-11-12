@@ -199,6 +199,19 @@ fn g11_a_shadowing_crate_names_its_owner() {
 }
 
 #[test]
+fn g13_the_bot_vocabulary_has_one_owner() {
+    // Every word a bot is made of - its profile, its capabilities, its health,
+    // its inbox, its routines, its focus modes - is declared by exactly one
+    // crate. A re-export is not a declaration: a crate that uses the bot's word
+    // is doing the right thing.
+    let findings = gates::bot_vocabulary_findings(&repo_root());
+    assert!(
+        findings.is_empty(),
+        "a bot name is declared by a crate that does not own it: {findings:?}"
+    );
+}
+
+#[test]
 fn g12_every_shared_name_has_a_decision() {
     // A name that two crates declare is either one concept that is shared, or
     // two concepts that happen to share a name. Nobody gets to leave it undecided,

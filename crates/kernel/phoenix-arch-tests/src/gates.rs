@@ -467,10 +467,20 @@ impl std::fmt::Display for SurrealFileViolation {
 /// query strings are reached through `.query(`, so bare SQL words are not patterns of
 /// their own: they would flag every comment that says "select" in capitals.
 pub fn surreal_patterns() -> Vec<Regex> {
-    [r"\.query\(", r"surrealdb::", r"DEFINE TABLE", r"RELATE "]
-        .iter()
-        .map(|pattern| Regex::new(pattern).expect("the SurrealQL pattern is valid"))
-        .collect()
+    // `surrealdb::` means the engine is being used directly. The storage
+    // provider's own path is `phoenix_storage_surrealdb::`, and a crate that
+    // calls the provider is not reaching for the engine — it is asking the
+    // provider, which is the whole point of the provider existing. So the
+    // engine's name only counts when it is not the provider's.
+    [
+        r"\.query\(",
+        r"(?:^|[^_A-Za-z0-9])surrealdb::",
+        r"DEFINE TABLE",
+        r"RELATE ",
+    ]
+    .iter()
+    .map(|pattern| Regex::new(pattern).expect("the SurrealQL pattern is valid"))
+    .collect()
 }
 
 /// Whether a file's contents touch Surreal.
@@ -1109,6 +1119,13 @@ pub fn concern_findings(
                     crate_name: crate_name.clone(),
                     reason: "a second owner".to_string(),
                 });
+                continue;
+            }
+            // The owner may grow: a concern with thirty types lives in more
+            // than one file, and the owner adding a file is not a second copy.
+            // A *shadow* may not: a shadow that gains a file is a second
+            // implementation of the concern, which is what the concern is for.
+            if crate_name == concern.owner {
                 continue;
             }
             for file in files {
@@ -1907,6 +1924,104 @@ pub fn vocabulary_new_findings(
         .filter(|finding| !baseline.names.contains(&finding.name))
         .cloned()
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// G13 — the bot vocabulary has one owner
+// ---------------------------------------------------------------------------
+
+/// The bot's vocabulary, and the crate that owns each name.
+///
+/// A bot is an identity, a soul, a set of capabilities, a health, an inbox, a
+/// set of routines and a history. Every one of those words has exactly one
+/// owner, and this is the list.
+///
+/// The state machine and the patch live in the kernel, because the storage
+/// layer validates against them. Everything else lives with the bot.
+pub const BOT_VOCABULARY: &[(&str, &str)] = &[
+    ("BotState", "phoenix-core"),
+    ("BotPatch", "phoenix-core"),
+    ("BotProfile", "phoenix-bot"),
+    ("BotProfileRepository", "phoenix-bot"),
+    ("CapabilityScope", "phoenix-bot"),
+    ("DeclaredScope", "phoenix-bot"),
+    ("KnownCapability", "phoenix-bot"),
+    ("BotRoutine", "phoenix-bot"),
+    ("BotPerformance", "phoenix-bot"),
+    ("BotUsage", "phoenix-bot"),
+    ("BotHealthRow", "phoenix-bot"),
+    ("HealthSummary", "phoenix-bot"),
+    ("FleetHealthOverview", "phoenix-bot"),
+    ("KillSwitchState", "phoenix-bot"),
+    ("BotInbox", "phoenix-bot"),
+    ("InboxMessage", "phoenix-bot"),
+    ("BotChatSummary", "phoenix-bot"),
+    ("ProfileRevision", "phoenix-bot"),
+    ("ProfileProposal", "phoenix-bot"),
+    ("RollbackRequest", "phoenix-bot"),
+    ("BotDirectory", "phoenix-bot"),
+    ("BotFocusMode", "phoenix-bot"),
+    ("BotFocusModeRegistry", "phoenix-bot"),
+    ("NewBot", "phoenix-bot"),
+    ("BotEvent", "phoenix-bot"),
+    ("BotModelConfig", "phoenix-bot"),
+    ("BotSummary", "phoenix-bot"),
+    ("BotMemoryScope", "phoenix-bot"),
+    ("BotSkillBinding", "phoenix-bot"),
+    ("BotToolBinding", "phoenix-bot"),
+    ("ResolvedBotModel", "phoenix-bot"),
+];
+
+/// A bot name that more than one crate declares.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BotVocabularyViolation {
+    /// The name.
+    pub name: String,
+    /// What is wrong with it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for BotVocabularyViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the bot name `{}` has more than one owner: {}",
+            self.name, self.reason
+        )
+    }
+}
+
+/// The G13 findings: a bot name declared by a crate that does not own it.
+///
+/// A re-export is not a declaration: a crate that says `pub use
+/// phoenix_bot::BotProfile` is *using* the bot's word, and that is exactly
+/// what it should do.
+pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> {
+    let declared = declared_type_names(repo_root);
+    let mut found = Vec::new();
+    for (name, owner) in BOT_VOCABULARY {
+        let Some(crates) = declared.get(*name) else {
+            continue;
+        };
+        let others = crates
+            .iter()
+            .filter(|crate_name| crate_name.as_str() != *owner)
+            .cloned()
+            .collect::<Vec<_>>();
+        if !others.is_empty() {
+            found.push(BotVocabularyViolation {
+                name: (*name).to_string(),
+                reason: format!(
+                    "`{}` owns it, but {} also declare{} it",
+                    owner,
+                    others.join(", "),
+                    if others.len() == 1 { "s" } else { "" }
+                ),
+            });
+        }
+    }
+    found.sort();
+    found
 }
 
 #[cfg(test)]

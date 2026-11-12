@@ -30,13 +30,13 @@ pub struct ListBotsQuery {
 }
 
 #[derive(Deserialize)]
-pub struct InboxQuery {
+pub struct BotInboxQuery {
     pub unread_only: Option<bool>,
     pub limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
-pub struct LimitQuery {
+pub struct BotLimitQuery {
     pub limit: Option<usize>,
 }
 
@@ -55,14 +55,14 @@ pub struct PauseRequest {
 
 /// A request to engage or release the fleet's kill switch.
 #[derive(Deserialize)]
-pub struct KillSwitchRequest {
+pub struct BotKillSwitchRequest {
     pub active: bool,
     pub reason: Option<String>,
 }
 
 /// A bot's heartbeat.
 #[derive(Deserialize)]
-pub struct HeartbeatRequest {
+pub struct BotHeartbeatRequest {
     pub task_id: Option<String>,
     pub details: Option<String>,
 }
@@ -217,7 +217,7 @@ pub async fn archive_bot(
 pub async fn heartbeat_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Json(request): Json<HeartbeatRequest>,
+    Json(request): Json<BotHeartbeatRequest>,
 ) -> Response {
     match state
         .service
@@ -232,7 +232,7 @@ pub async fn heartbeat_bot(
 pub async fn get_events(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Query(query): Query<LimitQuery>,
+    Query(query): Query<BotLimitQuery>,
 ) -> Response {
     match state.service.list_events(&id, query.limit.unwrap_or(100)).await {
         Ok(events) => Json(json!({
@@ -248,7 +248,7 @@ pub async fn get_events(
 pub async fn get_soul_revisions(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Query(query): Query<LimitQuery>,
+    Query(query): Query<BotLimitQuery>,
 ) -> Response {
     match state
         .service
@@ -324,7 +324,7 @@ pub async fn get_kill_switch(State(state): State<ApiState>) -> Response {
 
 pub async fn set_kill_switch(
     State(state): State<ApiState>,
-    Json(request): Json<KillSwitchRequest>,
+    Json(request): Json<BotKillSwitchRequest>,
 ) -> Response {
     match state
         .service
@@ -339,7 +339,7 @@ pub async fn set_kill_switch(
 pub async fn get_inbox(
     State(state): State<ApiState>,
     Path(id): Path<String>,
-    Query(query): Query<InboxQuery>,
+    Query(query): Query<BotInboxQuery>,
 ) -> Response {
     match state
         .service

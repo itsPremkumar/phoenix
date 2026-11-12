@@ -375,6 +375,13 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
+    // The bot's vocabulary has one owner. Every word a bot is made of is
+    // declared by exactly one crate, and a second copy of one is a second bot
+    // that does not know it is a copy.
+    for finding in gates::bot_vocabulary_findings(&root) {
+        violations.push(finding.to_string());
+    }
+
     if violations.is_empty() {
         println!(
             "architecture gates G2-G8 green: no new violations across {} workspace members",
