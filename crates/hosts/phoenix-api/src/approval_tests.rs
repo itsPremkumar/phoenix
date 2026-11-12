@@ -121,7 +121,7 @@ async fn parked(repositories: &SurrealRepositories) -> (String, RunId) {
 #[tokio::test]
 async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decisions_are_attributed(
 ) {
-    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
+    let repositories = SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
     let mut config = phoenix_config::Config::default();
     config.auth.enabled = true;
     config.auth.secure_cookies = false;
@@ -252,7 +252,7 @@ async fn owned_read_only_accounts_cannot_decide_resume_or_cancel_and_owner_decis
 #[tokio::test]
 async fn transcript_results_keep_call_identity_and_use_only_owner_scoped_matching_execution_receipts(
 ) {
-    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
+    let repositories = SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
     let mut config = phoenix_config::Config::default();
     config.auth.enabled = true;
     config.auth.secure_cookies = false;

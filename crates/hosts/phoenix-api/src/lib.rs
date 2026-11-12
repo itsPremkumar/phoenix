@@ -1812,10 +1812,10 @@ mod plugin_route_seam_e2e_tests {
         config.auth.enabled = true;
         config.server.api_token = Some(phoenix_security::Secret::new(API_TOKEN));
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local-user")
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
-        let store = repositories.store_for_owner("local-user");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
         crate::router_with_extras(

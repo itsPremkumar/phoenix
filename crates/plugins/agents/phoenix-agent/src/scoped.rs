@@ -455,7 +455,14 @@ mod tests {
         root: &std::path::Path,
         tool: &str,
     ) -> (AgentRunner, Arc<Provider>, SurrealRepositories) {
-        let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
+        // The store's owner must be the same owner the turn runs as. A scoped
+        // turn re-scopes every repository to the request's owner, so a store
+        // opened under a different owner label makes the bot invisible to the
+        // turn that asks for it.
+        let repositories =
+            SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
+                .await
+                .unwrap();
         let mut config = phoenix_config::Config {
             default_model: Some("scoped-model".into()),
             ..Default::default()
@@ -621,8 +628,100 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn zero_budget_and_unknown_models_do_not_reach_the_provider() {
+    async fn a_bot_with_its_own_scope_gets_its_own_memory() {
+        // Two bots on one owner and one project used to share one memory
+        // partition, so one bot's work was another bot's memory. A bot that
+        // declares a scope of its own gets one.
         let directory = tempfile::tempdir().unwrap();
+        let (runner, _provider, repositories) = fixture(directory.path(), "fs_read").await;
+        let scoped_bot = repositories
+            .bots
+            .create_bot(
+                "scoped-memory-bot",
+                None,
+                "coder",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                Some(&serde_json::json!({"memory_scope": "bot"})),
+                "operator",
+            )
+            .await
+            .unwrap();
+        let other_bot = repositories
+            .bots
+            .create_bot(
+                "other-memory-bot",
+                None,
+                "coder",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                Some(&serde_json::json!({"memory_scope": "bot"})),
+                "operator",
+            )
+            .await
+            .unwrap();
+
+        let mut first = request(&repositories, directory.path()).await;
+        first.bot = Some(scoped_bot.id.clone());
+        assert!(
+            repositories
+                .bots
+                .get_bot(&scoped_bot.id)
+                .await
+                .unwrap()
+                .is_some(),
+            "the bot is in the store the runner reads"
+        );
+        let scoped = runner.scope_for_host_turn(&first).await.unwrap();
+        assert_eq!(scoped.memory_scope(), format!("bot:{}", scoped_bot.id));
+
+        // A second bot gets a second partition.
+        let mut second = request(&repositories, directory.path()).await;
+        second.bot = Some(other_bot.id.clone());
+        let other = runner.scope_for_host_turn(&second).await.unwrap();
+        assert_eq!(other.memory_scope(), format!("bot:{}", other_bot.id));
+        assert_ne!(scoped.memory_scope(), other.memory_scope());
+
+        // A bot that declares no scope keeps the owner's memory.
+        let plain = repositories
+            .bots
+            .create_bot(
+                "shared-memory-bot",
+                None,
+                "coder",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                None,
+                "operator",
+            )
+            .await
+            .unwrap();
+        let mut third = request(&repositories, directory.path()).await;
+        third.bot = Some(plain.id.clone());
+        let plain_scoped = runner.scope_for_host_turn(&third).await.unwrap();
+        assert_ne!(plain_scoped.memory_scope(), format!("bot:{}", plain.id));
+    }
+
+    #[tokio::test]
+    async fn zero_budget_and_unknown_models_do_not_reach_the_provider() {        let directory = tempfile::tempdir().unwrap();
         let (runner, provider, repositories) = fixture(directory.path(), "fs_read").await;
         let mut limited = request(&repositories, directory.path()).await;
         limited.budget.max_total_tokens = Some(0);

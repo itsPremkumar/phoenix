@@ -53,7 +53,7 @@ impl SurrealBotStore {
         self
     }
 
-    fn to_domain_bot(row: phoenix_storage_surrealdb::BotRow) -> BotProfile {
+    pub fn to_domain_bot(row: phoenix_storage_surrealdb::BotRow) -> BotProfile {
         let preset = get_role_preset(&row.role);
         let raw_caps: Vec<String> = serde_json::from_str(&row.capabilities).unwrap_or_default();
         let raw_tools: Vec<String> = serde_json::from_str(&row.toolsets).unwrap_or_default();

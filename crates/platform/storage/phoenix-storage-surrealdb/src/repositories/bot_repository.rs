@@ -1028,6 +1028,44 @@ mod tests {
     use crate::runtime::SurrealRepositories;
 
     #[tokio::test]
+    async fn a_bot_with_metadata_survives_being_read_back() {
+        // A bot is often created with metadata - its focus modes, its memory
+        // scope, its model settings - and a bot that cannot be read back is a
+        // bot that cannot be used.
+        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
+            .await
+            .unwrap();
+        let owner = SurrealBotRepository::new(repositories.core.clone(), "local");
+        let bot = owner
+            .create_bot(
+                "coded",
+                None,
+                "coder",
+                None,
+                None,
+                None,
+                &[],
+                &[],
+                &[],
+                None,
+                1,
+                Some(&serde_json::json!({"behavior_mode": "advanced"})),
+                "operator",
+            )
+            .await
+            .unwrap();
+        let read = owner
+            .get_bot(&bot.id)
+            .await
+            .unwrap()
+            .expect("the bot is there");
+        assert_eq!(
+            read.metadata.as_deref(),
+            Some("{\"behavior_mode\":\"advanced\"}")
+        );
+    }
+
+    #[tokio::test]
     async fn bot_repository_is_owner_scoped_and_keeps_revision_events_and_kill_switch() {
         let repositories = SurrealRepositories::open_in_memory("bot-owner-a")
             .await

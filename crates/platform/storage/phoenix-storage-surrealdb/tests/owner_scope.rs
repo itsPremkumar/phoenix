@@ -13,10 +13,16 @@
 use phoenix_core::ThreadId;
 use phoenix_storage_surrealdb::{SurrealRepositories, LOCAL_OWNER_SCOPE};
 
+/// The owner label the local store used to be bound with.
+///
+/// The local operator has one label, [`LOCAL_OWNER_SCOPE`]. This is the one it had
+/// before, and the repair moves the rows written under it into the canonical one.
+const LEGACY_LOCAL_OWNER_LABEL: &str = "local";
+
 #[tokio::test]
 async fn a_row_written_under_the_legacy_label_moves_to_the_canonical_scope() {
-    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
-    let store = repositories.store_for_owner("local");
+    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
+    let store = repositories.store_for_owner(LEGACY_LOCAL_OWNER_LABEL);
     let thread = ThreadId::new();
     store
         .create_thread(thread, Some("written under the legacy label"), None)
@@ -91,8 +97,8 @@ async fn a_row_owned_by_a_real_principal_keeps_its_owner() {
 
 #[tokio::test]
 async fn the_repair_is_idempotent() {
-    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
-    let store = repositories.store_for_owner("local");
+    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
+    let store = repositories.store_for_owner(LEGACY_LOCAL_OWNER_LABEL);
     let thread = ThreadId::new();
     store
         .create_thread(thread, Some("written under the legacy label"), None)
@@ -112,7 +118,7 @@ async fn the_repair_is_idempotent() {
 
 #[tokio::test]
 async fn a_duplicate_under_two_labels_keeps_the_newer_row() {
-    let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
+    let repositories = SurrealRepositories::open_in_memory(LEGACY_LOCAL_OWNER_LABEL).await.unwrap();
     let engine = &repositories.engine;
 
     // `memory_profile` has a unique index over (owner_id, scope, kind, subject),

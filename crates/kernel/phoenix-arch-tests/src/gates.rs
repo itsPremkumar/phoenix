@@ -2299,6 +2299,84 @@ pub fn bot_capability_findings(repo_root: &Path) -> Vec<BotCapabilityViolation> 
     found
 }
 
+// ---------------------------------------------------------------------------
+// G17 — one owner label
+// ---------------------------------------------------------------------------
+
+/// The G17 findings: a file that writes the local owner label as a literal.
+///
+/// The owner a store is opened under and the owner a request runs as must be
+/// the same label. A scoped turn re-scopes every repository to the request's
+/// owner, so a store opened under a different label makes the row invisible to
+/// the turn that asks for it — and the bot that was just created cannot be
+/// found.
+///
+/// The label is therefore one constant, `LOCAL_OWNER_SCOPE`, and it is written
+/// as a constant. A literal is a second label waiting to drift.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct OwnerLabelViolation {
+    /// The file.
+    pub file: String,
+    /// What is wrong with it.
+    pub reason: String,
+}
+
+impl std::fmt::Display for OwnerLabelViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the owner label in {} is written as a literal: {}",
+            self.file, self.reason
+        )
+    }
+}
+
+/// The G17 findings: a local owner label written as a literal.
+pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
+    let literal = Regex::new(
+        r#"(?:open_in_memory|store_for_owner|scoped_to)\(\s*"(local(?:-user)?)""#,
+    )
+    .expect("the owner pattern compiles");
+    let mut found = Vec::new();
+    for entry in walkdir::WalkDir::new(repo_root.join("crates"))
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+            continue;
+        }
+        if path.components().any(|component| {
+            let name = component.as_os_str();
+            name == "target" || name == "vendor"
+        }) {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        for found_literal in literal.captures_iter(&contents) {
+            let Some(label) = found_literal.get(1).map(|value| value.as_str()) else {
+                continue;
+            };
+            let relative = path
+                .strip_prefix(repo_root)
+                .unwrap_or(path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            found.push(OwnerLabelViolation {
+                file: relative,
+                reason: format!(
+                    "`{label}` is written as a literal; use LOCAL_OWNER_SCOPE, or a named \
+                     constant for a label that is deliberately not the local one"
+                ),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

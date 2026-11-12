@@ -412,6 +412,12 @@ fn check_baselines(
         violations.push(finding.to_string());
     }
 
+    // One owner label. A store opened under one owner and asked for under
+    // another makes the row invisible to the turn that asks for it.
+    for finding in gates::owner_label_findings(&root) {
+        violations.push(finding.to_string());
+    }
+
     // The bot crate publishes nothing that nothing reaches. The baseline holds
     // the symbols that are still dead, and each removal takes one out.
     let reachability = gates::bot_reachability_findings(&root);

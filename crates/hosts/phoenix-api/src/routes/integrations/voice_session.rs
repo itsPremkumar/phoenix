@@ -156,10 +156,10 @@ mod tests {
 
     async fn application(config: phoenix_config::Config) -> Router {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local-user")
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
-        let store = repositories.store_for_owner("local-user");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let models = phoenix_models::build_router(&config, None, None).unwrap();
         let tools = phoenix_tools::ToolRegistry::new(&[], true, &[]).unwrap();
         crate::router_with_extras(
@@ -288,10 +288,10 @@ mod tests {
     #[tokio::test]
     async fn authenticated_viewer_cannot_issue_a_voice_execution_ticket() {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local-user")
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
-        let store = repositories.store_for_owner("local-user");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let mut config = config();
         config.auth.enabled = true;
         config.auth.allow_registration = true;

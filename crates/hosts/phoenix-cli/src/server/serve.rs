@@ -1851,7 +1851,7 @@ fn spawn_capability_ledger_worker(
     shutdown: tokio_util::sync::CancellationToken,
 ) {
     spawn_supervised("capability-ledger-worker", shutdown.clone(), move || {
-        let ledger = ledger.scoped_to("local");
+        let ledger = ledger.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let agent = agent.clone();
         let conversations = conversations.clone();
         let models = models.clone();

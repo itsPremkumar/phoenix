@@ -577,10 +577,10 @@ mod tests {
 
     async fn application() -> Router {
         let repositories =
-            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local-user")
+            phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
                 .await
                 .unwrap();
-        let store = repositories.store_for_owner("local-user");
+        let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         let mut config = phoenix_config::Config::default();
         config.auth.enabled = true;
         config.auth.secure_cookies = false;

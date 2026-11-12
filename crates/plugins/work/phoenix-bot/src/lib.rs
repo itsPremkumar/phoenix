@@ -29,6 +29,15 @@ pub use storage::{
     bot_json, event_json, BotDirectory, BotDirectoryPlugin, BotProfileRepository, SurrealBotStore,
 };
 
+/// The bot a durable row describes.
+///
+/// A row is the storage provider's shape; a profile is the bot's. The mapper
+/// is public so a host that already holds a row does not have to read it
+/// again to ask the bot crate what it means.
+pub fn profile_from_row(row: &phoenix_storage_surrealdb::BotRow) -> crate::domain::BotProfile {
+    crate::storage::SurrealBotStore::to_domain_bot(row.clone())
+}
+
 pub struct PhoenixBotPlugin {
     service: Arc<BotService>,
 }

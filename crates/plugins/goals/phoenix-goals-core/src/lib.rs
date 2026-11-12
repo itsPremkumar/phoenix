@@ -26,8 +26,8 @@ mod tests {
     use phoenix_storage_surrealdb::SurrealRepositories;
 
     async fn in_memory_service() -> Arc<RepositoryGoalsService> {
-        let repositories = SurrealRepositories::open_in_memory("local").await.unwrap();
-        let repositories = repositories.scoped_to("local");
+        let repositories = SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await.unwrap();
+        let repositories = repositories.scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
         RepositoryGoalsService::new(
             "local",
             repositories.tasks.clone(),

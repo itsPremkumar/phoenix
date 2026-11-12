@@ -502,7 +502,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_transport_read_flag_is_not_a_transcript_receipt() {
-        let repositories = crate::SurrealRepositories::open_in_memory("local")
+        let repositories = crate::SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let inbox = repositories.cross_session;
@@ -520,7 +520,7 @@ mod tests {
 
     #[tokio::test]
     async fn transcript_and_consumption_commit_once_as_one_transaction() {
-        let repositories = crate::SurrealRepositories::open_in_memory("local")
+        let repositories = crate::SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let (thread, run) = session(&repositories).await;
@@ -563,7 +563,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_failed_transcript_insert_never_marks_an_input_taken() {
-        let repositories = crate::SurrealRepositories::open_in_memory("local")
+        let repositories = crate::SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let (thread, run) = session(&repositories).await;

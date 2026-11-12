@@ -1571,6 +1571,15 @@ impl AgentRunner {
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
             apply_subagent_preset_limits(&mut runner.config, &preset)?;
         }
+        // A bot that declares a memory scope of its own gets a partition of its
+        // own. Without this, every bot on an owner shares the owner's
+        // memories, and one bot's work is another bot's memory.
+        let scope = phoenix_bot::BotMemoryScope::parse(
+            &phoenix_bot::profile_from_row(bot).memory_scope(),
+        );
+        if scope.is_private() {
+            runner.scoped_memory_scope = Some(scope.scope_key(&bot.id));
+        }
         Ok(runner)
     }
 
@@ -2008,7 +2017,11 @@ impl AgentRunner {
         }
     }
 
-    fn memory_scope(&self) -> &str {
+    /// The memory partition this runner reads and writes.
+    ///
+    /// A bot with a scope of its own gets its own partition; everything else
+    /// shares the owner's, or the project's.
+    pub fn memory_scope(&self) -> &str {
         self.scoped_memory_scope.as_deref().unwrap_or(MEMORY_SCOPE)
     }
 
@@ -12199,7 +12212,7 @@ mod tests {
 
     #[tokio::test]
     async fn approval_continuation_rebinds_facade_owner_and_retains_the_saved_model() {
-        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory("local")
+        let repositories = phoenix_storage_surrealdb::SurrealRepositories::open_in_memory(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE)
             .await
             .unwrap();
         let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);

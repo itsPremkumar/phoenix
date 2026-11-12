@@ -645,7 +645,7 @@ mod tests {
 
     #[tokio::test]
     async fn surreal_expert_catalog_round_trips_ordered_configuration() {
-        let repositories = SurrealRepositories::open_in_memory("local")
+        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .expect("repositories open over one in-memory database");
         let expert = ExpertCatalogRow {
@@ -677,7 +677,7 @@ mod tests {
 
     #[tokio::test]
     async fn surreal_expert_catalog_initializes_only_once_even_when_emptied() {
-        let repositories = SurrealRepositories::open_in_memory("local")
+        let repositories = SurrealRepositories::open_in_memory(crate::LOCAL_OWNER_SCOPE)
             .await
             .expect("repositories open over one in-memory database");
         let default = ExpertCatalogRow {
