@@ -17,6 +17,22 @@
         "src/formats/google.rs"
       ]
     },
+    "bot profile": {
+      "phoenix-agent": [
+        "src/bot_modes.rs",
+        "src/bots.rs"
+      ],
+      "phoenix-bot": [
+        "src/domain/bot.rs",
+        "src/domain/capabilities.rs",
+        "src/domain/comms.rs",
+        "src/domain/health.rs",
+        "src/domain/kill_switch.rs",
+        "src/domain/performance.rs",
+        "src/domain/routines.rs",
+        "src/domain/soul.rs"
+      ]
+    },
     "browser control": {
       "phoenix-brain-agent": [
         "src/shim/config/types.rs"

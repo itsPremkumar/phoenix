@@ -960,6 +960,30 @@ pub const CONCERNS: &[Concern] = &[
         owner: "phoenix-agent",
         markers: &["prune_tool_results", "deterministic_summary"],
     },
+    Concern {
+        // The bot: what it is, what it may do, what it knows, what it has done.
+        //
+        // The concern is one crate's, and the markers are the words that spell
+        // it. A second crate that declares one of them is not "similar" — it is
+        // a second copy of a thing that has one owner.
+        name: "bot profile",
+        owner: "phoenix-bot",
+        markers: &[
+            "BotProfile",
+            "CapabilityScope",
+            "BotRoutine",
+            "BotPerformance",
+            "BotHealthRow",
+            "KillSwitchState",
+            "BotInbox",
+            "InboxMessage",
+            "ProfileRevision",
+            "ProfileProposal",
+            "RollbackRequest",
+            "BotBehaviorMode",
+            "BotDirectory",
+        ],
+    },
 ];
 
 /// The recorded G7 baseline: the files that define each concern's markers today.
