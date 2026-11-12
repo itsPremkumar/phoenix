@@ -1989,11 +1989,21 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS owner_agent ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE task TYPE datetime;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE task TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS board_id ON TABLE task TYPE string DEFAULT 'default';
+    DEFINE FIELD IF NOT EXISTS column_id ON TABLE task TYPE string DEFAULT 'todo';
+    DEFINE FIELD IF NOT EXISTS project_id ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS project_name ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS company_id ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS blocked_reason ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS deadline ON TABLE task TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS progress ON TABLE task TYPE option<float>;
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS task_state ON TABLE task FIELDS state, created_at;
     DEFINE INDEX IF NOT EXISTS task_proactive_stall_scan_v2 ON TABLE task FIELDS owner_id, state, updated_at;
     DEFINE INDEX IF NOT EXISTS task_goal ON TABLE task FIELDS goal_id;
+    DEFINE INDEX IF NOT EXISTS task_board ON TABLE task FIELDS owner_id, board_id;
     "#,
     // Remote MCP task handles remain distinct from Phoenix-owned leased tasks.
     r#"

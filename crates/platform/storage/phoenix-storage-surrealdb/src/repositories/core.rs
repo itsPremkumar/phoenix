@@ -336,6 +336,27 @@ pub struct TaskRecord {
     pub cancel_requested: bool,
     /// The agent identity recorded as the result owner.
     pub owner_agent: Option<String>,
+    /// The board the card is pinned to.
+    ///
+    /// A board is a scope, not a row: `default`, `project:{id}` or
+    /// `company:{id}`.
+    pub board_id: String,
+    /// The column the card is shown in.
+    pub column_id: String,
+    /// The project the card belongs to, when it belongs to one.
+    pub project_id: Option<String>,
+    /// The project's name, carried for the card's presentation.
+    pub project_name: Option<String>,
+    /// The company the card belongs to, when it belongs to one.
+    pub company_id: Option<String>,
+    /// Why the card is blocked.
+    pub blocked_reason: Option<String>,
+    /// The evidence the card produced.
+    pub evidence: Option<String>,
+    /// When the card is due.
+    pub deadline: Option<String>,
+    /// How far the card has got, 0..=1.
+    pub progress: Option<f64>,
     /// When it was created.
     pub created_at: Datetime,
     /// When it was last changed.
@@ -3595,6 +3616,28 @@ impl SurrealCoreStore {
     }
 
     // -------------------------------------------------------------------- tasks
+
+    /// List the cards on a board.
+    ///
+    /// A board is a scope, not a row: `default`, `project:{id}` or
+    /// `company:{id}`. The cards are owner-scoped, so two operators on one
+    /// machine never see each other's boards.
+    pub async fn list_tasks_for_owner_board(
+        &self,
+        owner_id: &str,
+        board_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<TaskRecord>> {
+        self.engine.query_with(
+            "SELECT * FROM task WHERE owner_id = $owner AND board_id = $board \
+             ORDER BY priority DESC, created_at ASC LIMIT $limit;",
+            vec![
+                ("owner", value(owner_id)),
+                ("board", value(board_id)),
+                ("limit", value(limit.clamp(1, 500) as i64)),
+            ],
+        ).await
+    }
 
     /// Create a task.
     pub async fn create_task(&self, task: &TaskRecord) -> SurrealResult<()> {

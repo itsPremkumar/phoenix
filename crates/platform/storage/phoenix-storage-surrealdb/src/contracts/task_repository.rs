@@ -27,6 +27,10 @@ pub trait TaskRepository: Send + Sync {
         state: phoenix_core::GoalState,
     ) -> Result<()>;
     async fn list_tasks_by_goal(&self, goal_id: phoenix_core::GoalId) -> Result<Vec<TaskRow>>;
+    /// List the cards on a board.
+    ///
+    /// A board is a scope: `default`, `project:{id}` or `company:{id}`.
+    async fn list_tasks_by_board(&self, board_id: &str, limit: usize) -> Result<Vec<TaskRow>>;
     async fn list_tasks_by_state(
         &self,
         state: phoenix_core::TaskState,

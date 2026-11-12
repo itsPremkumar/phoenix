@@ -151,6 +151,23 @@ impl SurrealTaskRepository {
             tokens_out: task.tokens_out,
             cost_micros: task.cost_micros,
             owner_agent: task.lease_owner,
+            board_id: if task.board_id.trim().is_empty() {
+                "default".to_string()
+            } else {
+                task.board_id.clone()
+            },
+            column_id: if task.column_id.trim().is_empty() {
+                "todo".to_string()
+            } else {
+                task.column_id.clone()
+            },
+            project_id: task.project_id.clone(),
+            project_name: task.project_name.clone(),
+            company_id: task.company_id.clone(),
+            blocked_reason: task.blocked_reason.clone(),
+            evidence: task.evidence.clone(),
+            deadline: task.deadline.clone(),
+            progress: task.progress,
         }
     }
 
@@ -273,6 +290,14 @@ impl TaskRepository for SurrealTaskRepository {
     async fn list_tasks_by_goal(&self, goal_id: phoenix_core::GoalId) -> Result<Vec<TaskRow>> {
         self.core
             .list_tasks_for_goal_owner(&goal_id.to_string(), &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|tasks| tasks.into_iter().map(Self::row).collect())
+    }
+
+    async fn list_tasks_by_board(&self, board_id: &str, limit: usize) -> Result<Vec<TaskRow>> {
+        self.core
+            .list_tasks_for_owner_board(&self.owner_id, board_id, limit)
             .await
             .map_err(Self::error)
             .map(|tasks| tasks.into_iter().map(Self::row).collect())
@@ -617,6 +642,15 @@ impl TaskRepository for SurrealTaskRepository {
             assigned_bot: None,
             cancel_requested: false,
             owner_agent: task.owner_agent.clone(),
+            board_id: task.board_id.clone(),
+            column_id: task.column_id.clone(),
+            project_id: task.project_id.clone(),
+            project_name: task.project_name.clone(),
+            company_id: task.company_id.clone(),
+            blocked_reason: task.blocked_reason.clone(),
+            evidence: task.evidence.clone(),
+            deadline: task.deadline.clone(),
+            progress: task.progress,
             created_at: Self::parse_time(&task.created_at, "created_at")?,
             updated_at: task
                 .updated_at
@@ -830,6 +864,15 @@ impl TaskRepository for SurrealTaskRepository {
                 assigned_bot: None,
                 cancel_requested: false,
                 owner_agent: task.owner_agent.clone(),
+                board_id: task.board_id.clone(),
+                column_id: task.column_id.clone(),
+                project_id: task.project_id.clone(),
+                project_name: task.project_name.clone(),
+                company_id: task.company_id.clone(),
+                blocked_reason: task.blocked_reason.clone(),
+                evidence: task.evidence.clone(),
+                deadline: task.deadline.clone(),
+                progress: task.progress,
                 created_at: Self::parse_time(&task.created_at, "created_at")?,
                 updated_at: task
                     .updated_at

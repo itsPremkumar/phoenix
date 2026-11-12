@@ -13521,6 +13521,16 @@ impl crate::TaskRepository for Store {
     ) -> phoenix_core::Result<Vec<crate::TaskRow>> {
         self.repositories.tasks.list_tasks_by_goal(goal_id).await
     }
+    async fn list_tasks_by_board(
+        &self,
+        board_id: &str,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::TaskRow>> {
+        self.repositories
+            .tasks
+            .list_tasks_by_board(board_id, limit)
+            .await
+    }
     async fn list_tasks_by_state(
         &self,
         state: phoenix_core::TaskState,
