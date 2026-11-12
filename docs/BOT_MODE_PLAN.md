@@ -1,10 +1,10 @@
 # Bot mode: one bot, one owner, everything it says it has
 
-`phoenix-bot` is the crate that holds the bot. It is also the crate that holds the
-*least* of the bot: the profile is there, and everything that makes a profile a
-working agent — the soul it speaks with, the skills it may use, the model it runs
-on, the memory it remembers in — lives in three other crates, and the rules that
-decide what a bot may do live in the HTTP host.
+`phoenix-bot` is the crate that holds the bot. It was also the crate that held the
+*least* of the bot: the profile was there, and everything that makes a profile a
+working agent — the soul it speaks with, the skills it may use, the model it
+runs on, the memory it remembers in — lived in three other crates, and the rules
+that decide what a bot may do lived in the HTTP host and in the agent.
 
 This plan finishes the bot and gives it one owner. It deletes no feature: every
 name that exists today still exists, and every capability that exists today still
@@ -15,7 +15,7 @@ works. What changes is *which crate holds the truth*.
 | Part | What | Status |
 | --- | --- | --- |
 | 0 | the bot profile is a concern the gates watch | **done** — G7 reports one owner |
-| 1 | one vocabulary | **done** — one `BotState`, one `BotPatch`, one `BotRepository` name, one kill switch, one roster; the focus modes and the bot directory moved into the bot crate |
+| 1 | one vocabulary | **done** — one `BotState`, one `BotPatch`, one `BotRepository` name, one kill switch, one roster; the focus modes and the bot directory moved into the bot crate; "mode" is now "state" |
 | 2 | the bot crate owns the bot | **done** — the lifecycle, the soul, the forge, the health, the performance, the inbox, the model configuration and the routines are the bot crate's; the host asks for them; the agent applies the bot's plan |
 | 3 | memory, skills, models, soul | **done** — the scope module owns the rules; the engines stay where they are and are joined, not copied; a bot that declares a scope of its own gets its own memory partition |
 | 4 | truthful surfaces | **done** — the heartbeat is written, the health is measured, the performance is measured, the forge reports what it did |
