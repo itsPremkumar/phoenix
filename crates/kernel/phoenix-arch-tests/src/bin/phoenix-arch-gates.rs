@@ -183,6 +183,25 @@ fn update_baselines(
         baseline.names.len()
     );
 
+    // The public symbols the bot crate publishes that nothing reaches.
+    let reachability = gates::bot_reachability_findings(&root);
+    let reachability_baseline = gates::BotReachabilityBaseline {
+        names: reachability
+            .iter()
+            .map(|finding| finding.name.clone())
+            .collect(),
+    };
+    if !write_baseline(
+        &baselines.join("g15-bot-reachability.json"),
+        &reachability_baseline,
+    ) {
+        return ExitCode::from(2);
+    }
+    println!(
+        "  G15: {} public symbol(s) in the bot crate reach nothing",
+        reachability_baseline.names.len()
+    );
+
     // The crate index is generated from the manifest, so it cannot go stale the
     // way a hand-written index does.
     let owners = root.join("crates").join("OWNERS.toml");
@@ -379,6 +398,30 @@ fn check_baselines(
     // declared by exactly one crate, and a second copy of one is a second bot
     // that does not know it is a copy.
     for finding in gates::bot_vocabulary_findings(&root) {
+        violations.push(finding.to_string());
+    }
+
+    // A bot's numbers are measurements. A constant standing in for one is a
+    // number the operator cannot trust.
+    for finding in gates::bot_fact_findings(&root) {
+        violations.push(finding.to_string());
+    }
+
+    // Every capability the bot plugin advertises has a route behind it.
+    for finding in gates::bot_capability_findings(&root) {
+        violations.push(finding.to_string());
+    }
+
+    // The bot crate publishes nothing that nothing reaches. The baseline holds
+    // the symbols that are still dead, and each removal takes one out.
+    let reachability = gates::bot_reachability_findings(&root);
+    let Ok(reachability_baseline) = load_baseline::<gates::BotReachabilityBaseline>(
+        &baselines.join("g15-bot-reachability.json"),
+        "G15",
+    ) else {
+        return ExitCode::from(2);
+    };
+    for finding in gates::bot_reachability_new_findings(&reachability_baseline, &reachability) {
         violations.push(finding.to_string());
     }
 

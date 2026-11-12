@@ -53,6 +53,8 @@ pub enum Command {
     Capabilities(CapabilitiesArgs),
     /// List every crate in the workspace: its role, its status and who owns its concern.
     Crates(CratesArgs),
+    /// The bot fleet: the roster, one bot, its health, its capabilities, its inbox.
+    Bots(BotsArgs),
     /// Diagnose the local environment, configuration, database, and workspace roots.
     Doctor(DoctorArgs),
     /// Generate a shell completion script.
@@ -1932,6 +1934,118 @@ pub struct CratesArgs {
     /// Only the crates that shadow another owner.
     #[arg(long)]
     pub shadows: bool,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// The bot fleet.
+#[derive(Debug, Args)]
+pub struct BotsArgs {
+    #[command(subcommand)]
+    pub command: BotsSubcommand,
+}
+
+/// What to ask the bot fleet.
+#[derive(Debug, Subcommand)]
+pub enum BotsSubcommand {
+    /// List the bots.
+    List(BotsListArgs),
+    /// Show one bot: its identity, its scope and its soul.
+    Show(BotsShowArgs),
+    /// The fleet's health: who is alive, who has gone quiet.
+    Health(BotsHealthArgs),
+    /// What one bot is allowed to do.
+    Capabilities(BotsCapabilitiesArgs),
+    /// What one bot has done, and how well.
+    Performance(BotsPerformanceArgs),
+    /// One bot's inbox.
+    Inbox(BotsInboxArgs),
+    /// The routines one bot runs.
+    Routines(BotsRoutinesArgs),
+}
+
+/// `phoenix bots list`.
+#[derive(Debug, Args)]
+pub struct BotsListArgs {
+    /// Only bots in this state.
+    #[arg(long)]
+    pub state: Option<String>,
+    /// Only bots in this department.
+    #[arg(long)]
+    pub department: Option<String>,
+    /// How many bots to show.
+    #[arg(long)]
+    pub limit: Option<usize>,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots show`.
+#[derive(Debug, Args)]
+pub struct BotsShowArgs {
+    /// The bot's name or id.
+    #[arg(value_name = "BOT")]
+    pub id: String,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots health`.
+#[derive(Debug, Args)]
+pub struct BotsHealthArgs {
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots capabilities`.
+#[derive(Debug, Args)]
+pub struct BotsCapabilitiesArgs {
+    /// The bot's name or id.
+    #[arg(value_name = "BOT")]
+    pub id: String,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots performance`.
+#[derive(Debug, Args)]
+pub struct BotsPerformanceArgs {
+    /// The bot's name or id.
+    #[arg(value_name = "BOT")]
+    pub id: String,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots inbox`.
+#[derive(Debug, Args)]
+pub struct BotsInboxArgs {
+    /// The bot's name or id.
+    #[arg(value_name = "BOT")]
+    pub id: String,
+    /// Show the messages that were already read too.
+    #[arg(long)]
+    pub all: bool,
+    /// How many messages to show.
+    #[arg(long)]
+    pub limit: Option<usize>,
+    /// Emit the report as JSON.
+    #[arg(long)]
+    pub json: bool,
+}
+
+/// `phoenix bots routines`.
+#[derive(Debug, Args)]
+pub struct BotsRoutinesArgs {
+    /// The bot's name or id.
+    #[arg(value_name = "BOT")]
+    pub id: String,
     /// Emit the report as JSON.
     #[arg(long)]
     pub json: bool,

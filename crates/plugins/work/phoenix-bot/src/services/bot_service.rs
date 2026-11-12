@@ -5,8 +5,10 @@
 //! the host asks for them.
 
 use crate::domain::*;
+use crate::forge::{elapsed, ForgeRequest, ForgeResult};
 use crate::scope::{BotMemoryScope, ResolvedBotModel};
 use crate::storage::BotProfileRepository;
+use chrono::Utc;
 use std::sync::Arc;
 
 #[derive(Clone)]
@@ -203,6 +205,103 @@ impl BotService {
     }
 
     // ------------------------------------------------------------ what a bot is
+
+    /// Forge a bot: turn a specialisation into a working profile.
+    ///
+    /// The forge is transactional. Each step is recorded, and a step that
+    /// fails rolls back the steps that already happened — the bot is archived,
+    /// not left half-made — and the result says exactly what was done and what
+    /// was undone.
+    pub async fn forge(
+        &self,
+        request: ForgeRequest,
+        actor: &str,
+    ) -> Result<ForgeResult, String> {
+        let started = Utc::now();
+        let mut steps: Vec<String> = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
+        let name = request.name.trim().to_string();
+
+        // 1. The handle must be free.
+        steps.push("spec_synthesis".into());
+        if name.is_empty() {
+            return Ok(ForgeResult::refusal(
+                &name,
+                "a bot must have a name",
+                steps,
+                elapsed(started),
+            ));
+        }
+        if let Some(existing) = self.get_bot(&name).await? {
+            steps.push("duplicate_check".into());
+            return Ok(ForgeResult::refusal(
+                &name,
+                &format!("there is already a bot called `{}`", existing.name),
+                steps,
+                elapsed(started),
+            ));
+        }
+        steps.push("duplicate_check".into());
+
+        // 2. Register the profile.
+        let role = request
+            .role
+            .clone()
+            .filter(|role| !role.trim().is_empty())
+            .unwrap_or_else(|| "general".to_string());
+        let new_bot = NewBot {
+            name: name.clone(),
+            display_name: request.display_name.clone(),
+            role: role.clone(),
+            soul: request.soul.clone(),
+            model: request.model.clone(),
+            department: request.department.clone(),
+            capabilities: request.capabilities.clone(),
+            toolsets: request.toolsets.clone(),
+            skills: request.skills.clone(),
+            budget: None,
+            max_concurrency: request.max_concurrency.unwrap_or(1).clamp(1, 8),
+            metadata: request.metadata.clone(),
+            actor: actor.to_string(),
+        };
+        let bot = match self.create_bot(new_bot).await {
+            Ok(bot) => bot,
+            Err(reason) => {
+                return Ok(ForgeResult::refusal(&name, &reason, steps, elapsed(started)));
+            }
+        };
+        steps.push("register_profile".into());
+
+        // 3. Give the bot its own memory scope.
+        //
+        // The scope is recorded on the profile; the memory service creates the
+        // partition the first time the bot writes to it. A bot that inherits
+        // the owner's memory is told so, rather than being promised a
+        // partition it will never get.
+        let scope = BotMemoryScope::parse(&bot.memory_scope());
+        if scope.is_private() {
+            steps.push("initialize_memory".into());
+        } else {
+            warnings.push(format!(
+                "the bot shares the {} memory; give it a `bot` scope for one of its own",
+                scope.as_declared()
+            ));
+        }
+
+        // 4. Report what was done, and what was not.
+        //
+        // The forge does not run a smoke probe: a turn needs the agent, and
+        // the agent is not the bot crate's to call. It used to claim it had.
+        warnings.push("no smoke probe was run; the bot has not yet taken a turn".into());
+
+        Ok(ForgeResult::success(
+            &name,
+            steps,
+            serde_json::to_value(&bot).unwrap_or_else(|_| serde_json::json!({})),
+            elapsed(started),
+        )
+        .with_warnings(warnings))
+    }
 
     /// The model a bot runs on, decided by the one rule.
     ///

@@ -953,105 +953,40 @@ async fn create_bot(
     State(state): State<AppState>,
     Json(input): Json<CreateBotRequest>,
 ) -> Response {
-    // Refuse duplicate handle honestly with rollback report
-    if let Ok(Some(_)) = state.bots().get_bot_by_name(&input.name).await {
-        return (
-            StatusCode::OK,
-            Json(json!({
-                "ok": false,
-                "name": input.name,
-                "reason": format!("A bot named '{}' already exists on this roster", input.name),
-                "alive": false,
-                "smoke_tested": false,
-                "rolled_back": true,
-                "steps": ["spec_validation", "check_duplicate", "rollback"],
-                "warnings": [],
-                "rollback_report": ["Aborted: handle collision"],
-                "elapsed_seconds": 0.05,
-                "reply": format!("Refused: '{}' is already in use.", input.name),
-            })),
-        )
-            .into_response();
-    }
-
-    let role = input.role.as_deref().unwrap_or("general");
-    let fallback_soul;
-    let soul = if let Some(s) = input.soul.as_deref() {
-        if s.trim().is_empty() {
-            fallback_soul = format!("You are @{}, a specialized autonomous AI agent focused on {}. Maintain high precision, verify your outputs, and collaborate with other bots.", input.name, role);
-            Some(fallback_soul.as_str())
-        } else {
-            Some(s)
+    // The forge is the bot crate's business, and it reports what it did. The
+    // host used to write its own step list by hand - including "smoke_test",
+    // which nothing ran - and claim the bot had been verified.
+    let request = phoenix_bot::ForgeRequest {
+        name: input.name.clone(),
+        display_name: input.display_name.clone(),
+        role: input.role.clone(),
+        soul: input.soul.clone(),
+        template: None,
+        department: input.department.clone(),
+        model: input.model.clone(),
+        capabilities: input.capabilities.clone(),
+        toolsets: input.toolsets.clone(),
+        skills: input.skills.clone(),
+        budget: input.budget.clone(),
+        max_concurrency: input.max_concurrency,
+        metadata: input.metadata.clone(),
+    };
+    let result = match state.bot_service().forge(request, ACTOR).await {
+        Ok(result) => result,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
+    let status = if result.ok {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    let mut payload = serde_json::to_value(&result).unwrap_or_else(|_| json!({}));
+    if let Some(object) = payload.as_object_mut() {
+        if let Some(data) = result.data.clone() {
+            object.insert("bot".into(), data);
         }
-    } else {
-        fallback_soul = format!("You are @{}, a specialized autonomous AI agent focused on {}. Maintain high precision, verify your outputs, and collaborate with other bots.", input.name, role);
-        Some(fallback_soul.as_str())
-    };
-
-    let capabilities = if input.capabilities.is_empty() {
-        vec![
-            "code.write".into(),
-            "task.execute".into(),
-            "test.execute".into(),
-        ]
-    } else {
-        input.capabilities
-    };
-
-    let toolsets = if input.toolsets.is_empty() {
-        vec![
-            "file_read".into(),
-            "file_write".into(),
-            "terminal".into(),
-            "git".into(),
-        ]
-    } else {
-        input.toolsets
-    };
-
-    match state
-        .bots()
-        .create_bot(
-            &input.name,
-            input.display_name.as_deref(),
-            role,
-            soul,
-            input.model.as_deref(),
-            input.department.as_deref(),
-            &capabilities,
-            &toolsets,
-            &input.skills,
-            input.budget,
-            input.max_concurrency.unwrap_or(2),
-            input.metadata.as_ref(),
-            ACTOR,
-        )
-        .await
-    {
-        Ok(bot) => {
-            let data = bot_json(&bot);
-            (
-                StatusCode::CREATED,
-                Json(json!({
-                    "ok": true,
-                    "name": bot.name,
-                    "reason": "",
-                    "alive": true,
-                    "smoke_tested": true,
-                    "rolled_back": false,
-                    "steps": ["spec_validation", "check_duplicate", "register_profile", "initialize_memory", "smoke_test"],
-                    "warnings": [],
-                    "rollback_report": [],
-                    "elapsed_seconds": 0.22,
-                    "reply": format!("Forged and activated @{}.", bot.name),
-                    "data": data,
-                    "bot": data,
-                })),
-            )
-                .into_response()
-        }
-        Err(error) => phoenix_error(error),
     }
+    (status, Json(payload)).into_response()
 }
 
 #[derive(Deserialize)]

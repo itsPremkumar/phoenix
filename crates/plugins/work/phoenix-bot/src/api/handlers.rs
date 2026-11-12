@@ -30,13 +30,13 @@ pub struct ListBotsQuery {
 }
 
 #[derive(Deserialize)]
-pub struct BotInboxQuery {
+pub(crate) struct BotInboxQuery {
     pub unread_only: Option<bool>,
     pub limit: Option<usize>,
 }
 
 #[derive(Deserialize)]
-pub struct BotLimitQuery {
+pub(crate) struct BotLimitQuery {
     pub limit: Option<usize>,
 }
 
@@ -49,20 +49,20 @@ pub struct TransitionRequest {
 
 /// A request to pause a bot.
 #[derive(Deserialize)]
-pub struct PauseRequest {
+pub(crate) struct PauseRequest {
     pub reason: Option<String>,
 }
 
 /// A request to engage or release the fleet's kill switch.
 #[derive(Deserialize)]
-pub struct BotKillSwitchRequest {
+pub(crate) struct BotKillSwitchRequest {
     pub active: bool,
     pub reason: Option<String>,
 }
 
 /// A bot's heartbeat.
 #[derive(Deserialize)]
-pub struct BotHeartbeatRequest {
+pub(crate) struct BotHeartbeatRequest {
     pub task_id: Option<String>,
     pub details: Option<String>,
 }
@@ -80,7 +80,7 @@ fn not_found_or_error(status: StatusCode, error: &str) -> Response {
     }
 }
 
-pub async fn list_bots(
+pub(crate) async fn list_bots(
     State(state): State<ApiState>,
     Query(query): Query<ListBotsQuery>,
 ) -> Response {
@@ -103,14 +103,14 @@ pub async fn list_bots(
     }
 }
 
-pub async fn create_bot(State(state): State<ApiState>, Json(request): Json<NewBot>) -> Response {
+pub(crate) async fn create_bot(State(state): State<ApiState>, Json(request): Json<NewBot>) -> Response {
     match state.service.create_bot(request).await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
         Err(err) => error_response(StatusCode::BAD_REQUEST, &err),
     }
 }
 
-pub async fn get_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn get_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_bot(&id).await {
         Ok(Some(bot)) => {
             // The unread count and the usage are read, not invented. They used
@@ -147,7 +147,7 @@ pub async fn get_bot(State(state): State<ApiState>, Path(id): Path<String>) -> R
     }
 }
 
-pub async fn patch_bot(
+pub(crate) async fn patch_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Json(patch): Json<BotPatch>,
@@ -158,7 +158,7 @@ pub async fn patch_bot(
     }
 }
 
-pub async fn transition_bot(
+pub(crate) async fn transition_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Json(request): Json<TransitionRequest>,
@@ -179,7 +179,7 @@ pub async fn transition_bot(
     }
 }
 
-pub async fn pause_bot(
+pub(crate) async fn pause_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Json(request): Json<PauseRequest>,
@@ -193,14 +193,14 @@ pub async fn pause_bot(
     }
 }
 
-pub async fn resume_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn resume_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.resume_bot(&id, "operator").await {
         Ok(bot) => Json(json!({ "bot": bot, "data": bot })).into_response(),
         Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
     }
 }
 
-pub async fn archive_bot(
+pub(crate) async fn archive_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Json(request): Json<PauseRequest>,
@@ -214,7 +214,7 @@ pub async fn archive_bot(
     }
 }
 
-pub async fn heartbeat_bot(
+pub(crate) async fn heartbeat_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Json(request): Json<BotHeartbeatRequest>,
@@ -229,7 +229,7 @@ pub async fn heartbeat_bot(
     }
 }
 
-pub async fn get_events(
+pub(crate) async fn get_events(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
@@ -245,7 +245,7 @@ pub async fn get_events(
     }
 }
 
-pub async fn get_soul_revisions(
+pub(crate) async fn get_soul_revisions(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Query(query): Query<BotLimitQuery>,
@@ -265,7 +265,7 @@ pub async fn get_soul_revisions(
     }
 }
 
-pub async fn get_routines(
+pub(crate) async fn get_routines(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
@@ -280,7 +280,7 @@ pub async fn get_routines(
     }
 }
 
-pub async fn get_model_config(
+pub(crate) async fn get_model_config(
     State(state): State<ApiState>,
     Path(id): Path<String>,
 ) -> Response {
@@ -294,35 +294,35 @@ pub async fn get_model_config(
     }
 }
 
-pub async fn get_capabilities(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn get_capabilities(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_capabilities(&id).await {
         Ok(caps) => Json(json!(caps)).into_response(),
         Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
-pub async fn get_performance(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+pub(crate) async fn get_performance(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_performance(&id).await {
         Ok(perf) => Json(json!(perf)).into_response(),
         Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
-pub async fn get_health_overview(State(state): State<ApiState>) -> Response {
+pub(crate) async fn get_health_overview(State(state): State<ApiState>) -> Response {
     match state.service.get_health_overview().await {
         Ok(overview) => Json(json!(overview)).into_response(),
         Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
-pub async fn get_kill_switch(State(state): State<ApiState>) -> Response {
+pub(crate) async fn get_kill_switch(State(state): State<ApiState>) -> Response {
     match state.service.get_kill_switch().await {
         Ok(switch_state) => Json(json!(switch_state)).into_response(),
         Err(err) => error_response(StatusCode::INTERNAL_SERVER_ERROR, &err),
     }
 }
 
-pub async fn set_kill_switch(
+pub(crate) async fn set_kill_switch(
     State(state): State<ApiState>,
     Json(request): Json<BotKillSwitchRequest>,
 ) -> Response {
@@ -336,7 +336,7 @@ pub async fn set_kill_switch(
     }
 }
 
-pub async fn get_inbox(
+pub(crate) async fn get_inbox(
     State(state): State<ApiState>,
     Path(id): Path<String>,
     Query(query): Query<BotInboxQuery>,

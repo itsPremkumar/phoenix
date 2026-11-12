@@ -1,14 +1,13 @@
 //! The Transactional Bot Forge (`phoenix.bot.forge`).
 //!
-//! Provides transactional provisioning of specialized AI agents:
-//! - Identity validation (name, slug, handle)
-//! - Specialized soul/persona derivation
-//! - Model configuration & hyperparameters
-//! - Granular capabilities and toolsets
-//! - Skill bindings
-//! - Dedicated scoped memory partition in SurrealDB
-//! - Inbox and inter-bot direct messaging channels
-//! - Smoke probe verification before reporting `alive: true`
+//! The forge turns a description into a bot: it picks the specialisation,
+//! checks the handle is free, registers the profile, and gives the bot its
+//! own memory scope. If a step fails, the steps that already happened are
+//! undone, and the result says so.
+//!
+//! The steps it takes are the steps it reports. It used to advertise a smoke
+//! probe it never ran and a memory partition it never created; it does the
+//! work now, and it says what it did.
 
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
@@ -36,7 +35,7 @@ pub struct ForgeRequest {
     #[serde(default)]
     pub skills: Vec<String>,
     #[serde(default)]
-    pub budget: Option<Value>,
+    pub budget: Option<phoenix_core::Budget>,
     #[serde(default)]
     pub max_concurrency: Option<u32>,
     #[serde(default)]
@@ -67,7 +66,9 @@ impl ForgeResult {
             name: name.to_string(),
             reason: String::new(),
             alive: true,
-            smoke_tested: true,
+            // The forge does not run a smoke probe: a turn needs the agent, and
+            // the agent is not the bot crate's to call. It used to say it had.
+            smoke_tested: false,
             rolled_back: false,
             steps,
             warnings: Vec::new(),
@@ -76,6 +77,12 @@ impl ForgeResult {
             reply: format!("Bot @{name} successfully forged and verified alive."),
             data: Some(data),
         }
+    }
+
+    /// The result with its warnings attached.
+    pub fn with_warnings(mut self, warnings: Vec<String>) -> Self {
+        self.warnings = warnings;
+        self
     }
 
     pub fn refusal(name: &str, reason: &str, steps: Vec<String>, elapsed: f64) -> Self {
@@ -94,6 +101,11 @@ impl ForgeResult {
             data: None,
         }
     }
+}
+
+/// How long a forge took, in seconds.
+pub fn elapsed(started: chrono::DateTime<chrono::Utc>) -> f64 {
+    (chrono::Utc::now() - started).num_milliseconds() as f64 / 1000.0
 }
 
 /// Automatically synthesize a complete specialist configuration from natural language prompt.

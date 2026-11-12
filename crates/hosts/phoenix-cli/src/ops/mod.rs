@@ -2,6 +2,7 @@
 
 pub mod apply;
 pub mod board;
+pub mod bots;
 pub mod capabilities;
 pub mod crates;
 pub mod doctor;

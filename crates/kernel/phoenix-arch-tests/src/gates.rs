@@ -2024,6 +2024,281 @@ pub fn bot_vocabulary_findings(repo_root: &Path) -> Vec<BotVocabularyViolation> 
     found
 }
 
+// ---------------------------------------------------------------------------
+// G14 — a bot fact is a measurement
+// ---------------------------------------------------------------------------
+
+/// The values a bot's own code must never state as a fact.
+///
+/// Each of these was a constant that stood in for a measurement: a perfect
+/// reputation for a bot that had never run, a kill switch that was always
+/// off, an inbox that was always empty. The bot's numbers come from the rows
+/// now, and these are the literals that would mean they had stopped.
+pub const FABRICATED_BOT_FACTS: &[(&str, &str)] = &[
+    (r"reputation_score:\s*100", "a perfect reputation for every bot"),
+    (r#"reputation_tier:\s*"gold""#, "a gold tier for every bot"),
+    (r"success_rate_percent:\s*100\.0", "a perfect success rate for every bot"),
+    (r"kill_switch:\s*false", "a kill switch that is always off"),
+    (r"stale:\s*0,", "a fleet with no stale bots"),
+    (r"dead:\s*0,", "a fleet with no dead bots"),
+];
+
+/// The bot crate's source files.
+fn bot_crate_files(repo_root: &Path) -> Vec<(String, String)> {
+    let root = repo_root.join("crates").join("plugins").join("work").join("phoenix-bot");
+    let mut files = Vec::new();
+    for entry in walkdir::WalkDir::new(&root)
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let relative = path
+            .strip_prefix(&root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push((relative, contents));
+    }
+    files
+}
+
+/// A fabricated fact the bot's own code states.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BotFactViolation {
+    /// The file it is in.
+    pub file: String,
+    /// What it states.
+    pub reason: String,
+}
+
+impl std::fmt::Display for BotFactViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the bot crate states {} in {}",
+            self.reason, self.file
+        )
+    }
+}
+
+/// The G14 findings: a bot fact that is a constant where a measurement exists.
+pub fn bot_fact_findings(repo_root: &Path) -> Vec<BotFactViolation> {
+    let mut found = Vec::new();
+    for (file, contents) in bot_crate_files(repo_root) {
+        for (pattern, reason) in FABRICATED_BOT_FACTS {
+            let Ok(regex) = Regex::new(pattern) else {
+                continue;
+            };
+            if regex.is_match(&contents) {
+                found.push(BotFactViolation {
+                    file: file.clone(),
+                    reason: (*reason).to_string(),
+                });
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+// ---------------------------------------------------------------------------
+// G15 — no unreachable public symbol in the bot crate
+// ---------------------------------------------------------------------------
+
+/// A public symbol in the bot crate that nothing uses.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BotReachabilityViolation {
+    /// The symbol's name.
+    pub name: String,
+    /// Where it is declared.
+    pub file: String,
+}
+
+impl std::fmt::Display for BotReachabilityViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the bot crate publishes `{}` and nothing uses it ({})",
+            self.name, self.file
+        )
+    }
+}
+
+/// The public symbols the bot crate publishes.
+pub fn bot_public_symbols(repo_root: &Path) -> Vec<(String, String)> {
+    let pattern = Regex::new(
+        r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)",
+    )
+    .expect("the public-symbol pattern compiles");
+    let mut symbols = Vec::new();
+    for (file, contents) in bot_crate_files(repo_root) {
+        for found in pattern.captures_iter(&contents) {
+            let Some(name) = found.get(1).map(|value| value.as_str().to_string()) else {
+                continue;
+            };
+            symbols.push((name, file.clone()));
+        }
+    }
+    symbols.sort();
+    symbols.dedup();
+    symbols
+}
+
+/// The G15 findings: a public symbol in the bot crate that nothing reaches.
+///
+/// A symbol is *reached* when a file other than the one that declares it
+/// names it. A symbol only its own file names is either private in all but
+/// name, or a promise to a reader that nobody keeps — so it should not be
+/// public until somebody needs it.
+pub fn bot_reachability_findings(repo_root: &Path) -> Vec<BotReachabilityViolation> {
+    let symbols = bot_public_symbols(repo_root);
+    if symbols.is_empty() {
+        return Vec::new();
+    }
+    // Every file in the tree, so a name can be looked for outside its own file.
+    let mut files: Vec<(String, String)> = Vec::new();
+    for entry in walkdir::WalkDir::new(repo_root.join("crates"))
+        .into_iter()
+        .filter_map(Result::ok)
+    {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+            continue;
+        }
+        if path.components().any(|component| {
+            let name = component.as_os_str();
+            name == "target" || name == "vendor"
+        }) {
+            continue;
+        }
+        let Ok(contents) = std::fs::read_to_string(path) else {
+            continue;
+        };
+        let relative = path
+            .strip_prefix(repo_root)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.push((relative, contents));
+    }
+    let mut found = Vec::new();
+    for (name, declaring_file) in symbols {
+        // The declaring file, as the tree spells it.
+        let declaring = format!("crates/plugins/work/phoenix-bot/{declaring_file}");
+        let reached = files
+            .iter()
+            .filter(|(file, _)| file.as_str() != declaring)
+            .any(|(_, contents)| contents.contains(&name));
+        if reached {
+            continue;
+        }
+        found.push(BotReachabilityViolation {
+            name,
+            file: declaring_file,
+        });
+    }
+    found.sort();
+    found
+}
+
+/// The recorded G15 baseline: the public symbols the bot crate publishes and
+/// nothing uses.
+///
+/// The bot crate had seventeen of them. Each one is either used by a consumer
+/// or removed, with its feature preserved somewhere the gate can see.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BotReachabilityBaseline {
+    /// The names that nothing reaches.
+    #[serde(default)]
+    pub names: BTreeSet<String>,
+}
+
+/// The G15 violations: a public symbol nothing reaches.
+pub fn bot_reachability_new_findings(
+    baseline: &BotReachabilityBaseline,
+    current: &[BotReachabilityViolation],
+) -> Vec<BotReachabilityViolation> {
+    current
+        .iter()
+        .filter(|finding| !baseline.names.contains(&finding.name))
+        .cloned()
+        .collect()
+}
+
+// ---------------------------------------------------------------------------
+// G16 — no advertised capability without a surface
+// ---------------------------------------------------------------------------
+
+/// The capabilities the bot plugin advertises, and the route that serves each.
+///
+/// A capability in a manifest is a promise. A promise with nothing behind it
+/// is the kind of thing an operator discovers by waiting for a button that
+/// never appears.
+pub const BOT_CAPABILITY_ROUTES: &[(&str, &str)] = &[
+    ("bot.profile", "/{id}"),
+    ("bot.capabilities", "/{id}/capabilities"),
+    ("bot.performance", "/{id}/performance"),
+    ("bot.inbox", "/{id}/inbox"),
+    ("bot.routines", "/{id}/routines"),
+    ("bot.health", "/health/overview"),
+    ("bot.kill_switch", "/kill-switch"),
+    ("bot.audit", "/{id}/events"),
+];
+
+/// A capability the plugin advertises and nothing serves.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct BotCapabilityViolation {
+    /// The capability.
+    pub capability: String,
+    /// What is missing.
+    pub reason: String,
+}
+
+impl std::fmt::Display for BotCapabilityViolation {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "the bot plugin advertises `{}` but {}",
+            self.capability, self.reason
+        )
+    }
+}
+
+/// The G16 findings: an advertised capability with no surface behind it.
+pub fn bot_capability_findings(repo_root: &Path) -> Vec<BotCapabilityViolation> {
+    let router = repo_root
+        .join("crates")
+        .join("plugins")
+        .join("work")
+        .join("phoenix-bot")
+        .join("src")
+        .join("api")
+        .join("router.rs");
+    let Ok(contents) = std::fs::read_to_string(&router) else {
+        return vec![BotCapabilityViolation {
+            capability: "bot.profile".to_string(),
+            reason: "the bot router cannot be read".to_string(),
+        }];
+    };
+    let mut found = Vec::new();
+    for (capability, route) in BOT_CAPABILITY_ROUTES {
+        if !contents.contains(&format!("\"{route}\"")) {
+            found.push(BotCapabilityViolation {
+                capability: (*capability).to_string(),
+                reason: format!("no route serves it (`{route}` is missing)"),
+            });
+        }
+    }
+    found.sort();
+    found
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
