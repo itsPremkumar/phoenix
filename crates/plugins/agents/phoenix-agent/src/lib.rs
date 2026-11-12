@@ -136,172 +136,6 @@ fn apply_subagent_preset_limits(
     Ok(())
 }
 
-fn bot_toolsets(bot: &BotRow) -> Vec<String> {
-    serde_json::from_str(&bot.toolsets).unwrap_or_else(|_| vec!["<invalid-toolsets>".into()])
-}
-
-fn bot_allowed_subagents(bot: &BotRow) -> Result<Option<Vec<String>>> {
-    let Some(metadata) = bot.metadata.as_deref() else {
-        return Ok(None);
-    };
-    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!(
-            "bot `{}` metadata is invalid JSON: {error}",
-            bot.id
-        ))
-    })?;
-    let Some(value) = metadata
-        .get("phoenix_custom_agent")
-        .and_then(|profile| profile.get("allowed_subagents"))
-    else {
-        return Ok(None);
-    };
-    if value.is_null() {
-        return Ok(None);
-    }
-    let values = value.as_array().ok_or_else(|| {
-        PhoenixError::Invalid(format!(
-            "bot `{}` metadata.phoenix_custom_agent.allowed_subagents must be an array or null",
-            bot.id
-        ))
-    })?;
-    let mut allowed = Vec::with_capacity(values.len());
-    for value in values {
-        let Some(name) = value.as_str() else {
-            return Err(PhoenixError::Invalid(format!(
-                "bot `{}` metadata.phoenix_custom_agent.allowed_subagents entries must be strings",
-                bot.id
-            )));
-        };
-        allowed.push(name.to_ascii_lowercase());
-    }
-    allowed.sort();
-    allowed.dedup();
-    Ok(Some(allowed))
-}
-
-fn bot_allowed_skills(bot: &BotRow) -> Result<Option<Vec<String>>> {
-    let Some(metadata) = bot.metadata.as_deref() else {
-        return Ok(None);
-    };
-    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!(
-            "bot `{}` metadata is invalid JSON: {error}",
-            bot.id
-        ))
-    })?;
-    let Some(profile) = metadata.get("phoenix_custom_agent") else {
-        return Ok(None);
-    };
-    if profile
-        .get("skills_unrestricted")
-        .and_then(serde_json::Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Ok(None);
-    }
-    let mut skills: Vec<String> = serde_json::from_str(&bot.skills).map_err(|error| {
-        PhoenixError::Invalid(format!("bot `{}` skills are invalid JSON: {error}", bot.id))
-    })?;
-    for skill in &mut skills {
-        *skill = skill.to_ascii_lowercase();
-    }
-    skills.sort();
-    skills.dedup();
-    Ok(Some(skills))
-}
-
-fn bot_model_overrides(bot: &BotRow) -> Result<(Option<f32>, Option<u32>, Option<String>)> {
-    let Some(metadata) = bot.metadata.as_deref() else {
-        return Ok((None, None, None));
-    };
-    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!(
-            "bot `{}` metadata is invalid JSON: {error}",
-            bot.id
-        ))
-    })?;
-    let Some(profile) = metadata.get("phoenix_custom_agent") else {
-        return Ok((None, None, None));
-    };
-    let settings = profile
-        .get("model_settings")
-        .filter(|value| !value.is_null());
-    let temperature = match settings.and_then(|value| value.get("temperature")) {
-        None | Some(serde_json::Value::Null) => None,
-        Some(value) => {
-            let Some(value) = value.as_f64().map(|value| value as f32) else {
-                return Err(PhoenixError::Invalid(format!(
-                    "bot `{}` model_settings.temperature must be numeric",
-                    bot.id
-                )));
-            };
-            if !value.is_finite() || !(0.0..=2.0).contains(&value) {
-                return Err(PhoenixError::Invalid(format!(
-                    "bot `{}` model_settings.temperature must be between 0 and 2",
-                    bot.id
-                )));
-            }
-            Some(value)
-        }
-    };
-    let max_output_tokens = match settings.and_then(|value| value.get("max_tokens")) {
-        None | Some(serde_json::Value::Null) => None,
-        Some(value) => {
-            let Some(value) = value.as_u64().and_then(|value| u32::try_from(value).ok()) else {
-                return Err(PhoenixError::Invalid(format!(
-                    "bot `{}` model_settings.max_tokens must be a positive 32-bit integer",
-                    bot.id
-                )));
-            };
-            if value == 0 || value > 200_000 {
-                return Err(PhoenixError::Invalid(format!(
-                    "bot `{}` model_settings.max_tokens must be 1..200000",
-                    bot.id
-                )));
-            }
-            Some(value)
-        }
-    };
-    let reasoning_effort = match profile.get("reasoning_effort") {
-        None | Some(serde_json::Value::Null) => None,
-        Some(value) => match value.as_str() {
-            Some(effort @ ("low" | "medium" | "high")) => Some(effort.to_string()),
-            _ => {
-                return Err(PhoenixError::Invalid(format!(
-                    "bot `{}` reasoning_effort must be low, medium, high, or null",
-                    bot.id
-                )));
-            }
-        },
-    };
-    Ok((temperature, max_output_tokens, reasoning_effort))
-}
-
-fn bot_thinking_enabled(bot: &BotRow) -> Result<Option<bool>> {
-    let Some(metadata) = bot.metadata.as_deref() else {
-        return Ok(None);
-    };
-    let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-        PhoenixError::Invalid(format!(
-            "bot `{}` metadata is invalid JSON: {error}",
-            bot.id
-        ))
-    })?;
-    match metadata
-        .get("phoenix_custom_agent")
-        .and_then(|profile| profile.get("thinking_enabled"))
-    {
-        None | Some(serde_json::Value::Null) => Ok(None),
-        Some(value) => value.as_bool().map(Some).ok_or_else(|| {
-            PhoenixError::Invalid(format!(
-                "bot `{}` thinking_enabled must be a boolean or null",
-                bot.id
-            ))
-        }),
-    }
-}
-
 fn apply_thinking_mode(
     request: &mut ChatRequest,
     models: &[phoenix_config::ModelConfig],
@@ -1546,26 +1380,29 @@ impl AgentRunner {
             .id
             .parse::<AgentId>()
             .map_err(|error| PhoenixError::Storage(error.to_string()))?;
-        let budget = configured_delegation_budget(bot.budget.as_deref())?;
-        let (temperature, max_output_tokens, reasoning_effort) = bot_model_overrides(bot)?;
+        // The bot's rules are the bot's. The agent resolves the focus modes and
+        // the preset it holds, hands them over, and applies the plan that comes
+        // back.
+        let profile = phoenix_bot::profile_from_row(bot);
+        let plan = self.bot_plan(bot)?;
         let mut runner = self.specialize(
             Some(TaskIdentity {
                 agent_id,
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
-                soul: self.bot_profile_soul(bot)?,
-                toolsets: bot_toolsets(bot),
-                allowed_subagents: bot_allowed_subagents(bot)?,
-                allowed_skills: bot_allowed_skills(bot)?,
-                temperature,
-                max_output_tokens,
-                reasoning_effort: reasoning_effort.clone(),
-                thinking_enabled: bot_thinking_enabled(bot)?,
+                soul: plan.soul.clone(),
+                toolsets: plan.toolsets.clone(),
+                allowed_subagents: plan.allowed_subagents.clone(),
+                allowed_skills: plan.allowed_skills.clone(),
+                temperature: plan.temperature,
+                max_output_tokens: plan.max_output_tokens,
+                reasoning_effort: plan.reasoning_effort.clone(),
+                thinking_enabled: plan.thinking_enabled,
             }),
-            bot.model.clone(),
-            Some(budget),
+            plan.model.clone(),
+            Some(plan.budget.clone()),
         );
-        if let Some(effort) = reasoning_effort {
+        if let Some(effort) = plan.reasoning_effort.clone() {
             runner.config.agent.reasoning_effort = Some(effort);
         }
         if let Some(preset) = runner.bot_subagent_preset(bot)? {
@@ -1574,13 +1411,63 @@ impl AgentRunner {
         // A bot that declares a memory scope of its own gets a partition of its
         // own. Without this, every bot on an owner shares the owner's
         // memories, and one bot's work is another bot's memory.
-        let scope = phoenix_bot::BotMemoryScope::parse(
-            &phoenix_bot::profile_from_row(bot).memory_scope(),
-        );
-        if scope.is_private() {
-            runner.scoped_memory_scope = Some(scope.scope_key(&bot.id));
+        if plan.memory_scope.is_private() {
+            runner.scoped_memory_scope = Some(plan.memory_scope.scope_key(&bot.id));
         }
         Ok(runner)
+    }
+
+    /// The plan for a bot: what it is and what it may do.
+    ///
+    /// The rules are the bot crate's. The agent resolves the focus modes and
+    /// the subagent preset it holds, and applies what comes back.
+    fn bot_plan(&self, bot: &BotRow) -> Result<phoenix_bot::BotSpecialization> {
+        let profile = phoenix_bot::profile_from_row(bot);
+        let metadata = profile.metadata.clone().unwrap_or(serde_json::Value::Null);
+        let focus = self.bot_focus(&metadata, &profile.id)?;
+        let preset = self.selected_subagent_preset(&bot.id, &metadata)?;
+        let preset_for_plan = preset.as_ref().map(|preset| phoenix_bot::BotPreset {
+            id: preset.id.clone(),
+            soul: preset.soul.clone(),
+            guidelines: preset.guidelines.clone(),
+        });
+        Ok(phoenix_bot::plan_for(&profile, &focus, preset_for_plan.as_ref()))
+    }
+
+    /// The focus modes a bot selects, resolved from the registry.
+    ///
+    /// A bot that selects a mode the registry does not have is a bot with a
+    /// broken profile, and it is refused rather than quietly running with one
+    /// fewer focus than it asked for.
+    fn bot_focus(
+        &self,
+        metadata: &serde_json::Value,
+        bot_id: &str,
+    ) -> Result<Vec<phoenix_bot::BotFocus>> {
+        let modes = selected_bot_behavior_modes(metadata)
+            .map_err(|message| PhoenixError::Invalid(format!("bot `{bot_id}` {message}")))?;
+        if modes.is_empty() {
+            return Ok(Vec::new());
+        }
+        let registry = self.bot_behavior_modes.as_ref().ok_or_else(|| {
+            PhoenixError::Config(format!(
+                "bot `{bot_id}` selects focus mode(s) [{}], but the bot focus mode registry is not mounted",
+                modes.join(", ")
+            ))
+        })?;
+        let mut focus = Vec::with_capacity(modes.len());
+        for mode in &modes {
+            let instruction = registry.instruction(mode).ok_or_else(|| {
+                PhoenixError::Config(format!(
+                    "bot `{bot_id}` selects unavailable focus mode `{mode}`"
+                ))
+            })?;
+            focus.push(phoenix_bot::BotFocus {
+                id: mode.clone(),
+                instruction,
+            });
+        }
+        Ok(focus)
     }
 
     /// The bot identity this runner is currently specialized to, if any.
@@ -1747,83 +1634,12 @@ impl AgentRunner {
     /// Resolve the plugin-selected specialist role and optional metadata-selected behavior mode.
     /// Both may add bounded prompt focus only; neither changes tools, permissions, approval policy
     /// or budget.
+    /// The soul a bot speaks with.
+    ///
+    /// The composition is the bot crate's rule; this is the door to it.
     pub fn bot_profile_soul(&self, bot: &BotRow) -> Result<Option<String>> {
-        let mut soul = bot.soul.clone().unwrap_or_default();
-        let role_instruction = self.specialist_role_instruction(&bot.role)?;
-        let role_added = role_instruction.is_some();
-        if let Some(instruction) = role_instruction {
-            soul.push_str("\n\nSpecialist role focus (host policy remains authoritative):\n");
-            soul.push_str(&instruction);
-        }
-        let Some(metadata) = bot.metadata.as_deref() else {
-            return Ok(if role_added {
-                Some(soul)
-            } else {
-                bot.soul.clone()
-            });
-        };
-        let metadata: serde_json::Value = serde_json::from_str(metadata).map_err(|error| {
-            PhoenixError::Invalid(format!(
-                "bot `{}` metadata is invalid JSON: {error}",
-                bot.id
-            ))
-        })?;
-        let selected_preset = self.selected_subagent_preset(&bot.id, &metadata)?;
-        let preset_added = if let Some(preset) = selected_preset.as_ref() {
-            soul.push_str(&format!(
-                "\n\nSubagent preset `{}` (task focus only; host policy remains authoritative):\n{}",
-                preset.id, preset.soul
-            ));
-            if !preset.guidelines.is_empty() {
-                soul.push_str("\nPreset guidelines:\n");
-                for guideline in &preset.guidelines {
-                    soul.push_str("- ");
-                    soul.push_str(guideline);
-                    soul.push('\n');
-                }
-            }
-            true
-        } else {
-            false
-        };
-        let modes = selected_bot_behavior_modes(&metadata)
-            .map_err(|message| PhoenixError::Invalid(format!("bot `{}` {message}", bot.id)))?;
-        if modes.is_empty() {
-            return Ok(if role_added || preset_added {
-                Some(soul)
-            } else {
-                bot.soul.clone()
-            });
-        }
-        let registry = self.bot_behavior_modes.as_ref().ok_or_else(|| {
-            PhoenixError::Config(format!(
-                "bot `{}` selects behavior mode(s) [{}], but the bot mode plugin registry is not mounted",
-                bot.id,
-                modes.join(", ")
-            ))
-        })?;
-        let mut instructions = Vec::with_capacity(modes.len());
-        for mode in &modes {
-            let instruction = registry.instruction(mode).ok_or_else(|| {
-                PhoenixError::Config(format!(
-                    "bot `{}` selects unavailable behavior mode `{mode}`",
-                    bot.id
-                ))
-            })?;
-            instructions.push((mode, instruction));
-        }
-        if instructions.len() == 1 {
-            soul.push_str("\n\nBot behavior mode (focus instructions only; host policy remains authoritative):\n");
-            soul.push_str(&instructions[0].1);
-        } else {
-            soul.push_str("\n\nBot behavior modes (focus instructions only; host policy remains authoritative):\n");
-            for (mode, instruction) in instructions {
-                soul.push_str(&format!("\n### {mode}\n{instruction}"));
-            }
-        }
-        Ok(Some(soul))
+        Ok(self.bot_plan(bot)?.soul)
     }
-
     async fn budget_for_persisted_run(&self, run: &RunRow) -> Result<Budget> {
         let Some(agent_id) = run.agent_id.as_deref() else {
             return Ok(self.config.agent.budget);
@@ -2652,29 +2468,26 @@ impl AgentRunner {
             Ok(model) => model,
             Err(error) => return Err(error),
         };
-        let (temperature, max_output_tokens, reasoning_effort) =
-            bot_model_overrides(bot).map_err(|error| error.to_string())?;
+        let plan = self.bot_plan(bot).map_err(|error| error.to_string())?;
         let child = self.specialize(
             Some(TaskIdentity {
                 agent_id: target_id,
                 name: bot.name.clone(),
                 display_name: bot.display_name.clone(),
-                soul: self
-                    .bot_profile_soul(bot)
-                    .map_err(|error| error.to_string())?,
-                toolsets: bot_toolsets(bot),
-                allowed_subagents: bot_allowed_subagents(bot).map_err(|error| error.to_string())?,
-                allowed_skills: bot_allowed_skills(bot).map_err(|error| error.to_string())?,
-                temperature,
-                max_output_tokens,
-                reasoning_effort: reasoning_effort.clone(),
-                thinking_enabled: bot_thinking_enabled(bot).map_err(|error| error.to_string())?,
+                soul: plan.soul.clone(),
+                toolsets: plan.toolsets.clone(),
+                allowed_subagents: plan.allowed_subagents.clone(),
+                allowed_skills: plan.allowed_skills.clone(),
+                temperature: plan.temperature,
+                max_output_tokens: plan.max_output_tokens,
+                reasoning_effort: plan.reasoning_effort.clone(),
+                thinking_enabled: plan.thinking_enabled,
             }),
             model,
             Some(budget),
         );
         let mut child = child;
-        if let Some(effort) = reasoning_effort {
+        if let Some(effort) = plan.reasoning_effort.clone() {
             child.config.agent.reasoning_effort = Some(effort);
         }
         if let Some(preset) = self
@@ -5986,25 +5799,25 @@ impl AgentRunner {
                     .parse::<AgentId>()
                     .map_err(|error| PhoenixError::Storage(error.to_string()))?;
                 let profile_budget = configured_delegation_budget(bot.budget.as_deref())?;
-                let (temperature, max_output_tokens, reasoning_effort) = bot_model_overrides(&bot)?;
+                let plan = self.bot_plan(&bot)?;
                 runner = self.specialize(
                     Some(TaskIdentity {
                         agent_id,
                         name: bot.name.clone(),
                         display_name: bot.display_name.clone(),
-                        soul: self.bot_profile_soul(&bot)?,
-                        toolsets: bot_toolsets(&bot),
-                        allowed_subagents: bot_allowed_subagents(&bot)?,
-                        allowed_skills: bot_allowed_skills(&bot)?,
-                        temperature,
-                        max_output_tokens,
-                        reasoning_effort: reasoning_effort.clone(),
-                        thinking_enabled: bot_thinking_enabled(&bot)?,
+                        soul: plan.soul.clone(),
+                        toolsets: plan.toolsets.clone(),
+                        allowed_subagents: plan.allowed_subagents.clone(),
+                        allowed_skills: plan.allowed_skills.clone(),
+                        temperature: plan.temperature,
+                        max_output_tokens: plan.max_output_tokens,
+                        reasoning_effort: plan.reasoning_effort.clone(),
+                        thinking_enabled: plan.thinking_enabled,
                     }),
                     bot.model.clone(),
                     Some(profile_budget),
                 );
-                if let Some(effort) = reasoning_effort {
+                if let Some(effort) = plan.reasoning_effort.clone() {
                     runner.config.agent.reasoning_effort = Some(effort);
                 }
                 if let Some(preset) = self.bot_subagent_preset(&bot)? {
@@ -12081,7 +11894,7 @@ mod tests {
             name: bot.name.clone(),
             display_name: None,
             soul: None,
-            toolsets: bot_toolsets(&bot),
+            toolsets: phoenix_bot::profile_from_row(&bot).toolsets,
             allowed_subagents: None,
             allowed_skills: None,
             temperature: None,
@@ -13848,9 +13661,9 @@ mod tests {
             name: bot.name.clone(),
             display_name: bot.display_name.clone(),
             soul: bot.soul.clone(),
-            toolsets: bot_toolsets(&bot),
-            allowed_subagents: bot_allowed_subagents(&bot).unwrap(),
-            allowed_skills: bot_allowed_skills(&bot).unwrap(),
+            toolsets: phoenix_bot::profile_from_row(&bot).toolsets,
+            allowed_subagents: phoenix_bot::allowed_subagents(&phoenix_bot::profile_from_row(&bot)),
+            allowed_skills: phoenix_bot::allowed_skills(&phoenix_bot::profile_from_row(&bot)),
             temperature: None,
             max_output_tokens: None,
             reasoning_effort: None,

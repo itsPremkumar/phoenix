@@ -100,7 +100,7 @@ impl SurrealBotStore {
             // not a death: a paused bot is alive and can be resumed.
             alive: !matches!(state, BotState::Archived | BotState::Suspended),
             model: row.model,
-            soul: row.soul.unwrap_or_default(),
+            soul: row.soul,
             department: row.department,
             capabilities,
             toolsets,

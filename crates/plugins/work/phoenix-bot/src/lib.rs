@@ -8,6 +8,7 @@ pub mod domain;
 pub mod forge;
 pub mod modes;
 pub mod presets;
+pub mod runtime;
 pub mod scope;
 pub mod services;
 pub mod storage;
@@ -23,6 +24,7 @@ pub use api::create_bot_router;
 pub use domain::*;
 pub use forge::*;
 pub use presets::*;
+pub use runtime::{allowed_skills, allowed_subagents, plan_for, BotFocus, BotPreset, BotSpecialization};
 pub use scope::{BotMemoryScope, BotSkillBinding, BotToolBinding, ResolvedBotModel};
 pub use services::BotService;
 pub use storage::{
