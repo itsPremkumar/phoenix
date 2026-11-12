@@ -103,7 +103,7 @@ pub fn plan_for(
 /// preset it selected, plus the focus modes it selected. Every part says what
 /// it is, and none of them grants a permission: the host's policy is
 /// authoritative.
-pub fn compose_soul(
+pub(crate) fn compose_soul(
     profile: &BotProfile,
     focus: &[BotFocus],
     preset: Option<&BotPreset>,
