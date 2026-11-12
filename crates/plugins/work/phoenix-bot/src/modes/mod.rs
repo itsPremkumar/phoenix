@@ -1,10 +1,15 @@
-//! Plugin contributions for bot behavior modes.
+//! Plugin contributions for bot focus modes.
 //!
-//! A behavior mode contributes bounded focus instructions selected by a bot profile's
-//! `metadata.behavior_mode` or ordered `metadata.behavior_modes` fields. A host may configure
-//! the plugin's default instruction through validated plugin settings. Neither path changes
-//! tools, permissions, model routing, budgets, approvals, or lifecycle state. Session permission
-//! modes remain owned by `phoenix-trust`.
+//! A focus mode contributes bounded focus instructions selected by a bot
+//! profile's `metadata.behavior_mode` or ordered `metadata.behavior_modes`
+//! fields. A host may configure the plugin's default instruction through
+//! validated plugin settings. Neither path changes tools, permissions, model
+//! routing, budgets, approvals, or lifecycle state. Session permission modes
+//! remain owned by `phoenix-trust`.
+//!
+//! The modes used to be called *behaviour* modes and lived in `phoenix-agent`.
+//! A mode is a property of a bot — the thing that shapes what the bot thinks
+//! about — so it belongs with the bot, and the name says what it is: a focus.
 
 use std::{
     collections::BTreeMap,
@@ -17,18 +22,18 @@ use phoenix_plugins::{PhoenixPlugin, PluginCategory, PluginContext, PluginManife
 const MAX_MODE_ID_BYTES: usize = 64;
 const MAX_MODE_INSTRUCTION_BYTES: usize = 4096;
 
-pub trait BotBehaviorMode: Send + Sync {
+pub trait BotFocusMode: Send + Sync {
     fn id(&self) -> &str;
     fn instruction(&self) -> &str;
 }
 
 /// A bounded, descriptive mode suitable for small built-in focus modes or operator extensions.
-pub struct StaticBotBehaviorMode {
+pub struct StaticBotFocusMode {
     id: String,
     instruction: String,
 }
 
-impl StaticBotBehaviorMode {
+impl StaticBotFocusMode {
     pub fn new(id: impl Into<String>, instruction: impl Into<String>) -> Result<Self, String> {
         let id = id.into();
         let instruction = instruction.into();
@@ -37,7 +42,7 @@ impl StaticBotBehaviorMode {
     }
 }
 
-impl BotBehaviorMode for StaticBotBehaviorMode {
+impl BotFocusMode for StaticBotFocusMode {
     fn id(&self) -> &str {
         &self.id
     }
@@ -48,11 +53,11 @@ impl BotBehaviorMode for StaticBotBehaviorMode {
 }
 
 #[derive(Default)]
-pub struct BotBehaviorModeRegistry {
-    modes: RwLock<BTreeMap<String, Arc<dyn BotBehaviorMode>>>,
+pub struct BotFocusModeRegistry {
+    modes: RwLock<BTreeMap<String, Arc<dyn BotFocusMode>>>,
 }
 
-impl BotBehaviorModeRegistry {
+impl BotFocusModeRegistry {
     pub const PLUGIN_ID: &'static str = "phoenix.bots.mode_registry";
     pub const SERVICE: &'static str = "phoenix.bots.mode_registry";
 
@@ -60,7 +65,7 @@ impl BotBehaviorModeRegistry {
         Self::default()
     }
 
-    pub fn register(&self, mode: Arc<dyn BotBehaviorMode>) -> Result<(), String> {
+    pub fn register(&self, mode: Arc<dyn BotFocusMode>) -> Result<(), String> {
         validate_mode(mode.id(), mode.instruction())?;
         let mut modes = self
             .modes
@@ -76,7 +81,7 @@ impl BotBehaviorModeRegistry {
         Ok(())
     }
 
-    pub fn unregister(&self, id: &str, expected: &Arc<dyn BotBehaviorMode>) -> bool {
+    pub fn unregister(&self, id: &str, expected: &Arc<dyn BotFocusMode>) -> bool {
         let Ok(mut modes) = self.modes.write() else {
             return false;
         };
@@ -108,15 +113,15 @@ impl BotBehaviorModeRegistry {
 }
 
 /// Lifecycle owner for the host-local bot behavior mode catalog.
-pub struct BotBehaviorModeRegistryPlugin {
+pub struct BotFocusModeRegistryPlugin {
     manifest: PluginManifest,
-    registry: Arc<BotBehaviorModeRegistry>,
+    registry: Arc<BotFocusModeRegistry>,
 }
 
-impl BotBehaviorModeRegistryPlugin {
-    pub fn new(registry: Arc<BotBehaviorModeRegistry>) -> Self {
+impl BotFocusModeRegistryPlugin {
+    pub fn new(registry: Arc<BotFocusModeRegistry>) -> Self {
         let mut manifest = PluginManifest::new(
-            BotBehaviorModeRegistry::PLUGIN_ID,
+            BotFocusModeRegistry::PLUGIN_ID,
             env!("CARGO_PKG_VERSION"),
         );
         manifest.category = Some(PluginCategory::new("bots", "mode_registry"));
@@ -129,29 +134,29 @@ impl BotBehaviorModeRegistryPlugin {
 }
 
 #[async_trait]
-impl PhoenixPlugin for BotBehaviorModeRegistryPlugin {
+impl PhoenixPlugin for BotFocusModeRegistryPlugin {
     fn manifest(&self) -> PluginManifest {
         self.manifest.clone()
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         context
-            .register_service(BotBehaviorModeRegistry::SERVICE, self.registry.clone())
+            .register_service(BotFocusModeRegistry::SERVICE, self.registry.clone())
             .map_err(|error| error.to_string())
     }
 }
 
-pub struct BotBehaviorModePlugin {
-    default_mode: Arc<dyn BotBehaviorMode>,
-    registry: Arc<BotBehaviorModeRegistry>,
-    active_mode: Mutex<Option<Arc<dyn BotBehaviorMode>>>,
+pub struct BotFocusModePlugin {
+    default_mode: Arc<dyn BotFocusMode>,
+    registry: Arc<BotFocusModeRegistry>,
+    active_mode: Mutex<Option<Arc<dyn BotFocusMode>>>,
     manifest: PluginManifest,
 }
 
-impl BotBehaviorModePlugin {
+impl BotFocusModePlugin {
     pub fn new(
-        mode: Arc<dyn BotBehaviorMode>,
-        registry: Arc<BotBehaviorModeRegistry>,
+        mode: Arc<dyn BotFocusMode>,
+        registry: Arc<BotFocusModeRegistry>,
     ) -> Result<Self, String> {
         validate_mode(mode.id(), mode.instruction())?;
         let mut manifest = PluginManifest::new(
@@ -175,7 +180,7 @@ impl BotBehaviorModePlugin {
 }
 
 #[async_trait]
-impl PhoenixPlugin for BotBehaviorModePlugin {
+impl PhoenixPlugin for BotFocusModePlugin {
     fn manifest(&self) -> PluginManifest {
         self.manifest.clone()
     }
@@ -190,8 +195,8 @@ impl PhoenixPlugin for BotBehaviorModePlugin {
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
         let settings = parse_mode_settings(context.settings())?;
-        let mode: Arc<dyn BotBehaviorMode> = match settings.instruction {
-            Some(instruction) => Arc::new(StaticBotBehaviorMode::new(
+        let mode: Arc<dyn BotFocusMode> = match settings.instruction {
+            Some(instruction) => Arc::new(StaticBotFocusMode::new(
                 self.default_mode.id(),
                 instruction,
             )?),
@@ -231,12 +236,12 @@ impl PhoenixPlugin for BotBehaviorModePlugin {
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BotBehaviorModeSettings {
+struct BotFocusModeSettings {
     #[serde(default)]
     instruction: Option<String>,
 }
 
-fn parse_mode_settings(settings: &serde_json::Value) -> Result<BotBehaviorModeSettings, String> {
+fn parse_mode_settings(settings: &serde_json::Value) -> Result<BotFocusModeSettings, String> {
     let settings = if settings.is_null() {
         serde_json::Value::Object(Default::default())
     } else {
@@ -272,11 +277,11 @@ mod tests {
 
     #[tokio::test]
     async fn behavior_mode_plugin_registers_and_unregisters_without_policy_grants() {
-        let registry = Arc::new(BotBehaviorModeRegistry::new());
+        let registry = Arc::new(BotFocusModeRegistry::new());
         let mode = Arc::new(
-            StaticBotBehaviorMode::new("planning", "Write a checkable plan first.").unwrap(),
+            StaticBotFocusMode::new("planning", "Write a checkable plan first.").unwrap(),
         );
-        let plugin = BotBehaviorModePlugin::new(mode, registry.clone()).unwrap();
+        let plugin = BotFocusModePlugin::new(mode, registry.clone()).unwrap();
         let manifest = plugin.manifest();
         let plugin_id = manifest.id.clone();
         assert!(manifest.requested_permissions.is_empty());
@@ -317,23 +322,23 @@ mod tests {
 
     #[test]
     fn mode_registry_rejects_duplicate_and_invalid_contributions() {
-        let registry = BotBehaviorModeRegistry::new();
-        let first = Arc::new(StaticBotBehaviorMode::new("review", "Review evidence.").unwrap());
+        let registry = BotFocusModeRegistry::new();
+        let first = Arc::new(StaticBotFocusMode::new("review", "Review evidence.").unwrap());
         registry.register(first.clone()).unwrap();
         assert!(registry
             .register(Arc::new(
-                StaticBotBehaviorMode::new("review", "Different behavior.").unwrap()
+                StaticBotFocusMode::new("review", "Different behavior.").unwrap()
             ))
             .is_err());
-        assert!(StaticBotBehaviorMode::new("Invalid Mode", "Instruction").is_err());
-        assert!(StaticBotBehaviorMode::new("empty", " ").is_err());
+        assert!(StaticBotFocusMode::new("Invalid Mode", "Instruction").is_err());
+        assert!(StaticBotFocusMode::new("empty", " ").is_err());
     }
 
     #[test]
     fn mode_plugin_settings_are_bounded_and_reject_unknown_fields() {
-        let registry = Arc::new(BotBehaviorModeRegistry::new());
-        let mode = Arc::new(StaticBotBehaviorMode::new("review", "Review evidence.").unwrap());
-        let plugin = BotBehaviorModePlugin::new(mode, registry).unwrap();
+        let registry = Arc::new(BotFocusModeRegistry::new());
+        let mode = Arc::new(StaticBotFocusMode::new("review", "Review evidence.").unwrap());
+        let plugin = BotFocusModePlugin::new(mode, registry).unwrap();
 
         assert!(plugin
             .validate_settings(&serde_json::json!({

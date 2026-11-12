@@ -9,6 +9,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::budget::Budget;
 use crate::error::{PhoenixError, Result};
 
 /// Lifecycle state of a bot profile.
@@ -16,9 +17,10 @@ use crate::error::{PhoenixError, Result};
 /// `active` and `sleeping` are dispatchable; a sleeping bot is woken by claiming its work.
 /// `suspended` and `archived` refuse new dispatch. Independence from the kill switch: the kill
 /// switch pauses dispatch without changing lifecycle state.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum BotState {
+    #[default]
     Active,
     Sleeping,
     Suspended,
@@ -183,6 +185,39 @@ impl SwarmState {
             )))
         }
     }
+}
+
+/// A change to a bot profile.
+///
+/// The patch belongs with the bot's other words, because three crates speak it:
+/// the plugin that owns the bot, the storage layer that writes it, and the API
+/// that receives it. One definition, so a patch that the storage layer accepts
+/// is exactly the patch the plugin sent.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct BotPatch {
+    /// The bot's display name.
+    pub display_name: Option<String>,
+    /// The bot's role.
+    pub role: Option<String>,
+    /// The bot's soul.
+    pub soul: Option<String>,
+    /// The bot's model.
+    pub model: Option<String>,
+    /// The bot's department.
+    pub department: Option<String>,
+    /// The capabilities the bot asks for.
+    pub capabilities: Option<Vec<String>>,
+    /// The toolsets the bot may use.
+    pub toolsets: Option<Vec<String>>,
+    /// The skills the bot may use.
+    pub skills: Option<Vec<String>>,
+    /// The bot's resource budget.
+    pub budget: Option<Budget>,
+    /// How many tasks the bot may hold at once.
+    pub max_concurrency: Option<u32>,
+    /// The bot's metadata.
+    pub metadata: Option<serde_json::Value>,
 }
 
 /// Kind of an agent-to-agent message. Direct messages default to `note`; blackboard posts

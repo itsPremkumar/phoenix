@@ -24,6 +24,7 @@ phoenix-security.workspace = true
 phoenix-tools.workspace = true
 phoenix-learning.workspace = true
 
+phoenix-bot.workspace = true
 phoenix-plugins.workspace = true
 phoenix-subagents.workspace = true
 async-stream.workspace = true

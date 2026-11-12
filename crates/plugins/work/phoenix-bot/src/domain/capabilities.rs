@@ -8,6 +8,37 @@ pub struct KnownCapability {
     pub rank: u32,
 }
 
+/// The capabilities the fleet knows about.
+///
+/// The list lives here, once. It used to be written out twice — once in the
+/// default scope and once in the service that builds it — and the two copies
+/// were the reason a panel could show a capability the service had never heard
+/// of.
+pub fn known_capabilities() -> Vec<KnownCapability> {
+    vec![
+        KnownCapability {
+            name: "search".into(),
+            rank: 1,
+        },
+        KnownCapability {
+            name: "summarise".into(),
+            rank: 1,
+        },
+        KnownCapability {
+            name: "write".into(),
+            rank: 2,
+        },
+        KnownCapability {
+            name: "test".into(),
+            rank: 2,
+        },
+        KnownCapability {
+            name: "review".into(),
+            rank: 3,
+        },
+    ]
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DeclaredScope {
     pub toolsets: Vec<String>,
@@ -43,28 +74,7 @@ impl Default for CapabilityScope {
             effective_capabilities: Vec::new(),
             denied_capabilities: Vec::new(),
             demoted_capabilities: Vec::new(),
-            known_capabilities: vec![
-                KnownCapability {
-                    name: "search".into(),
-                    rank: 1,
-                },
-                KnownCapability {
-                    name: "summarise".into(),
-                    rank: 1,
-                },
-                KnownCapability {
-                    name: "write".into(),
-                    rank: 2,
-                },
-                KnownCapability {
-                    name: "test".into(),
-                    rank: 2,
-                },
-                KnownCapability {
-                    name: "review".into(),
-                    rank: 3,
-                },
-            ],
+            known_capabilities: known_capabilities(),
             toolsets: Vec::new(),
             skills: Vec::new(),
             declared: DeclaredScope {

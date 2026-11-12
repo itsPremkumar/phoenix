@@ -36,21 +36,12 @@ pub struct BotRow {
     pub archived_at: Option<String>,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-#[serde(deny_unknown_fields, default)]
-pub struct BotPatch {
-    pub display_name: Option<String>,
-    pub role: Option<String>,
-    pub soul: Option<String>,
-    pub model: Option<String>,
-    pub department: Option<String>,
-    pub capabilities: Option<Vec<String>>,
-    pub toolsets: Option<Vec<String>>,
-    pub skills: Option<Vec<String>>,
-    pub budget: Option<Budget>,
-    pub max_concurrency: Option<u32>,
-    pub metadata: Option<Value>,
-}
+/// A change to a bot profile.
+///
+/// The patch is the bot's vocabulary, so it is declared once, in the kernel,
+/// next to the bot's state machine. The storage layer writes the patch the
+/// plugin sent, so the two must be the same type.
+pub use phoenix_core::BotPatch;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct BotProfileRevisionRow {

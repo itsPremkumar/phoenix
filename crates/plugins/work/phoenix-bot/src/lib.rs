@@ -6,10 +6,12 @@
 pub mod api;
 pub mod domain;
 pub mod forge;
+pub mod modes;
 pub mod presets;
+pub mod scope;
 pub mod services;
 pub mod storage;
-pub mod superagent;
+pub mod ticket_worker;
 
 use async_trait::async_trait;
 use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
@@ -21,8 +23,9 @@ pub use api::create_bot_router;
 pub use domain::*;
 pub use forge::*;
 pub use presets::*;
+pub use scope::{BotMemoryScope, BotSkillBinding, BotToolBinding, ResolvedBotModel};
 pub use services::BotService;
-pub use storage::{BotRepository, SurrealBotStore};
+pub use storage::{BotDirectory, BotDirectoryPlugin, BotProfileRepository, SurrealBotStore};
 
 pub struct PhoenixBotPlugin {
     service: Arc<BotService>,

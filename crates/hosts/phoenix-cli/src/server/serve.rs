@@ -269,7 +269,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let company_repo = Arc::new(phoenix_company::SurrealCompanyStore::new(store.clone()));
     let company_service = Arc::new(phoenix_company::CompanyService::new(company_repo));
     let kanban_dispatcher: Arc<dyn phoenix_proactive::CardDispatcher> =
-        Arc::new(phoenix_bot::superagent::KanbanCardDispatcher::new(
+        Arc::new(phoenix_bot::ticket_worker::KanbanCardDispatcher::new(
             kanban_service.clone(),
             "default",
             "phoenix.proactive",
@@ -347,8 +347,8 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(Arc::new(phoenix_browser::BrowserPlugin::new()));
     host_plugins.push(Arc::new(phoenix_voice::VoicePlugin::new()));
     host_plugins.push(Arc::new(phoenix_evolution::EvolutionPlugin::new()));
-    let bot_directory = Arc::new(phoenix_agent::BotDirectory::new(repos.bots()));
-    host_plugins.push(Arc::new(phoenix_agent::BotDirectoryPlugin::new(
+    let bot_directory = Arc::new(phoenix_bot::BotDirectory::new(repos.bots()));
+    host_plugins.push(Arc::new(phoenix_bot::BotDirectoryPlugin::new(
         bot_directory,
     )));
     let expert_panel = Arc::new(phoenix_agent::experts::ExpertPanelService::new(
@@ -519,7 +519,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         })
         .transpose()?;
     let bot_repository = plugin_host
-        .service::<phoenix_agent::BotDirectory>(phoenix_agent::BotDirectoryPlugin::SERVICE)?
+        .service::<phoenix_bot::BotDirectory>(phoenix_bot::BotDirectoryPlugin::SERVICE)?
         .repository();
     // The plugin mounted (and therefore activated) above; re-acquire the
     // harness handle for the API surface and the supervised host loop.
@@ -1686,11 +1686,11 @@ struct ServerAutonomousTicketExecutor {
 }
 
 #[async_trait::async_trait]
-impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor {
+impl phoenix_bot::ticket_worker::TicketExecutor for ServerAutonomousTicketExecutor {
     async fn execute(
         &self,
-        ticket: &phoenix_bot::superagent::WorkerTicket,
-    ) -> phoenix_bot::superagent::WorkerReport {
+        ticket: &phoenix_bot::ticket_worker::WorkerTicket,
+    ) -> phoenix_bot::ticket_worker::WorkerReport {
         let prompt = format!(
             "You are Phoenix Autonomous Superagent Worker executing Kanban ticket '{}' ({}).\nDescription:\n{}\n\nExecute any needed analysis and produce a concise resolution summary and verification steps.",
             ticket.title,
@@ -1739,8 +1739,8 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
                         obj.insert("run_id".into(), serde_json::json!(run_id));
                     }
                 }
-                return phoenix_bot::superagent::WorkerReport {
-                    outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+                return phoenix_bot::ticket_worker::WorkerReport {
+                    outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
                     summary: text,
                     evidence: serde_json::to_string(&evidence_val)
                         .ok()
@@ -1762,8 +1762,8 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
                 .await
             {
                 if !resp.content.trim().is_empty() {
-                    return phoenix_bot::superagent::WorkerReport {
-                        outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+                    return phoenix_bot::ticket_worker::WorkerReport {
+                        outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
                         summary: resp.content,
                         evidence: ticket.evidence.clone(),
                         progress: Some(1.0),
@@ -1771,8 +1771,8 @@ impl phoenix_bot::superagent::TicketExecutor for ServerAutonomousTicketExecutor 
                 }
             }
         }
-        phoenix_bot::superagent::WorkerReport {
-            outcome: phoenix_bot::superagent::WorkerOutcome::Ready,
+        phoenix_bot::ticket_worker::WorkerReport {
+            outcome: phoenix_bot::ticket_worker::WorkerOutcome::Ready,
             summary: format!(
                 "Autonomously processed ticket '{}' ({})",
                 ticket.title, ticket.card_id
@@ -1807,9 +1807,9 @@ fn spawn_proactive_ticket_worker(
                     conversations,
                     models,
                 });
-                let worker = phoenix_bot::superagent::TicketWorker::new(
+                let worker = phoenix_bot::ticket_worker::TicketWorker::new(
                     kanban,
-                    phoenix_bot::superagent::TicketWorkerConfig {
+                    phoenix_bot::ticket_worker::TicketWorkerConfig {
                         board_id: "default".into(),
                         bot_name: "phoenix.bot.worker".into(),
                         poll_seconds: 15,
@@ -1820,7 +1820,7 @@ fn spawn_proactive_ticket_worker(
                     engine,
                 )
                 .with_report_verifier(Arc::new(
-                    phoenix_bot::superagent::RequiredTicketReportVerifier,
+                    phoenix_bot::ticket_worker::RequiredTicketReportVerifier,
                 ));
                 let mut ticker = tokio::time::interval(Duration::from_secs(15));
                 ticker.tick().await;

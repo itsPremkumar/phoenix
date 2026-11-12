@@ -42,7 +42,7 @@ pub use redact::redact;
 pub use state::{GoalState, RunState, TaskState};
 pub use tool::{ProcessSandboxMode, RiskLevel, ToolDecision, ToolOutput, ToolSource, ToolSpec};
 pub use workforce::{
-    normalize_bot_name, AgentMessageKind, AgentMessageStatus, BotState, SwarmState,
+    normalize_bot_name, AgentMessageKind, AgentMessageStatus, BotPatch, BotState, SwarmState,
     MAX_MESSAGE_CHARS,
 };
 

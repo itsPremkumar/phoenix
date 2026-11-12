@@ -26,6 +26,10 @@ pub struct HealthSummary {
     pub sleeping: usize,
     pub suspended: usize,
     pub archived: usize,
+    /// The bots the operator paused. Pausing is a flag, not a state, so it has
+    /// a count of its own.
+    #[serde(default)]
+    pub paused: usize,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

@@ -34,7 +34,6 @@
     "phoenix-otel-trace-websocket",
     "phoenix-questions",
     "phoenix-rig-agent",
-    "phoenix-sanitization",
     "phoenix-session-insight",
     "phoenix-session-policy",
     "phoenix-session-projection",

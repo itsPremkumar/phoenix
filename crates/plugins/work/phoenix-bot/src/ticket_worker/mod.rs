@@ -1,5 +1,12 @@
-//! Super-agent integration for Phoenix Bots: Kanban ticket dispatching and
-//! autonomous ticket worker loops.
+//! The ticket worker: how a bot takes a card, does the work, and proves it.
+//!
+//! This is a worker loop over the board. It used to be called the
+//! "super-agent", which is also the name of a different crate — the one that
+//! takes work in from Slack and GitHub and decides what to do with it. Two
+//! different things with one name is how a reader ends up in the wrong file.
+//!
+//! So this is the ticket worker, and that is what it does: claim a ready
+//! card, run the executor, and hand back a report the host can verify.
 
 pub mod kanban_dispatch;
 pub mod report_verification;

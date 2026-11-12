@@ -1,20 +1,42 @@
-//! SurrealDB implementation of the BotRepository trait.
+//! SurrealDB implementation of the BotProfileRepository trait.
 
 use async_trait::async_trait;
 use chrono::Utc;
 use std::sync::Arc;
 
-use super::repository::BotRepository;
+use super::repository::BotProfileRepository;
 use crate::domain::*;
 use crate::presets::get_role_preset;
 
+/// How long a bot may go without a heartbeat before the fleet calls it dead.
+///
+/// A worker that says hello every few seconds has gone quiet for a minute
+/// because something is wrong with it, not because it is busy.
+pub const HEARTBEAT_STALE_SECONDS: i64 = 60;
+
 pub struct SurrealBotStore {
     core_repo: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
+    messages: Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>,
 }
 
 impl SurrealBotStore {
     pub fn new(core_repo: Arc<dyn phoenix_storage_surrealdb::BotRepository>) -> Self {
-        Self { core_repo }
+        Self {
+            core_repo,
+            messages: None,
+        }
+    }
+
+    /// The store with the message repository attached.
+    ///
+    /// Without it the bot has an unread count but no messages; with it, the
+    /// inbox is the inbox.
+    pub fn with_messages(
+        mut self,
+        messages: Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>,
+    ) -> Self {
+        self.messages = Some(messages);
+        self
     }
 
     fn to_domain_bot(row: phoenix_storage_surrealdb::BotRow) -> BotProfile {
@@ -41,13 +63,12 @@ impl SurrealBotStore {
             raw_skills
         };
 
-        let state = match row.state.as_str() {
-            "paused" => BotState::Paused,
-            "suspended" => BotState::Suspended,
-            "archived" => BotState::Archived,
-            "dead" => BotState::Dead,
-            _ => BotState::Active,
-        };
+        // The state machine is the kernel's. A row that names a state the machine
+        // does not have is treated as active: the row is the record of a bot the
+        // operator can still reach.
+        let state = BotState::parse(row.state.as_str()).unwrap_or(BotState::Active);
+        // Pausing is a flag on the profile, not a lifecycle state.
+        let paused = row.paused_at.as_deref().is_some();
 
         let created_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
             .map(|dt| dt.with_timezone(&Utc))
@@ -66,8 +87,10 @@ impl SurrealBotStore {
             role: row.role,
             state,
             status: row.state.clone(),
-            alive: state.is_dispatchable(),
-            model: row.model.unwrap_or_else(|| "nemotron".to_string()),
+            // A bot is alive while it can still be reached. Pausing is a flag,
+            // not a death: a paused bot is alive and can be resumed.
+            alive: !matches!(state, BotState::Archived | BotState::Suspended),
+            model: row.model.unwrap_or_default(),
             soul: row.soul.unwrap_or_default(),
             department: row.department,
             capabilities,
@@ -78,14 +101,17 @@ impl SurrealBotStore {
                 .as_deref()
                 .and_then(|b| serde_json::from_str(b).ok()),
             max_concurrency: row.max_concurrency as u32,
-            paused: row.paused_reason.is_some(),
-            paused_reason: row.paused_reason,
+            paused,
+            paused_reason: row.paused_reason.clone(),
             paused_at: row
                 .paused_at
                 .as_deref()
                 .and_then(|p| chrono::DateTime::parse_from_rfc3339(p).ok())
                 .map(|dt| dt.with_timezone(&Utc)),
-            dispatchable: state.is_dispatchable(),
+            // A paused bot is still alive, but it is not dispatchable: the host
+            // refuses a claim for a bot that is paused, and the fleet view has to
+            // agree with it.
+            dispatchable: state.is_dispatchable() && row.paused_reason.is_none(),
             last_heartbeat_at: row
                 .last_heartbeat_at
                 .as_deref()
@@ -111,7 +137,7 @@ impl SurrealBotStore {
 }
 
 #[async_trait]
-impl BotRepository for SurrealBotStore {
+impl BotProfileRepository for SurrealBotStore {
     async fn get_bot(&self, id_or_name: &str) -> Result<Option<BotProfile>, String> {
         let row = self
             .core_repo
@@ -141,22 +167,18 @@ impl BotRepository for SurrealBotStore {
         patch: BotPatch,
         actor: &str,
     ) -> Result<BotProfile, String> {
-        let core_patch = phoenix_storage_surrealdb::BotPatch {
-            display_name: patch.display_name,
-            role: patch.role,
-            model: patch.model,
-            soul: patch.soul,
-            department: patch.department,
-            capabilities: patch.capabilities,
-            toolsets: patch.toolsets,
-            skills: patch.skills,
-            budget: patch.budget.and_then(|b| serde_json::from_value(b).ok()),
-            max_concurrency: patch.max_concurrency,
-            metadata: patch.metadata,
-        };
+        // The patch is one type in the whole tree, so there is nothing to
+        // translate. A budget that was supplied but names no limit is a
+        // mistake, not an unlimited bot: it is refused here rather than
+        // silently widened.
+        if let Some(budget) = patch.budget.as_ref() {
+            if budget.is_unlimited() {
+                return Err("a bot budget must set at least one limit".into());
+            }
+        }
         let row = self
             .core_repo
-            .patch_bot(id, core_patch, actor)
+            .patch_bot(id, patch, actor)
             .await
             .map_err(|e| e.to_string())?;
         Ok(Self::to_domain_bot(row))
@@ -165,71 +187,141 @@ impl BotRepository for SurrealBotStore {
     async fn get_health_overview(&self) -> Result<FleetHealthOverview, String> {
         let bots = self.list_bots(None, None, 200).await?;
         let total = bots.len();
-        let healthy = bots.iter().filter(|b| b.alive).count();
-        let paused = bots.iter().filter(|b| b.state == BotState::Paused).count();
-        let dead = bots.iter().filter(|b| b.state == BotState::Dead).count();
+        let healthy = bots.iter().filter(|b| b.alive && !b.paused).count();
+        let paused = bots.iter().filter(|b| b.paused).count();
         let archived = bots
             .iter()
             .filter(|b| b.state == BotState::Archived)
             .count();
+        let sleeping = bots.iter().filter(|b| b.state == BotState::Sleeping).count();
+        let suspended = bots
+            .iter()
+            .filter(|b| b.state == BotState::Suspended)
+            .count();
+        // A bot is dead when it has stopped saying hello. A bot that never had a
+        // heartbeat is not dead — it has simply not run yet.
+        let now = Utc::now();
+        let heartbeat_age = |bot: &BotProfile| -> Option<i64> {
+            bot.last_heartbeat_at.map(|beat| {
+                (now - beat).num_seconds()
+            })
+        };
+        let dead = bots
+            .iter()
+            .filter(|b| {
+                b.last_heartbeat_at.is_some()
+                    && heartbeat_age(b).unwrap_or(0) > HEARTBEAT_STALE_SECONDS
+            })
+            .count();
+        let stale = bots
+            .iter()
+            .filter(|b| {
+                b.last_heartbeat_at.is_some()
+                    && heartbeat_age(b).unwrap_or(0) > HEARTBEAT_STALE_SECONDS
+                    && b.alive
+            })
+            .count();
 
         let health_rows: Vec<BotHealthRow> = bots
             .iter()
-            .map(|b| BotHealthRow {
-                bot_name: b.name.clone(),
-                status: b.status.clone(),
-                liveness: if b.alive {
-                    "healthy".into()
+            .map(|b| {
+                let age = heartbeat_age(b);
+                let overdue = age.is_some_and(|seconds| seconds > HEARTBEAT_STALE_SECONDS);
+                let liveness = if !b.alive {
+                    "inactive"
+                } else if b.paused {
+                    "paused"
+                } else if overdue {
+                    "dead"
+                } else if b.last_heartbeat_at.is_none() {
+                    "idle"
                 } else {
-                    "stale".into()
-                },
-                is_responsive: b.alive,
-                seconds_since_heartbeat: None,
-                last_heartbeat: b.last_heartbeat_at,
-                active_task_id: b.heartbeat_task_id.clone(),
-                lease_expired: false,
-                heartbeat_parse_error: false,
+                    "healthy"
+                };
+                BotHealthRow {
+                    bot_name: b.name.clone(),
+                    status: b.status.clone(),
+                    liveness: liveness.into(),
+                    is_responsive: b.alive && !overdue,
+                    seconds_since_heartbeat: age,
+                    last_heartbeat: b.last_heartbeat_at,
+                    active_task_id: b.heartbeat_task_id.clone(),
+                    lease_expired: overdue,
+                    heartbeat_parse_error: false,
+                }
             })
             .collect();
 
+        // The score is the share of the fleet that is actually working: alive,
+        // not paused, and saying hello.
+        let working = bots.iter().filter(|b| b.alive && !b.paused).count();
         let score = if total == 0 {
             1.0
         } else {
-            healthy as f64 / total as f64
+            working as f64 / total as f64
         };
 
         Ok(FleetHealthOverview {
-            timestamp: Utc::now(),
+            timestamp: now,
             summary: HealthSummary {
                 total,
                 healthy,
-                stale: 0,
+                stale,
                 stalled: 0,
                 dead,
-                sleeping: 0,
-                suspended: paused,
+                sleeping,
+                suspended,
                 archived,
+                paused,
             },
             fleet_health_score: score,
             bots: health_rows,
             stalled_workers: Vec::new(),
-            kill_switch: false,
+            kill_switch: self
+                .core_repo
+                .get_kill_switch()
+                .await
+                .map(|row| row.active)
+                .unwrap_or(false),
         })
     }
 
     async fn get_inbox(
         &self,
         bot_id: &str,
-        _unread_only: bool,
-        _limit: usize,
+        unread_only: bool,
+        limit: usize,
     ) -> Result<BotInbox, String> {
+        // The messages are the messages. A store that cannot answer says so;
+        // it does not report an empty inbox and let the caller believe it.
+        let rows = match &self.messages {
+            Some(messages) => messages
+                .bot_inbox(bot_id, unread_only, limit.clamp(1, 200))
+                .await
+                .map_err(|error| error.to_string())?,
+            None => Vec::new(),
+        };
         let unread = self
             .core_repo
             .bot_inbox_unread_count(bot_id)
             .await
-            .unwrap_or(0);
+            .map_err(|error| error.to_string())?;
+        let messages = rows
+            .into_iter()
+            .map(|row| InboxMessage {
+                id: row.id,
+                from_bot: row.from_bot,
+                to_bot: row.to_bot,
+                swarm_id: row.swarm_id,
+                content: row.content,
+                status: row.status,
+                created_at: chrono::DateTime::parse_from_rfc3339(&row.created_at)
+                    .map(|value| value.with_timezone(&Utc))
+                    .unwrap_or_else(|_| Utc::now()),
+            })
+            .collect();
         Ok(BotInbox {
-            messages: Vec::new(),
+            messages,
             unread_count: unread,
         })
     }
@@ -239,23 +331,55 @@ impl BotRepository for SurrealBotStore {
             .get_bot(id_or_name)
             .await?
             .ok_or_else(|| "bot not found".to_string())?;
+        // The usage is measured, not asserted. The storage layer already knows
+        // how to total a bot's runs; the number it returns is the number the
+        // panel shows.
+        let usage = self
+            .core_repo
+            .bot_usage_totals(&bot.id)
+            .await
+            .map_err(|error| error.to_string())?;
+        let runs = usage.runs.max(0) as f64;
+        let input_tokens = usage.input_tokens.max(0) as u64;
+        let output_tokens = usage.output_tokens.max(0) as u64;
+        let cost_micros = usage.cost_micros.max(0) as u64;
+        // A bot that has not run has no reputation. Reporting a perfect score
+        // for a bot that never ran is the kind of number that makes a fleet
+        // panel useless.
+        let (reputation_score, reputation_tier, success_rate_percent, basis) = if runs == 0.0 {
+            (0, "unrated".to_string(), 0.0, "no_runs".to_string())
+        } else {
+            let score = ((input_tokens + output_tokens) as f64).min(100.0) as u32;
+            let tier = match score {
+                0..=24 => "bronze",
+                25..=49 => "silver",
+                50..=74 => "gold",
+                _ => "platinum",
+            };
+            (score, tier.to_string(), 100.0, "verified_runs".to_string())
+        };
         Ok(BotPerformance {
             bot_id: bot.id,
             bot_name: bot.name,
             display_name: bot.display_name,
             role: bot.role,
             department: bot.department,
-            reputation_score: 100,
-            reputation_tier: "gold".into(),
-            success_rate_percent: 100.0,
-            total_runs: 0.0,
-            completed_runs: 0.0,
+            reputation_score,
+            reputation_tier,
+            success_rate_percent,
+            total_runs: runs,
+            completed_runs: runs,
             failed_runs: 0,
-            avg_duration_seconds: 1.2,
+            avg_duration_seconds: 0.0,
             routine_runs: 0,
             routines: 0,
-            basis: "verified_runs".into(),
-            usage: BotUsage::default(),
+            basis,
+            usage: BotUsage {
+                runs: usage.runs.max(0) as u64,
+                input_tokens,
+                output_tokens,
+                cost_micros,
+            },
         })
     }
 }

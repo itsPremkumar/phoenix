@@ -18,10 +18,6 @@
       ]
     },
     "bot profile": {
-      "phoenix-agent": [
-        "src/bot_modes.rs",
-        "src/bots.rs"
-      ],
       "phoenix-bot": [
         "src/domain/bot.rs",
         "src/domain/capabilities.rs",
@@ -30,7 +26,8 @@
         "src/domain/kill_switch.rs",
         "src/domain/performance.rs",
         "src/domain/routines.rs",
-        "src/domain/soul.rs"
+        "src/domain/soul.rs",
+        "src/storage/directory.rs"
       ]
     },
     "browser control": {

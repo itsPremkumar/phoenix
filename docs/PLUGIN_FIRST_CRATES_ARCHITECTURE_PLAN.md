@@ -127,7 +127,7 @@ crates/
 │   ├── storage/
 │   │   └── phoenix-storage-surrealdb/    # sole schema, Surreal connection, typed repositories
 │   ├── security/                         # auth, identity, trust, secrets, sandbox, exec policy
-│   │   ├── phoenix-security/             # canonical security facade/modules
+│   │   ├── phoenix-security/             # canonical secfnourity facade/fmodules
 │   │   ├── phoenix-secrets/              # OS secret-store boundary
 │   │   ├── phoenix-sandbox/               # OS isolation backends and policy boundary
 │   │   └── ...

@@ -1,16 +1,16 @@
 //! Core bot service coordinating repository calls, capabilities, and health.
 
 use crate::domain::*;
-use crate::storage::BotRepository;
+use crate::storage::BotProfileRepository;
 use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct BotService {
-    repo: Arc<dyn BotRepository>,
+    repo: Arc<dyn BotProfileRepository>,
 }
 
 impl BotService {
-    pub fn new(repo: Arc<dyn BotRepository>) -> Self {
+    pub fn new(repo: Arc<dyn BotProfileRepository>) -> Self {
         Self { repo }
     }
 
@@ -46,6 +46,8 @@ impl BotService {
             .get_bot(id_or_name)
             .await?
             .ok_or_else(|| "bot not found".to_string())?;
+        let mcp_servers = bot.mcp_servers();
+        let memory_scope = bot.memory_scope();
         Ok(CapabilityScope {
             bot: bot.name.clone(),
             bot_id: bot.id.clone(),
@@ -54,35 +56,14 @@ impl BotService {
             effective_capabilities: bot.capabilities.clone(),
             denied_capabilities: Vec::new(),
             demoted_capabilities: Vec::new(),
-            known_capabilities: vec![
-                KnownCapability {
-                    name: "search".into(),
-                    rank: 1,
-                },
-                KnownCapability {
-                    name: "summarise".into(),
-                    rank: 1,
-                },
-                KnownCapability {
-                    name: "write".into(),
-                    rank: 2,
-                },
-                KnownCapability {
-                    name: "test".into(),
-                    rank: 2,
-                },
-                KnownCapability {
-                    name: "review".into(),
-                    rank: 3,
-                },
-            ],
+            known_capabilities: known_capabilities(),
             toolsets: bot.toolsets.clone(),
             skills: bot.skills.clone(),
             declared: DeclaredScope {
                 toolsets: bot.toolsets,
                 skills: bot.skills,
-                mcp_servers: Vec::new(),
-                memory_scope: "workspace".into(),
+                mcp_servers,
+                memory_scope,
                 model: bot.model,
             },
             effect: "narrow".into(),

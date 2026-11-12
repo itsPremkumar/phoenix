@@ -1,7 +1,6 @@
 {
   "files": {
     "phoenix-agent": [
-      "src/bots.rs",
       "src/context_archive.rs",
       "src/experts.rs",
       "src/lib.rs",
@@ -112,10 +111,38 @@
       "src/gates.rs"
     ],
     "phoenix-bot": [
+      "src/storage/directory.rs",
       "src/storage/mod.rs",
+      "src/storage/repository.rs",
       "src/storage/surrealdb.rs"
     ],
     "phoenix-brain-agent": [
+      "src/shim/channels/telegram.rs",
+      "src/shim/db/models.rs",
+      "src/shim/db/repository/analytics_event.rs",
+      "src/shim/db/repository/background_task.rs",
+      "src/shim/db/repository/channel_message.rs",
+      "src/shim/db/repository/cron.rs",
+      "src/shim/db/repository/decision_cache.rs",
+      "src/shim/db/repository/decision_stats.rs",
+      "src/shim/db/repository/feedback_ledger.rs",
+      "src/shim/db/repository/file.rs",
+      "src/shim/db/repository/message.rs",
+      "src/shim/db/repository/notify_queue.rs",
+      "src/shim/db/repository/pending_request.rs",
+      "src/shim/db/repository/plan_card.rs",
+      "src/shim/db/repository/project.rs",
+      "src/shim/db/repository/recent_paths.rs",
+      "src/shim/db/repository/session.rs",
+      "src/shim/db/repository/session_binding.rs",
+      "src/shim/db/repository/session_skills.rs",
+      "src/shim/db/repository/tool_execution.rs",
+      "src/shim/db/repository/turn_retrieval.rs",
+      "src/shim/db/repository/usage_ledger.rs",
+      "src/shim/db/schema.rs",
+      "src/shim/db/store.rs",
+      "src/shim/memory/db.rs",
+      "src/shim/memory/vector_search.rs",
       "src/tools/http.rs"
     ],
     "phoenix-channels": [
@@ -276,9 +303,6 @@
       "src/embeddings.rs",
       "src/providers/openai.rs",
       "src/usage_plugin.rs"
-    ],
-    "phoenix-notify": [
-      "src/sanitize.rs"
     ],
     "phoenix-orchestrator": [
       "src/acceptance.rs",

@@ -34,8 +34,6 @@ use tokio::sync::{mpsc, Semaphore};
 use tokio_util::sync::CancellationToken;
 
 mod approvals;
-pub mod bot_modes;
-pub mod bots;
 mod browser;
 mod cognition;
 pub mod compaction;
@@ -62,11 +60,11 @@ pub use approvals::{
     approval_keys, parse_review_answer, ApprovalKey, ApprovalReviewer, ApprovalStore, ReviewAnswer,
     ReviewDecision,
 };
-pub use bot_modes::{
-    BotBehaviorMode, BotBehaviorModePlugin, BotBehaviorModeRegistry, BotBehaviorModeRegistryPlugin,
-    StaticBotBehaviorMode,
+pub use phoenix_bot::modes::{
+    BotFocusMode, BotFocusModePlugin, BotFocusModeRegistry, BotFocusModeRegistryPlugin,
+    StaticBotFocusMode,
 };
-pub use bots::{BotDirectory, BotDirectoryPlugin};
+pub use phoenix_bot::storage::{BotDirectory, BotDirectoryPlugin};
 pub use experts::ExpertPanelPlugin;
 pub use loop_contract::{
     AgentLoop, AgentLoopService, AgentRunnerPlugin, AgentTurnOutput, AgentTurnRequest,
@@ -596,7 +594,7 @@ pub struct AgentRunner {
     /// Process-wide admission budget shared by clones of the server AgentRunner.
     run_admission: Arc<Semaphore>,
     identity: Option<TaskIdentity>,
-    bot_behavior_modes: Option<Arc<BotBehaviorModeRegistry>>,
+    bot_behavior_modes: Option<Arc<BotFocusModeRegistry>>,
     subagent_extensions: Arc<SubagentExtensionRegistry>,
     /// Whether the extension catalog came from the plugin host. This distinguishes an
     /// intentionally absent contribution from a legacy runner that has no plugin composition.
@@ -888,7 +886,7 @@ impl AgentRunner {
             .runtime_service::<phoenix_storage_surrealdb::AuditRecorder>()
             .map(|service| (*service).clone())
             .unwrap_or_else(|| phoenix_storage_surrealdb::AuditRecorder::new(store.clone()));
-        let bot_behavior_modes = tools.runtime_service::<BotBehaviorModeRegistry>();
+        let bot_behavior_modes = tools.runtime_service::<BotFocusModeRegistry>();
         let letta = tools
             .runtime_service::<phoenix_memory::letta::LettaService>()
             .map(|service| (*service).clone());
@@ -1638,7 +1636,7 @@ impl AgentRunner {
     }
 
     /// Bind the plugin registry used to resolve behavior modes stored in bot metadata.
-    pub fn with_bot_behavior_modes(mut self, registry: Arc<BotBehaviorModeRegistry>) -> Self {
+    pub fn with_bot_behavior_modes(mut self, registry: Arc<BotFocusModeRegistry>) -> Self {
         self.bot_behavior_modes = Some(registry);
         self
     }

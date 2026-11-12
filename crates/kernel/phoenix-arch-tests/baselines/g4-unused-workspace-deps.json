@@ -84,6 +84,7 @@
     "phoenix-jobs": [],
     "phoenix-journal": [],
     "phoenix-kanban": [],
+    "phoenix-lane": [],
     "phoenix-learning": [
       "phoenix-config",
       "phoenix-core"
@@ -94,6 +95,7 @@
     "phoenix-messages": [],
     "phoenix-models": [],
     "phoenix-multimodal": [],
+    "phoenix-notify": [],
     "phoenix-observability": [],
     "phoenix-office": [
       "phoenix-core"

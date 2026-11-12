@@ -7579,6 +7579,7 @@ dependencies = [
  "futures-util",
  "hex",
  "phoenix-apply-patch",
+ "phoenix-bot",
  "phoenix-config",
  "phoenix-core",
  "phoenix-hooks",
