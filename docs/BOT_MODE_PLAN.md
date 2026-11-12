@@ -40,8 +40,9 @@ Two bugs that were hiding the bot, both pre-existing:
 
 ### What is still owed
 
-* The host's remaining bot routes read the rows directly instead of asking the
-  bot service. The *logic* moved; the reads did not all follow.
+* The host's bot routes still read the rows directly in 47 places. The *logic*
+  moved to the bot crate and five handlers already ask it; the rest are reads
+  waiting to become service calls.
 * A bot reads its own memory partition, not the owner's as well. The owner
   stays readable to the *operator*; the bot does not read it.
 * One scoped test still fails — `a_real_scoped_turn_preserves_the_request_and_uses_the_worker_checkout`
