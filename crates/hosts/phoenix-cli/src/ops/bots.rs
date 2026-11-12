@@ -105,8 +105,8 @@ async fn show(service: &BotService, args: crate::cli::BotsShowArgs) -> Result<()
     println!("capabilities {}", bot.capabilities.join(", "));
     println!("toolsets    {}", bot.toolsets.join(", "));
     println!("skills      {}", bot.skills.join(", "));
-    if !bot.soul.trim().is_empty() {
-        println!("\nsoul:\n{}", bot.soul);
+    if let Some(soul) = bot.soul.as_deref().filter(|soul| !soul.trim().is_empty()) {
+        println!("\nsoul:\n{}", soul);
     }
     Ok(())
 }

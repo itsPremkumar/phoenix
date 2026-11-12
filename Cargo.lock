@@ -7890,7 +7890,6 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
- "parking_lot",
  "phoenix-core",
  "phoenix-kanban",
  "phoenix-plugins",
@@ -7898,10 +7897,8 @@ dependencies = [
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",
- "thiserror 2.0.21",
  "tokio",
  "tracing",
- "uuid",
 ]
 
 [[package]]
