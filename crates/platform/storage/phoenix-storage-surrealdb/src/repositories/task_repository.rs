@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use surrealdb::types::{Datetime, RecordId, RecordIdKey, SurrealValue};
 
-use crate::{engine::value, SurrealCoreStore, TaskRecord};
+use crate::{engine::value, SurrealCoreStore, TaskEventRecord, TaskRecord};
 
 #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
 struct TaskRunReference {
@@ -303,6 +303,51 @@ impl TaskRepository for SurrealTaskRepository {
             .map(|tasks| tasks.into_iter().map(Self::row).collect())
     }
 
+    async fn delete_task(&self, id: &str) -> Result<bool> {
+        self.core
+            .delete_task(&self.owner_id, id)
+            .await
+            .map_err(Self::error)
+    }
+
+    async fn get_task_by_record_id(&self, record_id: &str) -> Result<Option<TaskRow>> {
+        self.core
+            .get_task_for_owner(record_id, &self.owner_id)
+            .await
+            .map_err(Self::error)
+            .map(|task| task.map(Self::row))
+    }
+
+    async fn list_owner_task_events(&self, limit: usize) -> Result<Vec<TaskEventRow>> {
+        self.core
+            .list_owner_task_events(&self.owner_id, limit)
+            .await
+            .map_err(Self::error)
+            .map(|events| events.into_iter().map(task_event_row).collect())
+    }
+
+    async fn append_task_event(&self, event: &TaskEventRow) -> Result<i64> {
+        let record = TaskEventRecord {
+            id: surrealdb::types::RecordId::new("task_event", event.id.as_str()),
+            record_id: event.id.clone(),
+            owner_id: self.owner_id.clone(),
+            task_id: surrealdb::types::RecordId::new("task", event.task_id.as_str()),
+            seq: event.seq,
+            kind: event.kind.clone(),
+            from_state: event.from_state.clone(),
+            to_state: event.to_state.clone(),
+            worker_id: event.worker_id.clone(),
+            detail: event.detail.clone(),
+            created_at: event.created_at.parse().unwrap_or_else(|_| {
+                surrealdb::types::Datetime::now()
+            }),
+        };
+        self.core
+            .append_task_event_next(&record)
+            .await
+            .map_err(Self::error)
+    }
+
     async fn list_tasks_by_state(
         &self,
         state: phoenix_core::TaskState,
@@ -315,27 +360,13 @@ impl TaskRepository for SurrealTaskRepository {
             .map(|tasks| tasks.into_iter().map(Self::row).collect())
     }
 
+
     async fn list_task_events(&self, task_id: TaskId, limit: usize) -> Result<Vec<TaskEventRow>> {
         self.core
             .list_task_events_for_owner(&task_id.to_string(), &self.owner_id, limit)
             .await
             .map_err(Self::error)
-            .map(|events| {
-                events
-                    .into_iter()
-                    .map(|event| TaskEventRow {
-                        id: event.record_id,
-                        task_id: Self::key(&event.task_id),
-                        seq: event.seq,
-                        kind: event.kind,
-                        from_state: event.from_state,
-                        to_state: event.to_state,
-                        worker_id: event.worker_id,
-                        detail: event.detail,
-                        created_at: event.created_at.to_string(),
-                    })
-                    .collect()
-            })
+            .map(|events| events.into_iter().map(task_event_row).collect())
     }
 
     async fn link_task_run_claim(
@@ -1091,5 +1122,20 @@ impl TaskRepository for SurrealTaskRepository {
             )
             .await
             .map_err(Self::error)
+    }
+}
+
+/// An event record, as the row the trait carries.
+fn task_event_row(event: TaskEventRecord) -> TaskEventRow {
+    TaskEventRow {
+        id: event.record_id,
+        task_id: SurrealTaskRepository::key(&event.task_id),
+        seq: event.seq,
+        kind: event.kind,
+        from_state: event.from_state,
+        to_state: event.to_state,
+        worker_id: event.worker_id,
+        detail: event.detail,
+        created_at: event.created_at.to_string(),
     }
 }

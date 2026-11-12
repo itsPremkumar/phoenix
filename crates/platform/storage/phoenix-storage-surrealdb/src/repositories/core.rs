@@ -3617,6 +3617,45 @@ impl SurrealCoreStore {
 
     // -------------------------------------------------------------------- tasks
 
+    /// Delete a task.
+    ///
+    /// A card that is removed from a board is removed from the work too: its
+    /// events and its dependencies go with it.
+    pub async fn delete_task(
+        &self,
+        owner_id: &str,
+        task_record_id: &str,
+    ) -> SurrealResult<bool> {
+        let deleted: Vec<TaskRecord> = self
+            .engine
+            .query_with(
+                "DELETE $id WHERE owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(Self::id("task", task_record_id))),
+                    ("owner", value(owner_id)),
+                ],
+            )
+            .await?;
+        Ok(!deleted.is_empty())
+    }
+
+    /// The owner's task events, newest first.
+    pub async fn list_owner_task_events(
+        &self,
+        owner_id: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<TaskEventRecord>> {
+        self.engine
+            .query_with(
+                "SELECT * FROM task_event WHERE owner_id = $owner ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id)),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            )
+            .await
+    }
+
     /// List the cards on a board.
     ///
     /// A board is a scope, not a row: `default`, `project:{id}` or

@@ -543,6 +543,17 @@ impl KanbanTool {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            board_id: optional_str(arguments, "board")
+                .map(str::to_string)
+                .unwrap_or_else(|| "default".to_string()),
+            column_id: "todo".to_string(),
+            project_id: optional_str(arguments, "project").map(str::to_string),
+            project_name: None,
+            company_id: None,
+            blocked_reason: None,
+            evidence: None,
+            deadline: optional_str(arguments, "deadline").map(str::to_string),
+            progress: None,
         };
         match self.store.insert_task(&task).await {
             Ok(()) => ToolOutput::ok(format!("created card `{id}`"))
@@ -886,6 +897,15 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                board_id: "default".into(),
+                column_id: "todo".into(),
+                project_id: None,
+                project_name: None,
+                company_id: None,
+                blocked_reason: None,
+                evidence: None,
+                deadline: None,
+                progress: None,
             })
             .await
             .unwrap();

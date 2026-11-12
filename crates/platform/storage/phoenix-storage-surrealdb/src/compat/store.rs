@@ -13521,6 +13521,27 @@ impl crate::TaskRepository for Store {
     ) -> phoenix_core::Result<Vec<crate::TaskRow>> {
         self.repositories.tasks.list_tasks_by_goal(goal_id).await
     }
+    async fn delete_task(&self, id: &str) -> phoenix_core::Result<bool> {
+        self.repositories.tasks.delete_task(id).await
+    }
+    async fn get_task_by_record_id(
+        &self,
+        record_id: &str,
+    ) -> phoenix_core::Result<Option<crate::TaskRow>> {
+        self.repositories.tasks.get_task_by_record_id(record_id).await
+    }
+    async fn list_owner_task_events(
+        &self,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::TaskEventRow>> {
+        self.repositories.tasks.list_owner_task_events(limit).await
+    }
+    async fn append_task_event(
+        &self,
+        event: &crate::TaskEventRow,
+    ) -> phoenix_core::Result<i64> {
+        self.repositories.tasks.append_task_event(event).await
+    }
     async fn list_tasks_by_board(
         &self,
         board_id: &str,

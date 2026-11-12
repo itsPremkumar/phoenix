@@ -31,6 +31,14 @@ pub trait TaskRepository: Send + Sync {
     ///
     /// A board is a scope: `default`, `project:{id}` or `company:{id}`.
     async fn list_tasks_by_board(&self, board_id: &str, limit: usize) -> Result<Vec<TaskRow>>;
+    /// Remove a task, and with it its events and its dependencies.
+    async fn delete_task(&self, id: &str) -> Result<bool>;
+    /// One task, by its record id.
+    async fn get_task_by_record_id(&self, record_id: &str) -> Result<Option<TaskRow>>;
+    /// The owner's task events, newest first.
+    async fn list_owner_task_events(&self, limit: usize) -> Result<Vec<TaskEventRow>>;
+    /// Record an event against a task.
+    async fn append_task_event(&self, event: &TaskEventRow) -> Result<i64>;
     async fn list_tasks_by_state(
         &self,
         state: phoenix_core::TaskState,

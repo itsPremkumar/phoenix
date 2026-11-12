@@ -33,6 +33,39 @@ impl CardStatus {
         }
     }
 
+    /// The card status a board column shows.
+    ///
+    /// A column is presentation; the status is the state machine. Columns that
+    /// group several task states fold them here, once.
+    pub fn of_column(column: &str) -> Self {
+        match column.trim().to_lowercase().replace(['-', ' '], "_").as_str() {
+            "backlog" | "cancelled" | "skipped" => Self::Backlog,
+            "todo" | "pending" => Self::Todo,
+            "ready" => Self::Ready,
+            "in_progress" | "running" | "retrying" => Self::InProgress,
+            "blocked" | "waiting_dependency" | "failed" => Self::Blocked,
+            "review" => Self::Review,
+            "testing" | "verifying" => Self::Testing,
+            "approval" => Self::Approval,
+            "done" | "completed" => Self::Done,
+            other => Self::parse(other),
+        }
+    }
+
+    /// The task state this card is in.
+    ///
+    /// The card's column says where it is shown; this says what the work is
+    /// doing, in the one vocabulary the task table uses.
+    pub fn to_state(&self) -> &'static str {
+        match self {
+            Self::Backlog | Self::Todo => "pending",
+            Self::Ready => "ready",
+            Self::InProgress => "running",
+            Self::Blocked => "blocked",
+            Self::Review | Self::Testing | Self::Approval => "verifying",
+            Self::Done => "completed",
+        }
+    }
     pub fn parse(s: &str) -> Self {
         let v = s.trim().to_lowercase().replace(['-', ' '], "_");
         match v.as_str() {
@@ -81,6 +114,26 @@ impl CardPriority {
             "high" => Self::High,
             "urgent" | "critical" => Self::Urgent,
             _ => Self::Medium,
+        }
+    }
+
+    /// The priority a numeric score shows.
+    pub fn of_score(score: i64) -> Self {
+        match score {
+            3.. => Self::Urgent,
+            2 => Self::High,
+            1 => Self::Medium,
+            _ => Self::Low,
+        }
+    }
+
+    /// The numeric score the task table orders by.
+    pub fn score(&self) -> i64 {
+        match self {
+            Self::Low => 0,
+            Self::Medium => 1,
+            Self::High => 2,
+            Self::Urgent => 3,
         }
     }
 }
