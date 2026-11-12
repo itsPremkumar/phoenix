@@ -185,3 +185,9 @@ review.
 * It does not merge crates that share a *name* but not a concern.
 * It does not change the plugin-first architecture. Every owner stays where it
   is; only the shadows move.
+
+## Related
+
+* `docs/BOT_MODE_PLAN.md` — the same rule, applied to the bot: one bot, one
+  owner, and the four things a bot is supposed to have — its own soul, skills,
+  model and memory — that it does not have yet.
