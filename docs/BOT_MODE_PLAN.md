@@ -22,7 +22,7 @@ works. What changes is *which crate holds the truth*.
 | Lines of bot business logic in the HTTP host | **7 753** (`workforce.rs` 3 883 + `routes/enterprise/workforce.rs` 3 870) |
 | Public names in `phoenix-bot` | 98 |
 | …of those, with no consumer anywhere | 17 |
-| Files in `phoenix-bot` with a test | **2 of 27** |
+| Files in `phoenix-bot` with a test | **2 of 25** |
 | `phoenix-bot`'s own HTTP routes called by anyone | **0** |
 | `phoenix-bot`'s registered service resolved by anyone | **0** |
 | Bot types that disagree with each other | 5 pairs |
