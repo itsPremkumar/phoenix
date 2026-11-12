@@ -389,6 +389,21 @@ impl AppState {
             .unwrap_or_else(|| std::sync::Arc::new(self.store.clone()))
     }
 
+    /// The bot service: the one place that knows what a bot is and what can be
+    /// done to one.
+    ///
+    /// The host used to hold that knowledge itself, in two thousand lines of
+    /// route handlers. It asks the bot crate now, and the bot crate is the only
+    /// implementation.
+    pub(crate) fn bot_service(&self) -> std::sync::Arc<phoenix_bot::BotService> {
+        let repository = std::sync::Arc::new(
+            phoenix_bot::SurrealBotStore::new(self.bots())
+                .with_config(self.bot_config())
+                .with_messages(self.agent_messages()),
+        );
+        std::sync::Arc::new(phoenix_bot::BotService::new(repository))
+    }
+
     pub(crate) fn managed_subagents(
         &self,
     ) -> std::sync::Arc<dyn phoenix_storage_surrealdb::ManagedSubagentRepository> {

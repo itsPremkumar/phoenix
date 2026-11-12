@@ -25,7 +25,9 @@ pub use forge::*;
 pub use presets::*;
 pub use scope::{BotMemoryScope, BotSkillBinding, BotToolBinding, ResolvedBotModel};
 pub use services::BotService;
-pub use storage::{BotDirectory, BotDirectoryPlugin, BotProfileRepository, SurrealBotStore};
+pub use storage::{
+    bot_json, event_json, BotDirectory, BotDirectoryPlugin, BotProfileRepository, SurrealBotStore,
+};
 
 pub struct PhoenixBotPlugin {
     service: Arc<BotService>,

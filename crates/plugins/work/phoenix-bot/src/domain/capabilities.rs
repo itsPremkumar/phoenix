@@ -45,7 +45,7 @@ pub struct DeclaredScope {
     pub skills: Vec<String>,
     pub mcp_servers: Vec<String>,
     pub memory_scope: String,
-    pub model: String,
+    pub model: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -82,7 +82,7 @@ impl Default for CapabilityScope {
                 skills: Vec::new(),
                 mcp_servers: Vec::new(),
                 memory_scope: "workspace".into(),
-                model: String::new(),
+                model: None,
             },
             effect: "narrow".into(),
         }

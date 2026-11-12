@@ -117,69 +117,9 @@ pub(crate) fn router() -> Router<AppState> {
 // ------------------------------------------------------------------ json shapes
 
 fn bot_json(row: &BotRow) -> Value {
-    let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
-    let toolsets: Value = serde_json::from_str(&row.toolsets).unwrap_or_else(|_| json!([]));
-    let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
-
-    let preset = phoenix_bot::get_role_preset(&row.role);
-    let capabilities = if capabilities.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.capabilities).unwrap_or_default()
-    } else {
-        capabilities
-    };
-    let toolsets = if toolsets.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.toolsets).unwrap_or_default()
-    } else {
-        toolsets
-    };
-    let skills = if skills.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.skills).unwrap_or_default()
-    } else {
-        skills
-    };
-
-    let metadata: Value = row
-        .metadata
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
-    let budget: Value = row
-        .budget
-        .as_deref()
-        .and_then(|raw| serde_json::from_str(raw).ok())
-        .unwrap_or(Value::Null);
-    let dispatchable = BotState::parse(&row.state).is_some_and(|state| state.is_dispatchable())
-        && row.paused_reason.is_none();
-    json!({
-        "id": row.id,
-        "name": row.name,
-        "display_name": row.display_name,
-        "role": row.role,
-        "state": row.state,
-        "status": row.state,
-        "alive": row.state == "active" || dispatchable,
-        "model": row.model,
-        "soul": row.soul,
-        "department": row.department,
-        "capabilities": capabilities,
-        "toolsets": toolsets,
-        "skills": skills,
-        "budget": budget,
-        "max_concurrency": row.max_concurrency,
-        "paused": row.paused_reason.is_some(),
-        "paused_reason": row.paused_reason,
-        "paused_at": row.paused_at,
-        "dispatchable": dispatchable,
-        "last_heartbeat_at": row.last_heartbeat_at,
-        "heartbeat_task_id": row.heartbeat_task_id,
-        "heartbeat_details": row.heartbeat_details,
-        "version": row.version,
-        "metadata": metadata,
-        "created_at": row.created_at,
-        "updated_at": row.updated_at,
-        "last_active": row.updated_at,
-        "archived_at": row.archived_at,
-    })
+    // The projection of a bot belongs to the bot. The host asks for it rather
+    // than keeping a second copy of the same shape.
+    phoenix_bot::bot_json(row)
 }
 
 fn swarm_json(row: &phoenix_storage_surrealdb::SwarmRow) -> Value {
@@ -706,23 +646,8 @@ fn alpha_swarm_view_from(
 }
 
 fn event_json(row: &WorkforceEventRow) -> Value {
-    let payload: Value = serde_json::from_str(&row.payload).unwrap_or(Value::Null);
-    json!({
-        "id": row.id,
-        "entity_kind": row.entity_kind,
-        "entity_id": row.entity_id,
-        "seq": row.seq,
-        "sequence": row.seq,
-        "kind": row.kind,
-        "event_type": row.kind,
-        "from_state": row.from_state,
-        "to_state": row.to_state,
-        "actor": row.actor,
-        "message": row.message,
-        "payload": payload,
-        "created_at": row.created_at,
-        "timestamp": row.created_at,
-    })
+    // The audit trail's projection belongs to the bot too.
+    phoenix_bot::event_json(row)
 }
 
 /// One durable swarm event in Alpha's audit shape.

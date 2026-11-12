@@ -329,69 +329,20 @@ pub struct LimitQuery {
 // ---- bot configuration ----------------------------------------------------
 
 async fn bot_capabilities(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state
-                    .store
-                    .list_bots(None, None, 1000)
-                    .await
-                    .unwrap_or_default();
-                match all_bots
-                    .into_iter()
-                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-                {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
+    // The capability scope is the bot's business, and it used to be written out
+    // twice: once here and once in the bot crate, with the same hard-coded
+    // capability list and the same hard-coded memory scope. There is one now.
+    match state.bot_service().get_capabilities(&bot_id).await {
+        Ok(caps) => Json(json!(caps)).into_response(),
+        Err(error) => {
+            if error.contains("not found") {
+                api_error(StatusCode::NOT_FOUND, "bot not found")
+            } else {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, &error)
             }
-        },
-    };
-    let mut caps = parse_list(&bot.capabilities);
-    let mut tools = parse_list(&bot.toolsets);
-    let mut skills = parse_list(&bot.skills);
-
-    let preset = phoenix_bot::get_role_preset(&bot.role);
-    if caps.is_empty() {
-        caps = preset.capabilities.iter().map(|s| s.to_string()).collect();
+        }
     }
-    if tools.is_empty() {
-        tools = preset.toolsets.iter().map(|s| s.to_string()).collect();
-    }
-    if skills.is_empty() {
-        skills = preset.skills.iter().map(|s| s.to_string()).collect();
-    }
-    Json(json!({
-        "bot": bot.name,
-        "bot_id": bot.id,
-        "capabilities": caps,
-        "requested_capabilities": caps,
-        "effective_capabilities": caps,
-        "denied_capabilities": Vec::<String>::new(),
-        "demoted_capabilities": Vec::<String>::new(),
-        "known_capabilities": [
-            {"name": "search", "rank": 1},
-            {"name": "summarise", "rank": 1},
-            {"name": "write", "rank": 2},
-            {"name": "test", "rank": 2},
-            {"name": "review", "rank": 3}
-        ],
-        "toolsets": tools,
-        "skills": skills,
-        "declared": {
-            "toolsets": tools,
-            "skills": skills,
-            "mcp_servers": Vec::<String>::new(),
-            "memory_scope": "workspace",
-            "model": bot.model,
-        },
-        "effect": "narrow",
-    }))
-    .into_response()
 }
-
 async fn set_bot_capabilities(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -400,13 +351,15 @@ async fn set_bot_capabilities(
     if state.bots().get_bot(&bot_id).await.ok().flatten().is_none() {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     }
-    let patch = phoenix_storage_surrealdb::BotPatch {
+    // The patch is the bot's own vocabulary now, so the host sends the same
+    // type the bot crate sends.
+    let patch = phoenix_core::BotPatch {
         capabilities: Some(body.capabilities.clone()),
         toolsets: Some(body.toolsets.clone()),
         skills: Some(body.skills.clone()),
         ..Default::default()
     };
-    match state.bots().patch_bot(&bot_id, patch, "operator").await {
+    match state.bot_service().patch_bot(&bot_id, patch, "operator").await {
         Ok(_) => Json(json!({
             "bot_id": bot_id,
             "capabilities": body.capabilities,
@@ -414,7 +367,7 @@ async fn set_bot_capabilities(
             "skills": body.skills,
         }))
         .into_response(),
-        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     }
 }
 
@@ -951,54 +904,43 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
 }
 
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
-    let bot = match state.bots().get_bot(&bot_id).await.ok().flatten() {
-        Some(b) => b,
-        None => match state.bots().get_bot_by_name(&bot_id).await.ok().flatten() {
-            Some(b) => b,
-            None => {
-                let all_bots = state
-                    .store
-                    .list_bots(None, None, 1000)
-                    .await
-                    .unwrap_or_default();
-                match all_bots
-                    .into_iter()
-                    .find(|b| b.id == bot_id || b.name.eq_ignore_ascii_case(&bot_id))
-                {
-                    Some(b) => b,
-                    None => return api_error(StatusCode::NOT_FOUND, "bot not found"),
-                }
+    // The performance is measured, not asserted. It used to report a perfect
+    // score for a bot that had never run, while the query that totals a bot's
+    // real runs sat unused in the storage layer.
+    let performance = match state.bot_service().get_performance(&bot_id).await {
+        Ok(performance) => performance,
+        Err(error) => {
+            if error.contains("not found") {
+                return api_error(StatusCode::NOT_FOUND, "bot not found");
             }
-        },
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+        }
     };
-    let usage = state.bots().bot_usage_totals(&bot.id).await.ok();
     let routines = state
         .bot_config()
-        .list_routines(&bot.name)
+        .list_routines(&performance.bot_name)
         .await
         .unwrap_or_default();
-    let runs = usage.as_ref().map(|u| u.runs as f64).unwrap_or(0.0);
     Json(json!({
-        "bot_id": bot.id,
-        "bot_name": bot.name,
-        "display_name": bot.display_name,
-        "role": bot.role,
-        "department": bot.department,
-        "reputation_score": 100,
-        "reputation_tier": "gold",
-        "success_rate_percent": 100.0,
-        "basis": "verified_runs",
-        "total_runs": runs,
-        "completed_runs": runs,
-        "failed_runs": 0,
-        "avg_duration_seconds": 1.2,
-        "usage": usage,
+        "bot_id": performance.bot_id,
+        "bot_name": performance.bot_name,
+        "display_name": performance.display_name,
+        "role": performance.role,
+        "department": performance.department,
+        "reputation_score": performance.reputation_score,
+        "reputation_tier": performance.reputation_tier,
+        "success_rate_percent": performance.success_rate_percent,
+        "basis": performance.basis,
+        "total_runs": performance.total_runs,
+        "completed_runs": performance.completed_runs,
+        "failed_runs": performance.failed_runs,
+        "avg_duration_seconds": performance.avg_duration_seconds,
+        "usage": performance.usage,
         "routines": routines.len(),
         "routine_runs": routines.iter().map(|routine| routine.runs).sum::<i64>(),
     }))
     .into_response()
 }
-
 async fn bot_groups(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let groups = state
         .store
@@ -1460,83 +1402,53 @@ async fn bot_events(
 }
 
 async fn bot_health_overview(State(state): State<AppState>) -> Response {
-    let bots = state
-        .store
-        .list_bots(None, None, 1000)
-        .await
-        .unwrap_or_default();
+    // The fleet's health is the bot's business. The host asks for it and keeps
+    // the shape its clients already read.
+    let overview = match state.bot_service().get_health_overview().await {
+        Ok(overview) => overview,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
     let mut by_state: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
-    let mut healthy_count = 0usize;
-    let stale_count = 0usize;
-    let stalled_count = 0usize;
-    let dead_count = 0usize;
-    let mut sleeping_count = 0usize;
-    let mut suspended_count = 0usize;
-    let archived_count = 0usize;
-
-    let bot_rows: Vec<Value> = bots
+    let bot_rows: Vec<Value> = overview
+        .bots
         .iter()
         .map(|bot| {
-            *by_state.entry(bot.state.clone()).or_insert(0) += 1;
-            let is_active = bot.state == "active";
-            let is_paused = bot.paused_reason.is_some();
-            let liveness = if is_paused {
-                suspended_count += 1;
-                "suspended"
-            } else if is_active {
-                healthy_count += 1;
-                "healthy"
-            } else {
-                sleeping_count += 1;
-                "sleeping"
-            };
+            *by_state.entry(bot.status.clone()).or_insert(0) += 1;
             json!({
-                "bot_name": bot.name,
-                "status": bot.state,
-                "liveness": liveness,
-                "is_responsive": is_active && !is_paused,
-                "active_task_id": Value::Null,
-                "last_heartbeat": bot.last_heartbeat_at,
-                "seconds_since_heartbeat": Value::Null,
-                "heartbeat_parse_error": false,
-                "lease_expired": false,
+                "bot_name": bot.bot_name,
+                "status": bot.status,
+                "liveness": bot.liveness,
+                "is_responsive": bot.is_responsive,
+                "active_task_id": bot.active_task_id,
+                "last_heartbeat": bot.last_heartbeat,
+                "seconds_since_heartbeat": bot.seconds_since_heartbeat,
+                "heartbeat_parse_error": bot.heartbeat_parse_error,
+                "lease_expired": bot.lease_expired,
             })
         })
         .collect();
 
-    let total = bots.len();
-    let kill_switch = state.store.kill_switch_active().await.unwrap_or(false);
-
-    let summary = json!({
-        "total": total,
-        "healthy": healthy_count,
-        "stale": stale_count,
-        "stalled": stalled_count,
-        "dead": dead_count,
-        "sleeping": sleeping_count,
-        "suspended": suspended_count,
-        "archived": archived_count,
-    });
-
-    let health_score = if total > 0 {
-        ((healthy_count as f64 + sleeping_count as f64 * 0.9) / total as f64 * 100.0).round()
-            / 100.0
-    } else {
-        1.0
-    };
-
     Json(json!({
-        "timestamp": chrono::Utc::now().to_rfc3339(),
-        "summary": summary,
-        "fleet_health_score": health_score,
+        "timestamp": overview.timestamp.to_rfc3339(),
+        "summary": {
+            "total": overview.summary.total,
+            "healthy": overview.summary.healthy,
+            "stale": overview.summary.stale,
+            "stalled": overview.summary.stalled,
+            "dead": overview.summary.dead,
+            "sleeping": overview.summary.sleeping,
+            "suspended": overview.summary.suspended,
+            "archived": overview.summary.archived,
+            "paused": overview.summary.paused,
+        },
+        "fleet_health_score": overview.fleet_health_score,
         "bots": bot_rows,
-        "stalled_workers": Vec::<Value>::new(),
+        "stalled_workers": overview.stalled_workers,
         "by_state": by_state,
-        "kill_switch": kill_switch,
+        "kill_switch": overview.kill_switch,
     }))
     .into_response()
 }
-
 async fn bot_organization_chart(State(state): State<AppState>) -> Response {
     let bots = state
         .store
@@ -4015,19 +3927,12 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
     })
 }
 
+/// The bot as the fleet sees it.
+///
+/// This used to be a shorter projection than the one the workforce routes
+/// used, so the same bot looked different in two places and one of them was
+/// missing the role's presets. There is one projection now, and it is the
+/// complete one.
 fn bot_json(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
-    json!({
-        "id": bot.id,
-        "name": bot.name,
-        "display_name": bot.display_name,
-        "role": bot.role,
-        "state": bot.state,
-        "model": bot.model,
-        "department": bot.department,
-        "capabilities": parse_list(&bot.capabilities),
-        "toolsets": parse_list(&bot.toolsets),
-        "skills": parse_list(&bot.skills),
-        "max_concurrency": bot.max_concurrency,
-        "created_at": bot.created_at,
-    })
+    phoenix_bot::bot_json(bot)
 }

@@ -36,7 +36,7 @@ pub struct BotProfile {
     pub state: BotState,
     pub status: String,
     pub alive: bool,
-    pub model: String,
+    pub model: Option<String>,
     pub soul: String,
     pub department: String,
     pub capabilities: Vec<String>,

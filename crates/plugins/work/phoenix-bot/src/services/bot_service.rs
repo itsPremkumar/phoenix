@@ -68,7 +68,7 @@ impl BotService {
                 skills: bot.skills,
                 mcp_servers,
                 memory_scope,
-                model: bot.model,
+                model: bot.model.clone(),
             },
             effect: "narrow".into(),
         })
@@ -224,7 +224,7 @@ impl BotService {
         let mut resolved = ResolvedBotModel::resolve(
             request,
             configured.as_deref(),
-            Some(bot.model.as_str()),
+            bot.model.as_deref(),
             custom_agent,
         );
         let settings = bot.custom_agent().and_then(|profile| profile.get("model_settings"));

@@ -104,7 +104,7 @@ impl SurrealBotStore {
             // A bot is alive while it can still be reached. Pausing is a flag,
             // not a death: a paused bot is alive and can be resumed.
             alive: !matches!(state, BotState::Archived | BotState::Suspended),
-            model: row.model.unwrap_or_default(),
+            model: row.model,
             soul: row.soul.unwrap_or_default(),
             department: row.department,
             capabilities,
