@@ -10,6 +10,7 @@ license.workspace = true
 async-trait.workspace = true
 axum.workspace = true
 chrono.workspace = true
+phoenix-bot.workspace = true
 phoenix-company.workspace = true
 phoenix-core.workspace = true
 phoenix-kanban.workspace = true

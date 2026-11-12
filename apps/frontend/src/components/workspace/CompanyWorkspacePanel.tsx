@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 
 import {
   createWorkspaceApi,
@@ -714,9 +715,22 @@ function BotCard({ bot, onMessage }: { bot: Bot; onMessage: () => void }) {
       <div style={styles.muted}>
         {bot.active_cards} active · {bot.department_name}
       </div>
-      <button type="button" style={{ ...styles.tab(false), marginTop: 8 }} onClick={onMessage}>
-        Open direct chat
-      </button>
+      <div style={{ display: "flex", gap: 8, marginTop: 8, flexWrap: "wrap" }}>
+        <button type="button" style={styles.tab(false)} onClick={onMessage}>
+          Open direct chat
+        </button>
+        {/*
+          The employee is a bot profile, so its profile is one click away. The
+          profile id is the exact handle; the name is the fallback for a roster
+          that predates profiles.
+        */}
+        <Link
+          to={`/bots/${encodeURIComponent(bot.profile_id ?? bot.name.toLowerCase())}`}
+          style={{ ...styles.tab(false), textDecoration: "none" }}
+        >
+          Open bot profile
+        </Link>
+      </div>
     </article>
   );
 }

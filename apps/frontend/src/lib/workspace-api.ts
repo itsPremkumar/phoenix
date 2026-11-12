@@ -23,6 +23,14 @@ export interface CompanySummary {
 
 export interface Bot {
   id: string;
+  /**
+   * The bot profile this employee is.
+   *
+   * A company's employee is a bot profile, so this is the same bot the roster
+   * shows and the Bots view lists - the same soul, the same capabilities, the
+   * same history. It is absent only for a roster that predates bot profiles.
+   */
+  profile_id?: string | null;
   company_id: string;
   name: string;
   title: string;

@@ -761,10 +761,20 @@ pub async fn build_tooling_with(
     // Multi-company workspace: companies, bots, projects, board and rooms.
     // It owns /api/plugins/phoenix.company.workspace/v1 and restores its
     // snapshots from the primary store's key/value area on activation.
+    //
+    // The bot service is how a company's employees become bot profiles, so the
+    // workspace's roster and the Bots view are the same bots.
+    let bot_repository = std::sync::Arc::new(phoenix_bot::SurrealBotStore::new(
+        store.repositories().bots.clone(),
+    ));
+    let bot_service = std::sync::Arc::new(phoenix_bot::BotService::new(bot_repository));
     add_builtin_plugin(
         &mut linked_plugins,
         &mut plugin_config,
-        phoenix_company_workspace::WorkspacePlugin::with_store(store.clone()),
+        phoenix_company_workspace::WorkspacePlugin::with_store(
+            store.clone(),
+            Some(bot_service),
+        ),
     )?;
     if let Some(memory) = tool_policy.memory.clone() {
         for plugin in phoenix_memory::MemoryPlugin::builtin_plugins((*memory).clone())? {

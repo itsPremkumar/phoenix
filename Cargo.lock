@@ -8082,6 +8082,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "phoenix-bot",
  "phoenix-company",
  "phoenix-core",
  "phoenix-kanban",

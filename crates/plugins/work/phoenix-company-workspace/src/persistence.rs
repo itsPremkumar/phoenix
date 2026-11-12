@@ -340,18 +340,24 @@ impl CompanyWorkspace {
             .save_company(&snapshot.company)
             .await
             .map_err(crate::storage)?;
-        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
-        state
-            .companies
-            .insert(company_id.clone(), snapshot.company.clone());
-        state.boards.insert(company_id.clone(), snapshot.board);
-        state.bots.insert(company_id.clone(), snapshot.bots);
-        state.projects.insert(company_id.clone(), snapshot.projects);
-        state.rooms.insert(company_id.clone(), snapshot.rooms);
-        state.policies.insert(company_id.clone(), snapshot.policy);
-        state.automation.insert(company_id.clone(), snapshot.rules);
-        state.members.insert(company_id.clone(), snapshot.members);
-        state.wip.insert(company_id, snapshot.wip);
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .companies
+                .insert(company_id.clone(), snapshot.company.clone());
+            state.boards.insert(company_id.clone(), snapshot.board);
+            state.bots.insert(company_id.clone(), snapshot.bots);
+            state.projects.insert(company_id.clone(), snapshot.projects);
+            state.rooms.insert(company_id.clone(), snapshot.rooms);
+            state.policies.insert(company_id.clone(), snapshot.policy);
+            state.automation.insert(company_id.clone(), snapshot.rules);
+            state.members.insert(company_id.clone(), snapshot.members);
+            state.wip.insert(company_id.clone(), snapshot.wip);
+        }
+        // A restored company's employees are bot profiles: the ones that have no
+        // profile yet get one, so the roster and the Bots view are the same
+        // bots.
+        self.ensure_profiles(&company_id).await?;
         Ok(())
     }
 }

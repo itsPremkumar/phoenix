@@ -169,10 +169,21 @@ impl BotStatus {
 }
 
 /// One employee agent in a company.
+///
+/// The employee is an *employment*: a role in a department, on a board. The
+/// agent itself is a bot profile, and `profile_id` says which one — so the
+/// bot that works here is the same bot the roster shows, with the same soul,
+/// the same capabilities and the same history.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bot {
     /// Employment id.
     pub id: String,
+    /// The bot profile that is this employee.
+    ///
+    /// Older snapshots predate bot profiles, so this is optional; the
+    /// workspace creates the missing profile when it restores.
+    #[serde(default)]
+    pub profile_id: Option<String>,
     /// Owning company.
     pub company_id: String,
     /// Display name.
@@ -448,6 +459,12 @@ pub struct CompanyWorkspace {
     state: Arc<Mutex<WorkspaceState>>,
     snapshots: Mutex<Option<Arc<dyn SnapshotStore>>>,
     snapshot_writes: Arc<tokio::sync::Mutex<()>>,
+    /// The bot service, when the host provides one.
+    ///
+    /// A company's employee is a bot profile. The workspace creates the profile
+    /// when it hires one, and links it, so the roster and the Bots view are the
+    /// same bot rather than two records that look alike.
+    profiles: Mutex<Option<Arc<phoenix_bot::BotService>>>,
 }
 
 impl std::fmt::Debug for CompanyWorkspace {
@@ -464,7 +481,15 @@ impl CompanyWorkspace {
             state: Arc::new(Mutex::new(WorkspaceState::default())),
             snapshots: Mutex::new(None),
             snapshot_writes: Arc::new(tokio::sync::Mutex::new(())),
+            profiles: Mutex::new(None),
         }
+    }
+
+    /// Give the workspace the bot service it creates profiles with.
+    pub fn with_profiles(&self, service: Arc<phoenix_bot::BotService>) -> &Self {
+        let mut profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
+        *profiles = Some(service);
+        self
     }
 
     /// The repository seam.
@@ -608,6 +633,7 @@ impl CompanyWorkspace {
                 });
                 bots.push(Bot {
                     id: employment_id.clone(),
+                    profile_id: None,
                     company_id: company_id.clone(),
                     name: name_for_bot,
                     title: role.title.clone(),
@@ -745,6 +771,9 @@ impl CompanyWorkspace {
             state.projects.insert(company_id.clone(), projects);
             state.rooms.insert(company_id.clone(), rooms);
         }
+        // Every employee of this company is a bot profile, so the roster and
+        // the Bots view are the same bots.
+        self.ensure_profiles(&company_id).await?;
         {
             let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
             state.companies.insert(company_id.clone(), company.clone());
@@ -1520,6 +1549,99 @@ impl CompanyWorkspace {
         Ok(concluded)
     }
 
+    /// Make sure every employee of a company is a bot profile.
+    ///
+    /// A company's employee *is* a bot profile: the same bot the roster shows,
+    /// with the same soul, the same capabilities and the same history. An
+    /// employee whose profile is missing gets one, and one whose profile
+    /// already exists is linked to it rather than duplicated.
+    ///
+    /// Without this, a company's roster and the Bots view are two lists of
+    /// bots that look alike and are not the same bots.
+    pub async fn ensure_profiles(&self, company_id: &str) -> Result<(), WorkspaceError> {
+        let service = {
+            let profiles = self.profiles.lock().unwrap_or_else(|error| error.into_inner());
+            profiles.clone()
+        };
+        let Some(service) = service else {
+            // Without a bot service the workspace still works; the roster is
+            // just a roster.
+            return Ok(());
+        };
+        let bots = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.bots.get(company_id).cloned().unwrap_or_default()
+        };
+        if bots.is_empty() {
+            return Ok(());
+        }
+        let mut linked: Vec<(usize, String)> = Vec::new();
+        for (index, bot) in bots.iter().enumerate() {
+            if bot.profile_id.is_some() {
+                continue;
+            }
+            let Ok(name) = phoenix_core::normalize_bot_name(&bot.name) else {
+                continue;
+            };
+            // A profile that already exists is the same bot: link it rather
+            // than making a second one with the same name.
+            if let Ok(Some(profile)) = service.get_bot(&name).await {
+                linked.push((index, profile.id));
+                continue;
+            }
+            let request = phoenix_bot::ForgeRequest {
+                name: name.clone(),
+                display_name: Some(bot.name.clone()),
+                role: Some(bot.title.clone()),
+                soul: Some(format!(
+                    "You are {}, the {} of {}. You work on {}'s behalf.",
+                    bot.name, bot.title, bot.department_name, bot.company_id
+                )),
+                template: None,
+                department: Some(bot.department_name.clone()),
+                model: None,
+                capabilities: bot.capabilities.clone(),
+                toolsets: Vec::new(),
+                skills: Vec::new(),
+                budget: None,
+                max_concurrency: Some(1),
+                metadata: Some(serde_json::json!({
+                    "company_id": bot.company_id,
+                    "employment_id": bot.id,
+                    "role_id": bot.role_id,
+                    "department_id": bot.department_id,
+                })),
+            };
+            let Ok(result) = service.forge(request, "company-workspace").await else {
+                continue;
+            };
+            if !result.ok {
+                continue;
+            }
+            let Some(data) = result.data.as_ref() else {
+                continue;
+            };
+            let Some(id) = data.get("id").and_then(|value| value.as_str()) else {
+                continue;
+            };
+            linked.push((index, id.to_string()));
+        }
+        if linked.is_empty() {
+            return Ok(());
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(bots) = state.bots.get_mut(company_id) {
+                for (index, id) in linked {
+                    if let Some(bot) = bots.get_mut(index) {
+                        bot.profile_id = Some(id);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Recompute card load and utilisation for every bot.
     fn recalculate_workload(&self, company_id: &str) {
         let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
@@ -1765,10 +1887,20 @@ impl WorkspacePlugin {
     }
 
     /// Build the plugin with durable snapshots on the host store.
-    pub fn with_store(store: phoenix_storage_surrealdb::Store) -> Self {
+    ///
+    /// The bot service is how the workspace creates the bot profiles its
+    /// employees are. Without it a company's roster is a roster and nothing
+    /// more.
+    pub fn with_store(
+        store: phoenix_storage_surrealdb::Store,
+        bots: Option<Arc<phoenix_bot::BotService>>,
+    ) -> Self {
         let repository = Arc::new(InMemoryCompanyRepository::new());
         let workspace = Arc::new(CompanyWorkspace::new(repository));
         workspace.attach_store(Arc::new(persistence::KvSnapshotStore::new(store)));
+        if let Some(bots) = bots {
+            workspace.with_profiles(bots);
+        }
         Self::with_workspace(workspace)
     }
 
@@ -2972,6 +3104,8 @@ impl CompanyWorkspace {
                 .insert(company_id.clone(), bundle.rules.clone());
         }
         self.recalculate_workload(&company_id);
+        // An imported company's employees are bot profiles too.
+        self.ensure_profiles(&company_id).await?;
         self.push_audit(&company_id, SYSTEM, "company.imported", &company_id, None);
         self.save_now(&company_id).await?;
         self.register_in_index(&company_id).await?;
