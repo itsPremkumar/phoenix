@@ -22,10 +22,8 @@ works. What changes is *which crate holds the truth*.
 | 5 | reachability | **done** — `phoenix bots` exists; the plugin's own routes serve every advertised capability |
 | 6 | the gates | **done** — G13, G14, G15, G16, G17 |
 
-The gate says it: **the bot profile concern has one owner.** The table at
-`crates/kernel/phoenix-arch-tests/baselines/g15-bot-reachability.json` holds the
-nineteen public symbols in the bot crate that nothing reaches yet — each one is
-either used by a consumer or made private.
+The gate says it: **the bot profile concern has one owner**, and **every public
+symbol in the bot crate is reached by somebody** — G15 is at zero.
 
 ### What the work found
 
@@ -46,8 +44,6 @@ Two bugs that were hiding the bot, both pre-existing:
   bot service. The *logic* moved; the reads did not all follow.
 * The agent's `specialize_for_bot` still reads bot metadata itself. It should
   apply the bot's plan instead — the plan exists, the switch does not.
-* Nineteen public symbols in the bot crate reach nothing. They are the last of
-  the crate's dead surface.
 * A bot reads its own memory partition, not the owner's as well. The owner
   stays readable to the *operator*; the bot does not read it.
 
