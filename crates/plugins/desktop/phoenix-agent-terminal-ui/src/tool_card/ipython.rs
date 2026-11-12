@@ -28,8 +28,11 @@ use crate::{Line, Span};
 /// The output continuation indent (TS `OUTPUT_INDENT`).
 const OUTPUT_INDENT: &str = "   ";
 
-/// The card status (TS `statusKind`).
-enum CardStatus {
+/// The tool card status (TS `statusKind`).
+///
+/// This is the status of a *tool call* being rendered, not the status of a
+/// card on a board. The two used to share a name.
+enum ToolCardStatus {
     Queued,
     Running,
     Done,
@@ -37,8 +40,8 @@ enum CardStatus {
     Aborted,
 }
 
-impl CardStatus {
-    fn of(card: &ToolCallCard, details: &IpythonDetails) -> CardStatus {
+impl ToolCardStatus {
+    fn of(card: &ToolCallCard, details: &IpythonDetails) -> ToolCardStatus {
         let result = card.result.as_ref();
         let is_error = result.is_some_and(|r| r.is_error);
         if !card.result_partial {
@@ -46,18 +49,18 @@ impl CardStatus {
                 result.and_then(|r| read_background_shell(cell_code(card), &r.details))
             {
                 return match background.exit_code {
-                    Some(0) => CardStatus::Done,
-                    Some(_) => CardStatus::Error,
-                    None => CardStatus::Running,
+                    Some(0) => ToolCardStatus::Done,
+                    Some(_) => ToolCardStatus::Error,
+                    None => ToolCardStatus::Running,
                 };
             }
         }
         let status = details.status.as_deref();
         if is_error || status == Some("error") {
-            return CardStatus::Error;
+            return ToolCardStatus::Error;
         }
         if status == Some("aborted") {
-            return CardStatus::Aborted;
+            return ToolCardStatus::Aborted;
         }
         let has_result = result.is_some_and(|r| {
             details.stdout.is_some()
@@ -69,12 +72,12 @@ impl CardStatus {
                 || !r.content.is_empty()
         });
         if !card.result_partial && (status.is_some() || card.started || has_result) {
-            return CardStatus::Done;
+            return ToolCardStatus::Done;
         }
         if card.result_partial || card.started {
-            CardStatus::Running
+            ToolCardStatus::Running
         } else {
-            CardStatus::Queued
+            ToolCardStatus::Queued
         }
     }
 }
@@ -202,15 +205,15 @@ fn collapsed_line(
         }
     };
 
-    let marker: Line = match CardStatus::of(card, details) {
-        CardStatus::Error => vec![Span::styled("\u{2717}".to_string(), error)],
-        CardStatus::Aborted => vec![Span::styled("\u{2717}".to_string(), warning)],
-        CardStatus::Done => vec![Span::styled("\u{2713}".to_string(), success)],
-        CardStatus::Running => vec![Span::styled(
+    let marker: Line = match ToolCardStatus::of(card, details) {
+        ToolCardStatus::Error => vec![Span::styled("\u{2717}".to_string(), error)],
+        ToolCardStatus::Aborted => vec![Span::styled("\u{2717}".to_string(), warning)],
+        ToolCardStatus::Done => vec![Span::styled("\u{2713}".to_string(), success)],
+        ToolCardStatus::Running => vec![Span::styled(
             super::working_icon(frame).to_string(),
             bash_mode,
         )],
-        CardStatus::Queued => vec![Span::styled("\u{25c7}".to_string(), muted)],
+        ToolCardStatus::Queued => vec![Span::styled("\u{25c7}".to_string(), muted)],
     };
 
     let mut parts: Vec<Line> = Vec::new();

@@ -8,15 +8,12 @@ pub use group_chat::*;
 
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
-use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ChatMessage {
-    pub sender: String,
-    pub recipient: Option<String>,
-    pub content: String,
-    pub timestamp_ms: u64,
-}
+// The group's messages are the messages plugin's messages. This crate used to
+// carry a second `ChatMessage` — a different shape, with a timestamp in
+// milliseconds — that nothing ever constructed. The group chat writes through
+// the storage layer's group repository, and the messages plugin owns the
+// conversation vocabulary.
 
 pub struct GroupChatPlugin {
     manifest: PluginManifest,

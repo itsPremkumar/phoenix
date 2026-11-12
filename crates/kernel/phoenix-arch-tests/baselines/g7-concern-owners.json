@@ -67,6 +67,20 @@
         "src/web_extract.rs"
       ]
     },
+    "kanban board": {
+      "phoenix-kanban": [
+        "src/domain/board.rs",
+        "src/domain/card.rs",
+        "src/domain/column.rs"
+      ]
+    },
+    "message thread": {
+      "phoenix-messages": [
+        "src/domain/message.rs",
+        "src/domain/room.rs",
+        "src/domain/thread.rs"
+      ]
+    },
     "provider wire formats": {
       "phoenix-agent-ai": [
         "src/providers/anthropic/convert.rs",

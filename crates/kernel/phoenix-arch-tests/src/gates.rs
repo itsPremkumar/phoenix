@@ -995,6 +995,24 @@ pub const CONCERNS: &[Concern] = &[
             "BotDirectory",
         ],
     },
+    Concern {
+        // A card is a card. One board, one card type, one column vocabulary.
+        name: "kanban board",
+        owner: "phoenix-kanban",
+        markers: &[
+            "KanbanCard",
+            "KanbanBoard",
+            "KanbanColumn",
+            "CardStatus",
+            "CardPriority",
+        ],
+    },
+    Concern {
+        // A conversation is a conversation: a room, a message, a thread.
+        name: "message thread",
+        owner: "phoenix-messages",
+        markers: &["ChatMessage", "GroupRoom", "DmThread", "RoomMode"],
+    },
 ];
 
 /// The recorded G7 baseline: the files that define each concern's markers today.
