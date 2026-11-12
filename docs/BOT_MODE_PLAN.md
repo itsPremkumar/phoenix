@@ -16,7 +16,7 @@ works. What changes is *which crate holds the truth*.
 | --- | --- | --- |
 | 0 | the bot profile is a concern the gates watch | **done** — G7 reports one owner |
 | 1 | one vocabulary | **done** — one `BotState`, one `BotPatch`, one `BotRepository` name, one kill switch, one roster; the focus modes and the bot directory moved into the bot crate |
-| 2 | the bot crate owns the bot | **done** — the lifecycle, the soul, the forge, the health, the performance, the inbox, the model configuration and the routines are the bot crate's; the host asks for them |
+| 2 | the bot crate owns the bot | **done** — the lifecycle, the soul, the forge, the health, the performance, the inbox, the model configuration and the routines are the bot crate's; the host asks for them; the agent applies the bot's plan |
 | 3 | memory, skills, models, soul | **done** — the scope module owns the rules; the engines stay where they are and are joined, not copied; a bot that declares a scope of its own gets its own memory partition |
 | 4 | truthful surfaces | **done** — the heartbeat is written, the health is measured, the performance is measured, the forge reports what it did |
 | 5 | reachability | **done** — `phoenix bots` exists; the plugin's own routes serve every advertised capability |
@@ -42,10 +42,12 @@ Two bugs that were hiding the bot, both pre-existing:
 
 * The host's remaining bot routes read the rows directly instead of asking the
   bot service. The *logic* moved; the reads did not all follow.
-* The agent's `specialize_for_bot` still reads bot metadata itself. It should
-  apply the bot's plan instead — the plan exists, the switch does not.
 * A bot reads its own memory partition, not the owner's as well. The owner
   stays readable to the *operator*; the bot does not read it.
+* One scoped test still fails — `a_real_scoped_turn_preserves_the_request_and_uses_the_worker_checkout`
+  — with `thread does not exist for run owner`. It failed on the commit before
+  this work too, and it is not the bot's fault: the turn's fixture creates a
+  thread the run cannot find.
 
 ---
 
