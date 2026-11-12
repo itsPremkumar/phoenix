@@ -95,6 +95,129 @@ executes. Verified against the workspace: `phoenix-bot`'s current dependencies
 
 ---
 
+## Where the bot mode lives
+
+**One folder: `crates/plugins/work/phoenix-bot/`.**
+
+Not a new family, not a new top-level directory. The `work` family already *is*
+the "a bot does work" family:
+
+| Crate in `work/` | What it owns |
+| --- | --- |
+| **`phoenix-bot`** | **the bot** |
+| `phoenix-kanban` | the board the bot works on |
+| `phoenix-company` | the organisation the bot belongs to |
+| `phoenix-projects` | the project the bot is on |
+| `phoenix-messages` | how bots talk |
+| `phoenix-groupchat` | the conversations they have |
+| `phoenix-deliverables` | what a bot delivers |
+| `phoenix-company-workspace` | the scoped model that ties them together |
+
+A bot is a worker in exactly that world, so `work/` is its family.
+
+And **one plugin is one crate is one folder** — across all 14 families there is
+not a single plugin that spans two crates. The bot mode follows the same rule:
+one crate, many modules.
+
+### The layout
+
+```
+crates/plugins/work/phoenix-bot/
+├── Cargo.toml                    # + phoenix-skills (one new edge; skills depends on core only)
+├── README.md                     # what a bot is, in one page
+└── src/
+    ├── lib.rs                    # the plugin: manifest, activate, the bot_fleet_manage tool
+    │
+    ├── domain/                   # the bot's words — one home
+    │   ├── mod.rs
+    │   ├── bot.rs                # BotProfile, BotPatch   (+ re-export core's BotState)
+    │   ├── capabilities.rs       # CapabilityScope, KnownCapability, DeclaredScope
+    │   ├── soul.rs               # ProfileRevision, ProfileProposal, RollbackRequest
+    │   ├── health.rs             # BotHealthRow, HealthSummary, FleetHealthOverview
+    │   ├── performance.rs        # BotPerformance, BotUsage
+    │   ├── comms.rs              # InboxMessage, BotInbox, BotChatSummary
+    │   ├── routines.rs           # BotRoutine
+    │   └── kill_switch.rs        # KillSwitchState
+    │
+    ├── scope/                    # THE FOUR THINGS A BOT OWNS
+    │   ├── mod.rs                # BotScope — the trait the host binds
+    │   ├── memory.rs             # BotMemoryScope: Workspace | Project | Bot | Shared
+    │   ├── skills.rs             # skill binding, and unknown-skill reporting
+    │   ├── models.rs             # the model precedence rule, in one place
+    │   └── tools.rs              # toolsets and capability resolution
+    │
+    ├── soul/                     # the soul engine
+    │   ├── mod.rs                # compose()
+    │   └── service.rs            # revisions, proposals, review, rollback
+    │
+    ├── runtime/                  # the plan the agent applies
+    │   ├── mod.rs
+    │   └── specialization.rs     # BotSpecialization, plan_for()
+    │
+    ├── modes/                    # MOVED from phoenix-agent/src/bot_modes.rs
+    │   └── mod.rs                # BotFocusMode, BotFocusModeRegistry, the plugins
+    │
+    ├── identity/                 # who a bot is
+    │   ├── mod.rs
+    │   ├── presets.rs            # MOVED from src/presets/defaults.rs
+    │   └── forge.rs              # MOVED from src/forge/mod.rs
+    │
+    ├── services/                 # the whole lifecycle
+    │   ├── mod.rs
+    │   └── bot_service.rs
+    │
+    ├── api/                      # the one HTTP surface
+    │   ├── mod.rs
+    │   ├── router.rs
+    │   └── handlers.rs
+    │
+    ├── storage/                  # the adapter onto the durable rows
+    │   ├── mod.rs
+    │   └── surrealdb.rs
+    │
+    └── ticket_worker/            # RENAMED from src/superagent/
+        ├── mod.rs
+        ├── kanban_dispatch.rs
+        ├── report_verification.rs
+        └── worker_loop.rs
+```
+
+### What moves, and from where
+
+| From | To | What |
+| --- | --- | --- |
+| `phoenix-agent/src/bot_modes.rs` | `phoenix-bot/src/modes/` | the focus-mode registry and its plugins |
+| `phoenix-agent/src/bots.rs` | *deleted* | `BotDirectory` — the service **is** the directory |
+| `phoenix-agent/src/lib.rs` — the seven `bot_*` helpers | `phoenix-bot/src/runtime/specialization.rs` | soul, toolsets, skills, subagents, model settings, thinking, budget |
+| `phoenix-agent/src/lib.rs` — `bot_profile_soul` | `phoenix-bot/src/soul/mod.rs` | `compose()` |
+| `phoenix-bot/src/forge/` | `phoenix-bot/src/identity/forge.rs` | the forge |
+| `phoenix-bot/src/presets/` | `phoenix-bot/src/identity/presets.rs` | the role presets |
+| `phoenix-bot/src/superagent/` | `phoenix-bot/src/ticket_worker/` | the ticket worker (renamed) |
+| `phoenix-api/src/workforce.rs` — the bot logic | `phoenix-bot/src/services/` | create, pause, resume, archive, heartbeat, events, soul lifecycle, inbox, DM, templates, doctor, routines, model config, kill switch |
+| `phoenix-api/src/routes/enterprise/workforce.rs` — the bot handlers | `phoenix-bot/src/api/handlers.rs` | the handlers; the host keeps thin adapters |
+| `phoenix-workforce/src/bots.rs` | *deleted* | dead re-exports |
+
+### What stays where, and is *joined* rather than moved
+
+The four things a bot owns are **not reimplemented inside the bot**. The bot owns
+the *rule*; the engine that already exists keeps the *work*.
+
+| Stays | Why it does not move |
+| --- | --- |
+| `crates/kernel/phoenix-core/src/workforce.rs` — `BotState`, `SwarmState` | `phoenix-storage-surrealdb` uses them. A kernel crate cannot depend on a plugin. |
+| `crates/plugins/tools/phoenix-skills/` | the real skill library. `phoenix-bot` resolves names against it — one new dependency, and `phoenix-skills` depends on nothing but `core`. |
+| `crates/plugins/memory/phoenix-memory/` | the real memory engine. `phoenix-bot` computes the bot's scope; the memory service implements it. |
+| `crates/plugins/models/phoenix-models/` | the real catalog and router. |
+| `crates/plugins/memory/phoenix-journal/` | the bot work journal's implementation. |
+| `crates/platform/storage/phoenix-storage-surrealdb/` | the rows, the queries, the owner scope. |
+| `crates/hosts/phoenix-api/` | the HTTP surface — thin adapters over the bot service. |
+| `crates/hosts/phoenix-cli/` | the `phoenix bots` command. |
+
+**One new dependency edge in the whole move:** `phoenix-bot → phoenix-skills`.
+Everything else is already a dependency, or stays where it is.
+
+---
+
 ## Part 0 — Freeze: make the bot concern visible
 
 `phoenix-bot` is `status = "live"` in the manifest, so the gates see nothing wrong.
