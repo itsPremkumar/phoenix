@@ -7,7 +7,7 @@
 /// The order a bot's model is decided in.
 ///
 /// The first source that has an answer wins.
-pub const MODEL_PRECEDENCE: &[&str] = &[
+pub(crate) const MODEL_PRECEDENCE: &[&str] = &[
     "request",
     "bot.model_config",
     "bot.model",
@@ -22,6 +22,8 @@ pub struct ResolvedBotModel {
     pub model: Option<String>,
     /// Which source in [`MODEL_PRECEDENCE`] answered.
     pub source: String,
+    /// The order the sources are consulted in, so the answer can be read.
+    pub precedence: &'static [&'static str],
     /// The sampling temperature, when the profile sets one.
     pub temperature: Option<f32>,
     /// The output token ceiling, when the profile sets one.
@@ -52,19 +54,30 @@ impl ResolvedBotModel {
                 .filter(|value| !value.is_empty() && *value != "inherit")
                 .map(str::to_string)
         };
-        let (model, source) = [
-            ("request", pick(request)),
-            ("bot.model_config", pick(bot_model_config)),
-            ("bot.model", pick(bot_model)),
-            ("custom_agent", pick(custom_agent)),
-        ]
-        .into_iter()
-        .find_map(|(source, value)| value.map(|value| (value, source)))
-        .map(|(value, source)| (Some(value), source.to_string()))
-        .unwrap_or_else(|| (None, "default".to_string()));
+        let candidates = [
+            ("request", request),
+            ("bot.model_config", bot_model_config),
+            ("bot.model", bot_model),
+            ("custom_agent", custom_agent),
+        ];
+        // The order of the candidates is the rule; the list says it out loud,
+        // so a reader does not have to count the arguments to know it.
+        debug_assert_eq!(
+            candidates
+                .iter()
+                .map(|(source, _)| *source)
+                .collect::<Vec<_>>(),
+            MODEL_PRECEDENCE[..candidates.len()].to_vec()
+        );
+        let (model, source) = candidates
+            .into_iter()
+            .find_map(|(source, value)| pick(value).map(|value| (value, source)))
+            .map(|(value, source)| (Some(value), source.to_string()))
+            .unwrap_or_else(|| (None, "default".to_string()));
         Self {
             model,
             source,
+            precedence: MODEL_PRECEDENCE,
             ..Self::default()
         }
     }

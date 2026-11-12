@@ -9,7 +9,7 @@ pub struct RolePreset {
     pub skills: &'static [&'static str],
 }
 
-pub const PHOENIX_PRESET: RolePreset = RolePreset {
+pub(crate) const PHOENIX_PRESET: RolePreset = RolePreset {
     role: "general",
     display_name: "Phoenix AI Agent",
     default_soul: "You are Phoenix, an autonomous AI assistant and system supervisor.",
@@ -27,7 +27,7 @@ pub const PHOENIX_PRESET: RolePreset = RolePreset {
     ],
 };
 
-pub const CODER_PRESET: RolePreset = RolePreset {
+pub(crate) const CODER_PRESET: RolePreset = RolePreset {
     role: "coder",
     display_name: "Software Engineer",
     default_soul:
@@ -46,7 +46,7 @@ pub const CODER_PRESET: RolePreset = RolePreset {
     ],
 };
 
-pub const RESEARCHER_PRESET: RolePreset = RolePreset {
+pub(crate) const RESEARCHER_PRESET: RolePreset = RolePreset {
     role: "researcher",
     display_name: "Deep Researcher",
     default_soul: "You are a research agent gathering facts, exploring codebases, and synthesizing documentation.",
@@ -64,7 +64,7 @@ pub const RESEARCHER_PRESET: RolePreset = RolePreset {
     ],
 };
 
-pub const REVIEWER_PRESET: RolePreset = RolePreset {
+pub(crate) const REVIEWER_PRESET: RolePreset = RolePreset {
     role: "reviewer",
     display_name: "Code Reviewer",
     default_soul:

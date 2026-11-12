@@ -6,13 +6,8 @@ use std::sync::Arc;
 
 use super::repository::BotProfileRepository;
 use crate::domain::*;
-use crate::presets::get_role_preset;
-
-/// How long a bot may go without a heartbeat before the fleet calls it dead.
-///
-/// A worker that says hello every few seconds has gone quiet for a minute
-/// because something is wrong with it, not because it is busy.
-pub const HEARTBEAT_STALE_SECONDS: i64 = 60;
+use crate::domain::HEARTBEAT_STALE_SECONDS;
+use crate::presets::{get_role_preset, RolePreset};
 
 pub struct SurrealBotStore {
     core_repo: Arc<dyn phoenix_storage_surrealdb::BotRepository>,
@@ -54,7 +49,7 @@ impl SurrealBotStore {
     }
 
     pub fn to_domain_bot(row: phoenix_storage_surrealdb::BotRow) -> BotProfile {
-        let preset = get_role_preset(&row.role);
+        let preset: &RolePreset = get_role_preset(&row.role);
         let raw_caps: Vec<String> = serde_json::from_str(&row.capabilities).unwrap_or_default();
         let raw_tools: Vec<String> = serde_json::from_str(&row.toolsets).unwrap_or_default();
         let raw_skills: Vec<String> = serde_json::from_str(&row.skills).unwrap_or_default();

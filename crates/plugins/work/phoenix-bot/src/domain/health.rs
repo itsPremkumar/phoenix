@@ -3,6 +3,12 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// How long a bot may go without a heartbeat before the fleet calls it dead.
+///
+/// A worker that says hello every few seconds has gone quiet for a minute
+/// because something is wrong with it, not because it is busy.
+pub const HEARTBEAT_STALE_SECONDS: i64 = 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotHealthRow {
     pub bot_name: String,

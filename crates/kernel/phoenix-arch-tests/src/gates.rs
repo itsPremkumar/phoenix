@@ -2131,9 +2131,12 @@ impl std::fmt::Display for BotReachabilityViolation {
 }
 
 /// The public symbols the bot crate publishes.
+///
+/// A `pub(crate)` item is not published: it is the crate's own business, and
+/// nobody outside can name it.
 pub fn bot_public_symbols(repo_root: &Path) -> Vec<(String, String)> {
     let pattern = Regex::new(
-        r"(?m)^\s*pub(?:\([^)]*\))?\s+(?:async\s+)?(?:fn|struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)",
+        r"(?m)^\s*pub\s+(?:async\s+)?(?:fn|struct|enum|trait|const|static|type)\s+([A-Za-z_][A-Za-z0-9_]*)",
     )
     .expect("the public-symbol pattern compiles");
     let mut symbols = Vec::new();

@@ -2,9 +2,7 @@
 //! via [`TicketExecutor`], moves cards to Review/Done/Blocked, and feeds
 //! decisions back into [`phoenix_proactive::ProactiveEngine`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
 
 use async_trait::async_trait;
 use phoenix_kanban::{CardPatch, CardStatus, KanbanCard, KanbanService};
@@ -189,7 +187,7 @@ impl TicketWorker {
     }
 
     /// Apply a [`WorkerReport`] to the card and record proactive feedback.
-    pub async fn apply_report(
+    pub(crate) async fn apply_report(
         &self,
         card: &KanbanCard,
         report: WorkerReport,
@@ -323,24 +321,9 @@ impl TicketWorker {
         Ok(())
     }
 
-    /// Poll and work tickets continuously until `stopped` is set to `true`.
-    pub async fn run_until_stopped(&self, stopped: Arc<AtomicBool>) {
-        let poll = Duration::from_secs(self.config.poll_seconds.max(1));
-        while !stopped.load(Ordering::SeqCst) {
-            if let Err(error) = self.work_next().await {
-                tracing::warn!(
-                    bot = %self.config.bot_name,
-                    board = %self.config.board_id,
-                    %error,
-                    "ticket worker iteration failed"
-                );
-            }
-            if stopped.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::time::sleep(poll).await;
-        }
-    }
+    // The worker loop itself is driven by the host, which owns the shutdown
+    // signal and the poll interval. A second loop here would be a second
+    // answer to the same question, and the host's is the one that runs.
 
     fn extract_signal_kind(card: &KanbanCard) -> SignalKind {
         if let Some(evidence) = card.evidence.as_deref() {

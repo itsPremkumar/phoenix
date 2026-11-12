@@ -36,7 +36,7 @@ impl KanbanCardDispatcher {
         self
     }
 
-    pub fn map_priority(priority: f64) -> CardPriority {
+    fn map_priority(priority: f64) -> CardPriority {
         if priority >= 75.0 {
             CardPriority::Urgent
         } else if priority >= 55.0 {
@@ -48,7 +48,7 @@ impl KanbanCardDispatcher {
         }
     }
 
-    pub fn map_status(verdict: &str) -> CardStatus {
+    fn map_status(verdict: &str) -> CardStatus {
         match verdict {
             "ask" => CardStatus::Approval,
             "suggest" => CardStatus::Ready,

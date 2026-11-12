@@ -17,15 +17,28 @@ works. What changes is *which crate holds the truth*.
 | 0 | the bot profile is a concern the gates watch | **done** — G7 reports one owner |
 | 1 | one vocabulary | **done** — one `BotState`, one `BotPatch`, one `BotRepository` name, one kill switch, one roster; the focus modes and the bot directory moved into the bot crate |
 | 2 | the bot crate owns the bot | **done** — the lifecycle, the soul, the forge, the health, the performance, the inbox, the model configuration and the routines are the bot crate's; the host asks for them |
-| 3 | memory, skills, models, soul | **done** — the scope module owns the rules; the engines stay where they are and are joined, not copied |
+| 3 | memory, skills, models, soul | **done** — the scope module owns the rules; the engines stay where they are and are joined, not copied; a bot that declares a scope of its own gets its own memory partition |
 | 4 | truthful surfaces | **done** — the heartbeat is written, the health is measured, the performance is measured, the forge reports what it did |
 | 5 | reachability | **done** — `phoenix bots` exists; the plugin's own routes serve every advertised capability |
-| 6 | the gates | **done** — G13, G14, G15, G16 |
+| 6 | the gates | **done** — G13, G14, G15, G16, G17 |
 
 The gate says it: **the bot profile concern has one owner.** The table at
 `crates/kernel/phoenix-arch-tests/baselines/g15-bot-reachability.json` holds the
 nineteen public symbols in the bot crate that nothing reaches yet — each one is
 either used by a consumer or made private.
+
+### What the work found
+
+Two bugs that were hiding the bot, both pre-existing:
+
+* **A bot could be created and never found again.** The store was opened under
+  one owner label and the turn ran as another, and a scoped turn re-scopes every
+  repository to the request's owner. The bot was there; the turn could not see
+  it. The label is one constant now, and G17 says the local label may not be
+  written as a literal — twenty-six places wrote it as one.
+* **The heartbeat was never written.** `POST /api/bots/{id}/heartbeat` answered
+  `unavailable`, so nothing could ever say a bot was alive and the fleet's
+  liveness was a guess.
 
 ### What is still owed
 
@@ -35,9 +48,8 @@ either used by a consumer or made private.
   apply the bot's plan instead — the plan exists, the switch does not.
 * Nineteen public symbols in the bot crate reach nothing. They are the last of
   the crate's dead surface.
-* The bot's memory scope is computed and reported, but the agent does not yet
-  write to the bot's own partition. Two bots on one owner and one project still
-  share a partition.
+* A bot reads its own memory partition, not the owner's as well. The owner
+  stays readable to the *operator*; the bot does not read it.
 
 ---
 
@@ -736,6 +748,7 @@ least one consumer or in the crate's own router/tool surface. That is gate G15.
 | **G14** | a bot fact that is a constant where a measurement exists | **new** |
 | **G15** | an unreachable public symbol in the bot crate | **new** |
 | **G16** | a bot capability the plugin advertises but does not serve | **new** |
+| **G17** | the local owner label written as a literal | **new** |
 
 **G13** — the bot vocabulary has one owner. `phoenix-core` owns `BotState`,
 `BotProfile` and `BotSpecialization`; `phoenix-bot` owns the rest and

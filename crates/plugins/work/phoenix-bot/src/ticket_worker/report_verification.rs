@@ -9,9 +9,9 @@ use serde_json::{json, Value};
 
 use super::{WorkerOutcome, WorkerReport, WorkerTicket};
 
-pub const MAX_VERIFIED_SUMMARY_BYTES: usize = 16 * 1024;
-pub const MAX_VERIFIED_EVIDENCE_BYTES: usize = 64 * 1024;
-pub const MAX_VERIFICATION_CRITERIA: usize = 64;
+pub(crate) const MAX_VERIFIED_SUMMARY_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_VERIFIED_EVIDENCE_BYTES: usize = 64 * 1024;
+pub(crate) const MAX_VERIFICATION_CRITERIA: usize = 64;
 const VERIFICATION_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Produced by a trusted host verifier, never deserialized from model prose.
