@@ -32,6 +32,7 @@ pub fn create_bot_router(service: Arc<BotService>) -> Router {
         .route("/{id}/soul/revisions", get(get_soul_revisions))
         .route("/{id}/routines", get(get_routines))
         .route("/{id}/model-config", get(get_model_config))
+        .route("/{id}/state", get(get_state))
         .route("/{id}/capabilities", get(get_capabilities))
         .route("/{id}/performance", get(get_performance))
         .route("/{id}/inbox", get(get_inbox))

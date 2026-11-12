@@ -294,6 +294,33 @@ pub(crate) async fn get_model_config(
     }
 }
 
+pub(crate) async fn get_state(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+    // The bot's state: whether it is running, paused, or finished.
+    //
+    // It used to be called `mode`, which meant three different things in this
+    // tree - the bot's lifecycle state, the focus mode the bot selects, and
+    // the chat-agent switch. It is `state` now.
+    match state.service.get_bot(&id).await {
+        Ok(Some(bot)) => Json(json!({
+            "bot_id": bot.id,
+            "name": bot.name,
+            "state": bot.state,
+            "paused": bot.paused,
+            "paused_reason": bot.paused_reason,
+            "role": bot.role,
+            "department": bot.department,
+            "model": bot.model,
+            "max_concurrency": bot.max_concurrency,
+            "dispatchable": bot.dispatchable,
+            "alive": bot.alive,
+            "memory_scope": bot.memory_scope(),
+        }))
+        .into_response(),
+        Ok(None) => error_response(StatusCode::NOT_FOUND, "bot not found"),
+        Err(err) => not_found_or_error(StatusCode::INTERNAL_SERVER_ERROR, &err),
+    }
+}
+
 pub(crate) async fn get_capabilities(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
     match state.service.get_capabilities(&id).await {
         Ok(caps) => Json(json!(caps)).into_response(),

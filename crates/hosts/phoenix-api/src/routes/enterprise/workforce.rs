@@ -55,7 +55,8 @@ pub fn router() -> Router<AppState> {
             "/api/bots/{bot_id}/routines/{routine_name}",
             delete(delete_bot_routine),
         )
-        .route("/api/bots/{bot_id}/mode", get(bot_mode))
+        .route("/api/bots/{bot_id}/mode", get(bot_state))
+        .route("/api/bots/{bot_id}/state", get(bot_state))
         .route("/api/bots/{bot_id}/performance", get(bot_performance))
         .route("/api/bots/{bot_id}/groups", get(bot_groups))
         .route("/api/bots/{bot_id}/companies", get(bot_companies))
@@ -880,19 +881,18 @@ async fn delete_bot_routine(
     }
 }
 
-async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+/// The bot's state: whether it is running, paused, or finished.
+///
+/// The route used to be called `mode`, which meant three different things in
+/// this tree - the bot's lifecycle state, the focus mode the bot selects, and
+/// the chat-agent switch. It is `state` now, and the old path still answers.
+async fn bot_state(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
     Json(json!({
         "bot_id": bot.id,
         "state": bot.state,
-        // Pausing is a flag on the profile, not a lifecycle transition: a paused bot is still
-        // `active` and can be resumed.
-        "paused": bot.paused_at.is_some(),
-        "paused_reason": bot.paused_reason,
-        // Pausing is a flag on the profile, not a lifecycle transition: a paused bot is still
-        // `active` and can be resumed.
         "paused": bot.paused_at.is_some(),
         "paused_reason": bot.paused_reason,
         "role": bot.role,
@@ -902,7 +902,6 @@ async fn bot_mode(State(state): State<AppState>, Path(bot_id): Path<String>) -> 
     }))
     .into_response()
 }
-
 async fn bot_performance(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
     // The performance is measured, not asserted. It used to report a perfect
     // score for a bot that had never run, while the query that totals a bot's
