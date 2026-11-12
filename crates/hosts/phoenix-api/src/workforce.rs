@@ -2096,6 +2096,7 @@ async fn create_alpha_swarm(
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         });
     }
     let dependencies = task_specs
@@ -3531,6 +3532,7 @@ async fn review_swarm_plan(
                         tokens_out: 0,
                         cost_micros: 0,
                         owner_agent: None,
+                        ..Default::default()
                     },
                 )
             })

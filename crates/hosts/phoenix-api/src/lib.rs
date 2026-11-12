@@ -5283,6 +5283,7 @@ async fn apply_goal_plan(
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         });
     }
     let mut edges = Vec::with_capacity(input.tasks.len());
@@ -5521,6 +5522,7 @@ async fn create_goal_task(
         tokens_out: 0,
         cost_micros: 0,
         owner_agent: None,
+        ..Default::default()
     };
     let insert_result = if let Some(repository) = &task_repository {
         repository.insert_task(&task).await

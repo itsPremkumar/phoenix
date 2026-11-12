@@ -167,6 +167,7 @@ async fn add(store: &Store, args: KanbanAddArgs) -> Result<()> {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         })
         .await?;
     if let Some(owner) = args

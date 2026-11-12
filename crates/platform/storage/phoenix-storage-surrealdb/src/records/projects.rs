@@ -14,6 +14,15 @@ pub struct ProjectRow {
     pub created_at: String,
     pub updated_at: Option<String>,
     pub archived_at: Option<String>,
+    /// The company the project belongs to, when a company owns it.
+    #[serde(default)]
+    pub company_id: Option<String>,
+    /// The folder the project's work lives in on this machine.
+    #[serde(default)]
+    pub folder: Option<String>,
+    /// The board's presentation settings, as JSON.
+    #[serde(default)]
+    pub presentation: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, serde :: Deserialize)]

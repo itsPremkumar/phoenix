@@ -12424,6 +12424,9 @@ impl crate::ProjectRepository for Store {
     async fn create_project(&self, project: &crate::ProjectRow) -> phoenix_core::Result<()> {
         self.repositories.projects.create_project(project).await
     }
+    async fn upsert_project(&self, project: &crate::ProjectRow) -> phoenix_core::Result<()> {
+        self.repositories.projects.upsert_project(project).await
+    }
     async fn get_project(&self, id: &str) -> phoenix_core::Result<Option<crate::ProjectRow>> {
         self.repositories.projects.get_project(id).await
     }
@@ -12455,6 +12458,9 @@ impl crate::ProjectRepository for Store {
             .projects
             .set_project_archived(id, archived)
             .await
+    }
+    async fn remove_project(&self, id: &str) -> phoenix_core::Result<bool> {
+        self.repositories.projects.remove_project(id).await
     }
     async fn list_domain_rows(
         &self,

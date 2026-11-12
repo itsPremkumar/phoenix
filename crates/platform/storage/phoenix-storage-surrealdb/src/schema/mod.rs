@@ -286,6 +286,9 @@ pub const SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE phoenix_project TYPE string;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE phoenix_project TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS archived_at ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS company_id ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS folder ON TABLE phoenix_project TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS presentation ON TABLE phoenix_project TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS phoenix_project_owner_name ON TABLE phoenix_project COLUMNS owner_id, name UNIQUE;
     DEFINE INDEX IF NOT EXISTS phoenix_project_owner_created ON TABLE phoenix_project COLUMNS owner_id, created_at;
     "#,

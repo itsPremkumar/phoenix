@@ -135,7 +135,7 @@ pub struct ApprovalRow {
     pub note: Option<String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TaskRow {
     pub id: String,
     pub goal_id: String,

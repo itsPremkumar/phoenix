@@ -22,6 +22,9 @@ struct ProjectRecord {
     created_at: String,
     updated_at: Option<String>,
     archived_at: Option<String>,
+    company_id: Option<String>,
+    folder: Option<String>,
+    presentation: Option<String>,
 }
 
 impl ProjectRecord {
@@ -38,6 +41,9 @@ impl ProjectRecord {
             created_at: row.created_at.clone(),
             updated_at: row.updated_at.clone(),
             archived_at: row.archived_at.clone(),
+            company_id: row.company_id.clone(),
+            folder: row.folder.clone(),
+            presentation: row.presentation.clone(),
         }
     }
 
@@ -53,6 +59,9 @@ impl ProjectRecord {
             created_at: self.created_at,
             updated_at: self.updated_at,
             archived_at: self.archived_at,
+            company_id: self.company_id,
+            folder: self.folder,
+            presentation: self.presentation,
         }
     }
 }
@@ -150,6 +159,18 @@ impl ProjectRepository for SurrealProjectRepository {
         Ok(self.get_record(id).await?.map(ProjectRecord::into_row))
     }
 
+    async fn upsert_project(&self, project: &ProjectRow) -> Result<()> {
+        let record = ProjectRecord::from_row(project, &self.owner_id);
+        let _: Option<ProjectRecord> = self
+            .engine
+            .db()
+            .upsert(record.id.clone())
+            .content(record)
+            .await
+            .map_err(Self::storage)?;
+        Ok(())
+    }
+
     async fn get_project_by_name(&self, name: &str) -> Result<Option<ProjectRow>> {
         let rows = self
             .engine
@@ -229,6 +250,50 @@ impl ProjectRepository for SurrealProjectRepository {
         Ok(true)
     }
 
+    async fn remove_project(&self, id: &str) -> Result<bool> {
+        let rows: Vec<ProjectRecord> = self
+            .engine
+            .query_with(
+                "DELETE FROM phoenix_project WHERE record_id = $id AND owner_id = $owner RETURN BEFORE;",
+                vec![("id", value(id)), ("owner", value(self.owner_id.clone()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
+            return Ok(false);
+        }
+        for table in [
+            "phoenix_project_decision",
+            "phoenix_project_lock",
+            "phoenix_project_lock_request",
+            "phoenix_project_handoff",
+            "phoenix_project_conflict",
+            "phoenix_project_checkpoint",
+            "phoenix_project_claim",
+            "phoenix_project_evidence",
+            "phoenix_project_approval",
+            "phoenix_project_crew",
+            "phoenix_project_presence",
+            "phoenix_project_event",
+            "phoenix_project_goal",
+            "phoenix_project_trajectory",
+        ] {
+            let query = format!(
+                "DELETE FROM {table} WHERE owner_id = $owner AND project_id = $project;"
+            );
+            let _ = self
+                .engine
+                .query_with::<ProjectDomainRecord>(
+                    &query,
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("project", value(id)),
+                    ],
+                )
+                .await;
+        }
+        Ok(true)
+    }
     async fn list_domain_rows(
         &self,
         kind: &str,

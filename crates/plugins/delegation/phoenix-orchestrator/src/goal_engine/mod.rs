@@ -438,6 +438,7 @@ impl GoalEngine {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             });
         }
         let dependencies = plan
@@ -801,6 +802,7 @@ impl GoalEngine {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             };
             self.tasks.insert_task(&repair).await?;
             // Everything that waited on the dead task now waits on the repair.

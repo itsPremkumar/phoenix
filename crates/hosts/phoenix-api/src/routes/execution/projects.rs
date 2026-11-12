@@ -247,6 +247,12 @@ pub struct CreateProject {
     pub presentation: Option<Value>,
     #[serde(default)]
     pub agents: Vec<Value>,
+    /// The company the project belongs to, when a company owns it.
+    #[serde(default)]
+    pub company_id: Option<String>,
+    /// The folder the project's work lives in on this machine.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 /// Body of `POST /api/projects/{id}/decisions`.
@@ -347,6 +353,9 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
                     created_at: chrono::Utc::now().to_rfc3339(),
                     updated_at: None,
                     archived_at: None,
+                    company_id: None,
+                    folder: None,
+                    presentation: None,
                 };
                 let p2 = ProjectRow {
                     id: "proj-kanban-sync".into(),
@@ -359,6 +368,9 @@ async fn list_projects(State(state): State<AppState>, principal: Principal) -> R
                     created_at: chrono::Utc::now().to_rfc3339(),
                     updated_at: None,
                     archived_at: None,
+                    company_id: None,
+                    folder: None,
+                    presentation: None,
                 };
                 let _ = repo.create_project(&p1).await;
                 let _ = repo.create_project(&p2).await;
@@ -421,6 +433,12 @@ async fn create_project(
         created_at: chrono::Utc::now().to_rfc3339(),
         updated_at: None,
         archived_at: None,
+        company_id: body.company_id.clone(),
+        folder: body.folder.clone(),
+        presentation: body
+            .presentation
+            .as_ref()
+            .map(|value| value.to_string()),
     };
     if let Err(error) = project_repository(&state, &principal)
         .create_project(&project)

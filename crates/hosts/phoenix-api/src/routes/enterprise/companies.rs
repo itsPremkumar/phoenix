@@ -2543,6 +2543,7 @@ async fn create_work_item(
         tokens_out: 0,
         cost_micros: 0,
         owner_agent: assignee.clone(),
+        ..Default::default()
     };
     if let Err(error) = tasks.scoped_to(&owner).insert_task(&task).await {
         return respond(fail(

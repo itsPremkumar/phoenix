@@ -2227,6 +2227,7 @@ async fn swarm_supervisor_tick(
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             };
             if let Err(error) = tasks.insert_task(&repair).await {
                 tracing::warn!(swarm_id = %swarm.id, %error, "auto-replan repair task could not be inserted");
@@ -3066,6 +3067,7 @@ async fn swarm_expand_inner(
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             },
             dependencies: dependency_keys,
         });

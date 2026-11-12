@@ -178,6 +178,7 @@ mod tests {
                 tokens_out: 0,
                 cost_micros: 0,
                 owner_agent: None,
+                ..Default::default()
             })
             .await
             .unwrap();
