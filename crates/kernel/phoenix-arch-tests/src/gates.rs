@@ -981,6 +981,7 @@ pub const CONCERNS: &[Concern] = &[
             "ProfileProposal",
             "RollbackRequest",
             "BotBehaviorMode",
+            "BotFocusMode",
             "BotDirectory",
         ],
     },

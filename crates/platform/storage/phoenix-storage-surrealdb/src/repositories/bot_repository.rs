@@ -676,6 +676,55 @@ impl BotRepository for SurrealBotRepository {
         Ok(Self::row(updated))
     }
 
+    async fn heartbeat_bot(
+        &self,
+        id: &str,
+        task_id: Option<&str>,
+        details: Option<&str>,
+    ) -> Result<BotRow> {
+        // A bot that says hello is alive. This is how the fleet learns that,
+        // and it is the only way: without a heartbeat the fleet can only guess
+        // from the row's age, which is what made a paused bot look healthy and
+        // a dead bot look fine.
+        let current = self
+            .get_record(id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
+        Self::validate_text(task_id, "task_id", 128)?;
+        Self::validate_text(details, "details", 8 * 1024)?;
+        // The heartbeat's task is a link to the task the bot is working on, so
+        // a task that is deleted takes the link with it.
+        let task = task_id
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(|value| RecordId::new("task", value));
+        let updated: Vec<BotRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "UPDATE $id SET heartbeat_at = time::now(), heartbeat_task_id = $task, \
+                 heartbeat_details = $details, updated_at = time::now() \
+                 WHERE owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("task", value(task)),
+                    ("details", value(details.map(str::to_string))),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        let updated = updated.into_iter().next().ok_or_else(|| PhoenixError::NotFound {
+            entity: "bot",
+            id: id.to_string(),
+        })?;
+        debug_assert_eq!(current.name, updated.name);
+        Ok(Self::row(updated))
+    }
+
     async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow> {
         Self::validate_text(Some(reason), "reason", 8 * 1024)?;
         Self::validate_text(Some(actor), "actor", 128)?;

@@ -37,6 +37,16 @@ pub trait BotRepository: Send + Sync {
         limit: usize,
     ) -> Result<Vec<BotRow>>;
     async fn patch_bot(&self, id: &str, patch: BotPatch, actor: &str) -> Result<BotRow>;
+    /// Record that a bot reported in, and what it is working on.
+    ///
+    /// This is how the fleet learns that a bot is alive. Without it the fleet
+    /// can only guess from the row's age.
+    async fn heartbeat_bot(
+        &self,
+        id: &str,
+        task_id: Option<&str>,
+        details: Option<&str>,
+    ) -> Result<BotRow>;
     async fn pause_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow>;

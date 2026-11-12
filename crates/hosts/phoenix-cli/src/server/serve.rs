@@ -199,7 +199,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
                 );
             });
         });
-    let bot_repo = Arc::new(phoenix_bot::SurrealBotStore::new(repos.bots()));
+    let bot_repo = Arc::new(
+        phoenix_bot::SurrealBotStore::new(repos.bots())
+            .with_config(repos.bot_config())
+            .with_messages(repos.agent_messages()),
+    );
     let bot_service = Arc::new(phoenix_bot::BotService::new(bot_repo));
     let msg_repo_for_mentions = messages_repo.clone();
     let bot_service_for_mentions = bot_service.clone();
@@ -2429,6 +2433,20 @@ impl EngineRepos {
     fn bots(&self) -> Arc<dyn phoenix_storage_surrealdb::BotRepository> {
         match self {
             Self::Surreal(repos) => repos.bots.clone(),
+        }
+    }
+
+    /// The operator's model configuration and routines for the bots.
+    fn bot_config(&self) -> Arc<dyn phoenix_storage_surrealdb::BotConfigRepository> {
+        match self {
+            Self::Surreal(repos) => repos.bot_config.clone(),
+        }
+    }
+
+    /// The agent-to-agent messages, which are a bot's inbox.
+    fn agent_messages(&self) -> Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository> {
+        match self {
+            Self::Surreal(repos) => repos.agent_messages.clone(),
         }
     }
 

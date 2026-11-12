@@ -7144,7 +7144,10 @@ impl Store {
         task_id: Option<&str>,
         details: Option<&str>,
     ) -> phoenix_core::Result<crate::workforce::BotRow> {
-        unavailable("heartbeat_bot")
+        self.repositories
+            .bots
+            .heartbeat_bot(id, task_id, details)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn bot_events(
@@ -8291,6 +8294,17 @@ impl crate::BotRepository for Store {
         actor: &str,
     ) -> phoenix_core::Result<crate::BotRow> {
         self.repositories.bots.patch_bot(id, patch, actor).await
+    }
+    async fn heartbeat_bot(
+        &self,
+        id: &str,
+        task_id: Option<&str>,
+        details: Option<&str>,
+    ) -> phoenix_core::Result<crate::BotRow> {
+        self.repositories
+            .bots
+            .heartbeat_bot(id, task_id, details)
+            .await
     }
     async fn pause_bot(
         &self,

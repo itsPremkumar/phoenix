@@ -490,10 +490,10 @@ mod tests {
             tool: tool.into(),
         });
         let models = ModelRouter::new(vec![provider.clone()], registry, None, None);
-        let modes = Arc::new(crate::BotBehaviorModeRegistry::new());
+        let modes = Arc::new(crate::BotFocusModeRegistry::new());
         modes
             .register(Arc::new(
-                crate::StaticBotBehaviorMode::new(
+                crate::StaticBotFocusMode::new(
                     "advanced",
                     "Preserve constraints, gather evidence, and report honestly.",
                 )

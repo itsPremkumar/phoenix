@@ -1177,7 +1177,7 @@ name = "phoenix-bot"
 path = "crates/plugins/work/phoenix-bot"
 role = "engine"
 status = "live"
-concern = "phoenix-bot"
+concern = "bot profile"
 owner = "phoenix-bot"
 
 

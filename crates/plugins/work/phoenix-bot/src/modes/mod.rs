@@ -315,7 +315,19 @@ mod tests {
             registry.instruction("planning").as_deref(),
             Some("Use the operator-configured planning focus.")
         );
-        assert!(host.statuses()[0].granted_permissions.is_empty());
+        // The mode plugin must be granted nothing. The status is looked up by
+        // id rather than by position: the host mounts plugins in id order, and
+        // a registry plugin may sit either side of this one.
+        let mode_status = host
+            .statuses()
+            .into_iter()
+            .find(|status| status.id == plugin_id)
+            .expect("the mode plugin is mounted");
+        assert!(
+            mode_status.granted_permissions.is_empty(),
+            "a focus mode must not ask for a policy grant, but it was granted {:?}",
+            mode_status.granted_permissions
+        );
         host.shutdown().await.unwrap();
         assert!(registry.instruction("planning").is_none());
     }

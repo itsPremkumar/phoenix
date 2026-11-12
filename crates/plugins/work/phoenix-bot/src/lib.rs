@@ -159,10 +159,17 @@ impl PhoenixPlugin for PhoenixBotPlugin {
     }
 
     async fn activate(&self, context: PluginContext) -> Result<(), String> {
-        let _ = context.register_service(Self::SERVICE, self.service.clone());
-        let _ = context.register_tool(Arc::new(BotFleetTool {
-            service: self.service.clone(),
-        }));
+        // Every registration is checked. A failed tool registration used to be
+        // discarded, which left the plugin healthy with a missing tool and
+        // nothing to say so.
+        context
+            .register_service(Self::SERVICE, self.service.clone())
+            .map_err(|error| error.to_string())?;
+        context
+            .register_tool(Arc::new(BotFleetTool {
+                service: self.service.clone(),
+            }))
+            .map_err(|error| error.to_string())?;
         // The bot fleet's HTTP surface is plugin-owned and required; a host that cannot mount
         // it fails this activation instead of hiding the surface.
         context
@@ -181,6 +188,16 @@ impl PhoenixPlugin for PhoenixBotPlugin {
     }
 
     async fn health_check(&self) -> Result<(), String> {
-        Ok(())
+        // The health check looks at the fleet. A plugin that always answers
+        // "yes" tells the operator nothing.
+        match self.service.get_health_overview().await {
+            Ok(overview) => {
+                if overview.kill_switch {
+                    return Err("the bot fleet kill switch is engaged".into());
+                }
+                Ok(())
+            }
+            Err(error) => Err(format!("the bot fleet cannot be read: {error}")),
+        }
     }
 }
