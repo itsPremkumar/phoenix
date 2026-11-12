@@ -10,6 +10,35 @@ This plan finishes the bot and gives it one owner. It deletes no feature: every
 name that exists today still exists, and every capability that exists today still
 works. What changes is *which crate holds the truth*.
 
+## Where this stands
+
+| Part | What | Status |
+| --- | --- | --- |
+| 0 | the bot profile is a concern the gates watch | **done** — G7 reports one owner |
+| 1 | one vocabulary | **done** — one `BotState`, one `BotPatch`, one `BotRepository` name, one kill switch, one roster; the focus modes and the bot directory moved into the bot crate |
+| 2 | the bot crate owns the bot | **done** — the lifecycle, the soul, the forge, the health, the performance, the inbox, the model configuration and the routines are the bot crate's; the host asks for them |
+| 3 | memory, skills, models, soul | **done** — the scope module owns the rules; the engines stay where they are and are joined, not copied |
+| 4 | truthful surfaces | **done** — the heartbeat is written, the health is measured, the performance is measured, the forge reports what it did |
+| 5 | reachability | **done** — `phoenix bots` exists; the plugin's own routes serve every advertised capability |
+| 6 | the gates | **done** — G13, G14, G15, G16 |
+
+The gate says it: **the bot profile concern has one owner.** The table at
+`crates/kernel/phoenix-arch-tests/baselines/g15-bot-reachability.json` holds the
+nineteen public symbols in the bot crate that nothing reaches yet — each one is
+either used by a consumer or made private.
+
+### What is still owed
+
+* The host's remaining bot routes read the rows directly instead of asking the
+  bot service. The *logic* moved; the reads did not all follow.
+* The agent's `specialize_for_bot` still reads bot metadata itself. It should
+  apply the bot's plan instead — the plan exists, the switch does not.
+* Nineteen public symbols in the bot crate reach nothing. They are the last of
+  the crate's dead surface.
+* The bot's memory scope is computed and reported, but the agent does not yet
+  write to the bot's own partition. Two bots on one owner and one project still
+  share a partition.
+
 ---
 
 ## What the survey says, measured
