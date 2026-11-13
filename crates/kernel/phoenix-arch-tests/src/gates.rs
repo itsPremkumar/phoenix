@@ -2398,6 +2398,238 @@ pub fn owner_label_findings(repo_root: &Path) -> Vec<OwnerLabelViolation> {
     found
 }
 
+/// The schema that defines the datastore's tables.
+///
+/// The storage provider owns the schema; the gate reads it rather than
+/// trusting a hand-written list, because a second store would be a table
+/// nobody declared.
+pub const SCHEMA_MANIFEST: &str =
+    "crates/platform/storage/phoenix-storage-surrealdb/src/schema/mod.rs";
+
+/// A concern's store, and the fields that only that store can have.
+///
+/// The marker is what makes the gate objective: a table that declares all of
+/// a concern's marker fields holds that concern's data. The canonical table
+/// is where the concern belongs; any other holder is a second store.
+pub const CONCERN_STORES: &[(&str, &str, &[&str])] = &[
+    // A card is a task row pinned to a board scope.
+    ("kanban board", "task", &["board_id"]),
+    // A project is a phoenix_project row with a company and a folder.
+    (
+        "project directory",
+        "phoenix_project",
+        &["company_id", "folder"],
+    ),
+    // A message is an agent_message row addressed to a room or a person.
+    (
+        "message thread",
+        "agent_message",
+        &["group_id", "to_bot"],
+    ),
+];
+
+/// A concern's state names, as one vocabulary.
+///
+/// Two enums that both carry every state of a concern are two vocabularies
+/// for the same thing. `CardStatus` is the column view of `TaskState`, so it
+/// does not carry the terminal and queue states of the state machine and is
+/// not a second vocabulary.
+pub const CONCERN_VOCABULARIES: &[(&str, &[&str])] = &[
+    // The board's columns.
+    ("kanban board", &["backlog", "inprogress", "review", "done"]),
+    // A bot's lifecycle.
+    ("bot profile", &["active", "sleeping", "archived"]),
+];
+
+/// One declared field of one table in the schema.
+fn schema_field(line: &str) -> Option<(String, String)> {
+    let rest = line.trim().strip_prefix("DEFINE FIELD IF NOT EXISTS ")?;
+    let (field, rest) = rest.split_once(" ON TABLE ")?;
+    let (table, _) = rest.split_once(' ')?;
+    Some((table.to_string(), field.to_string()))
+}
+
+/// The tables the schema declares, and the fields each of them declares.
+pub fn schema_tables(path: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    let mut tables: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let Ok(contents) = std::fs::read_to_string(path) else {
+        return tables;
+    };
+    for line in contents.lines() {
+        if let Some((table, field)) = schema_field(line) {
+            tables.entry(table).or_default().insert(field);
+        }
+    }
+    tables
+}
+
+/// Normalize a state name so `InProgress`, `in_progress` and `in-progress`
+/// compare equal.
+fn state_key(raw: &str) -> String {
+    raw.chars()
+        .filter(|character| character.is_ascii_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Remove `#[...]` attributes from an enum variant, so `#[default] Active`
+/// yields `Active` rather than a name that never matches a state.
+fn strip_attributes(part: &str) -> String {
+    let mut cleaned = String::new();
+    let mut rest = part;
+    while let Some(found) = rest.find("#[") {
+        cleaned.push_str(&rest[..found]);
+        rest = &rest[found + 2..];
+        let Some(close) = rest.find(']') else {
+            break;
+        };
+        rest = &rest[close + 1..];
+    }
+    cleaned.push_str(rest);
+    cleaned
+}
+
+/// The variants declared inside one enum body.
+fn enum_variants(body: &str) -> BTreeSet<String> {
+    let mut variants = BTreeSet::new();
+    for part in body.split(',') {
+        let cleaned = strip_attributes(part);
+        let name = cleaned
+            .trim()
+            .split([' ', '{', '(', ':'])
+            .next()
+            .unwrap_or_default();
+        if !name.is_empty() && name.chars().all(|character| character.is_alphanumeric()) {
+            variants.insert(state_key(name));
+        }
+    }
+    variants
+}
+
+/// The enums in the tree, and the state names each of them declares.
+pub fn enum_vocabulary(root: &Path) -> BTreeMap<String, BTreeSet<String>> {
+    let mut enums: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for member in tree_crates(root) {
+        let member_root = root.join(&member.member_path);
+        for entry in walkdir::WalkDir::new(&member_root)
+            .into_iter()
+            .filter_map(Result::ok)
+        {
+            let path = entry.path();
+            if path.extension().and_then(|value| value.to_str()) != Some("rs") {
+                continue;
+            }
+            let contents = match std::fs::read_to_string(path) {
+                Ok(contents) => contents,
+                Err(_) => continue,
+            };
+            let mut cursor = 0;
+            while let Some(found) = contents[cursor..].find("enum ") {
+                let start = cursor + found;
+                let Some(open) = contents[start..].find('{') else {
+                    break;
+                };
+                let open = start + open;
+                let Some(close) = contents[open..].find('}') else {
+                    break;
+                };
+                let name = contents[start + 5..open]
+                    .trim()
+                    .split([' ', ':', '<', '('])
+                    .next()
+                    .unwrap_or_default()
+                    .to_string();
+                if !name.is_empty() {
+                    enums.insert(name, enum_variants(&contents[open + 1..open + close]));
+                }
+                cursor = open + close + 1;
+                if cursor >= contents.len() {
+                    break;
+                }
+            }
+        }
+    }
+    enums
+}
+
+/// The G18 findings: a table other than the concern's own that holds the
+/// concern's data.
+pub fn concern_store_findings(repo_root: &Path) -> Vec<String> {
+    let tables = schema_tables(&repo_root.join(SCHEMA_MANIFEST));
+    let mut found = Vec::new();
+    for (concern, canonical, markers) in CONCERN_STORES {
+        for (table, fields) in &tables {
+            if table == canonical {
+                continue;
+            }
+            if markers.iter().all(|marker| fields.contains(*marker)) {
+                found.push(format!(
+                    "the concern `{concern}` is also stored in the table `{table}`"
+                ));
+            }
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The G19 findings: a concern whose states are declared by more than one enum.
+pub fn concern_vocabulary_findings(repo_root: &Path) -> Vec<String> {
+    let enums = enum_vocabulary(repo_root);
+    let mut found = Vec::new();
+    for (concern, markers) in CONCERN_VOCABULARIES {
+        let holders = enums
+            .iter()
+            .filter(|(_, variants)| markers.iter().all(|marker| variants.contains(*marker)))
+            .map(|(name, _)| name.clone())
+            .collect::<Vec<_>>();
+        if holders.len() > 1 {
+            found.push(format!(
+                "the concern `{concern}` has {} state vocabularies: {}",
+                holders.len(),
+                holders.join(", ")
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// The recorded G18 baseline: the second stores the tree still has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoreBaseline {
+    #[serde(default)]
+    pub findings: Vec<String>,
+}
+
+/// The recorded G19 baseline: the second vocabularies the tree still has.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VocabularyOfStoresBaseline {
+    #[serde(default)]
+    pub findings: Vec<String>,
+}
+
+/// The G18 violations the baseline does not record.
+pub fn concern_store_new_findings(baseline: &StoreBaseline, current: &[String]) -> Vec<String> {
+    current
+        .iter()
+        .filter(|finding| !baseline.findings.contains(finding))
+        .cloned()
+        .collect()
+}
+
+/// The G19 violations the baseline does not record.
+pub fn concern_vocabulary_new_findings(
+    baseline: &VocabularyOfStoresBaseline,
+    current: &[String],
+) -> Vec<String> {
+    current
+        .iter()
+        .filter(|finding| !baseline.findings.contains(finding))
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2533,6 +2765,42 @@ aliased = { package = \"phoenix-core\", workspace = true }
             "src/lib.rs",
             DependencySection::Build
         ));
+    }
+
+    // -- G18 / G19 --------------------------------------------------------
+
+    #[test]
+    fn the_marker_fields_name_exactly_one_table_per_concern() {
+        let tables = schema_tables(&crate::repo_root().join(SCHEMA_MANIFEST));
+        // The markers are the fields a concern's store cannot do without.
+        for (concern, canonical, markers) in CONCERN_STORES {
+            let holders = tables
+                .iter()
+                .filter(|(_, fields)| markers.iter().all(|marker| fields.contains(*marker)))
+                .map(|(table, _)| table.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                holders.len() == 1 && holders[0] == *canonical,
+                "the concern `{concern}` lives in {holders:?}, expected only `{canonical}`"
+            );
+        }
+    }
+
+    #[test]
+    fn the_state_names_name_exactly_one_enum_per_concern() {
+        let enums = enum_vocabulary(&crate::repo_root());
+        for (concern, markers) in CONCERN_VOCABULARIES {
+            let matches = enums
+                .iter()
+                .filter(|(_, variants)| markers.iter().all(|marker| variants.contains(*marker)))
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>();
+            assert!(
+                matches.len() == 1,
+                "the concern `{concern}` has {} vocabularies: {matches:?}",
+                matches.len()
+            );
+        }
     }
 
     // -- G2 -----------------------------------------------------------------

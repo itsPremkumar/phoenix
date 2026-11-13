@@ -9,6 +9,22 @@ concerns, so the duplication is visible and cannot grow while the work proceeds.
 
 ---
 
+## Status
+
+| Concern | Store | State |
+| --- | --- | --- |
+| kanban board | the `task` table (`board_id` is a scope: `default`, `project:{id}`, `company:{id}`) | **done** — the blob migrates once; `CardStatus` is the column view, `TaskState` is the state machine |
+| projects | the `phoenix_project` table via `ProjectRepository`; crew/decisions/events/locks are domain rows | **done** — the blob migrates once; a project carries `company_id` and `folder` |
+| messages | the `agent_message` table; a room is a `phoenix_group` row and its transcript is addressed by `group_id` | **done** — the group graph's documents and the plugin's blobs migrate once; `phoenix-groupchat` registers its own tool |
+| bots | every bot's toolsets include `kanban`, `projects`, `messages`, `collaboration` | **done** — the three plugins' tool categories match |
+| the company workspace | still keeps its own in-memory `state.boards`, `state.rooms` and `state.projects`, persisted in `company.workspace:{id}` snapshots | **next** — it must become a view over the three tables above |
+| the parity board | `/api/company/kanban/*` reads real `task` rows already | **next** — fold its column vocabulary into `CardStatus` |
+
+The workspace is the last owner of a second copy of each concern. Until it
+reads the tables, the collapse is not complete.
+
+---
+
 ## What the survey says, measured
 
 ### Kanban — four card stores, three status vocabularies

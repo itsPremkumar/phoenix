@@ -202,6 +202,35 @@ fn update_baselines(
         reachability_baseline.names.len()
     );
 
+    // The second stores the tree still has. Each collapse lowers this.
+    let stores = gates::concern_store_findings(&root);
+    let store_baseline = gates::StoreBaseline {
+        findings: stores.clone(),
+    };
+    if !write_baseline(&baselines.join("g18-concern-stores.json"), &store_baseline) {
+        return ExitCode::from(2);
+    }
+    println!(
+        "  G18: {} second store(s) for a concern",
+        store_baseline.findings.len()
+    );
+
+    // The second vocabularies the tree still has. Each collapse lowers this.
+    let vocabularies = gates::concern_vocabulary_findings(&root);
+    let vocabulary_baseline = gates::VocabularyOfStoresBaseline {
+        findings: vocabularies.clone(),
+    };
+    if !write_baseline(
+        &baselines.join("g19-concern-vocabularies.json"),
+        &vocabulary_baseline,
+    ) {
+        return ExitCode::from(2);
+    }
+    println!(
+        "  G19: {} second state vocabulary(ies) for a concern",
+        vocabulary_baseline.findings.len()
+    );
+
     // The crate index is generated from the manifest, so it cannot go stale the
     // way a hand-written index does.
     let owners = root.join("crates").join("OWNERS.toml");
@@ -429,6 +458,37 @@ fn check_baselines(
     };
     for finding in gates::bot_reachability_new_findings(&reachability_baseline, &reachability) {
         violations.push(finding.to_string());
+    }
+
+    // One store per concern. The schema's own fields say where a concern's data
+    // lives; a second table with the same marker fields is a second store.
+    let stores = gates::concern_store_findings(&root);
+    let Ok(store_baseline) = load_baseline::<gates::StoreBaseline>(
+        &baselines.join("g18-concern-stores.json"),
+        "G18",
+    ) else {
+        return ExitCode::from(2);
+    };
+    // One vocabulary per concern. Two enums that both carry a concern's whole
+    // state set are two vocabularies for one thing.
+    let vocabularies = gates::concern_vocabulary_findings(&root);
+    let Ok(vocabulary_baseline) = load_baseline::<gates::VocabularyOfStoresBaseline>(
+        &baselines.join("g19-concern-vocabularies.json"),
+        "G19",
+    ) else {
+        return ExitCode::from(2);
+    };
+    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_store_new_findings(&store_baseline, &stores) {
+        violations.push(finding);
+    }
+    for finding in gates::concern_vocabulary_new_findings(&vocabulary_baseline, &vocabularies) {
+        violations.push(finding);
     }
 
     if violations.is_empty() {
