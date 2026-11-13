@@ -37,7 +37,7 @@ import { fileURLToPath } from "node:url";
 const frontendRoot = path.resolve(fileURLToPath(new URL("../../src/..", import.meta.url)));
 const read = (rel) => readFileSync(path.join(frontendRoot, rel), "utf8");
 
-const css = read("src/app/globals.css");
+const css = read("src/styles/globals.css");
 const threadSidebar = read("src/components/ThreadSidebar.tsx");
 const topBar = read("src/components/chat-shell/WorkspaceTopBar.tsx");
 const composer = read("src/components/Composer.tsx");

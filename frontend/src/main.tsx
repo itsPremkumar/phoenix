@@ -7,7 +7,7 @@ import App from "./App";
 import ErrorBoundary from "./components/ErrorBoundary";
 import { BrowserSessionGate } from "./components/BrowserSessionGate";
 import { phoenixFetch } from "./lib/phoenix/client";
-import "./app/globals.css";
+import "./styles/globals.css";
 import "./components/lion-pet/lion-pet.css";
 
 // Expose the client-side relay so api-client can apply contract transforms

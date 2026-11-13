@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 
-const CSS = readFileSync(new URL("../../src/app/globals.css", import.meta.url), "utf8");
+const CSS = readFileSync(new URL("../../src/styles/globals.css", import.meta.url), "utf8");
 
 /** The declarations of the first rule matching `selector`, before `.dark` re-declarations. */
 function rule(selector) {

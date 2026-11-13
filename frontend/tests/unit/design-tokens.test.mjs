@@ -15,7 +15,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const raw = readFileSync(
-  fileURLToPath(new URL("../../src/app/globals.css", import.meta.url)),
+  fileURLToPath(new URL("../../src/styles/globals.css", import.meta.url)),
   "utf8",
 );
 // Comments are stripped before anything is matched. They legitimately name the

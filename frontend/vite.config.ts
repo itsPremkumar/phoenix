@@ -53,6 +53,15 @@ export default defineConfig(({ command, mode }) => {
     emptyOutDir: !dist,
     sourcemap: false,
     target: "es2022",
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          react: ["react", "react-dom", "react-router-dom"],
+          markdown: ["react-markdown", "remark-gfm"],
+          icons: ["lucide-react"],
+        },
+      },
+    },
   },
   // Tailwind v3 is wired through postcss.config.cjs, which Vite picks up
   // automatically. No extra css config is needed here.

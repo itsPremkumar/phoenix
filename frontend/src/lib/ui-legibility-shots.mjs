@@ -42,7 +42,7 @@ const tr = (s) =>
 const cssIn = join(outDir, "shots.in.css");
 writeFileSync(
   cssIn,
-  `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n` + read("src/app/globals.css"),
+  `@tailwind base;\n@tailwind components;\n@tailwind utilities;\n` + read("src/styles/globals.css"),
 );
 // pnpm keeps the real package under `.pnpm/<name>@<version>/node_modules/<name>`
 // and `node_modules/<name>` is a symlink into it. Resolving through the store
