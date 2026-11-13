@@ -256,7 +256,7 @@ export function BotProfileCard({
           )}
         </span>
         <span>{total !== null ? `${total} tasks` : "tasks not measured"}</span>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap">
           <button
             type="button"
             onClick={(event) => {

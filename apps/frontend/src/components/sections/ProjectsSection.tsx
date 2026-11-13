@@ -26,7 +26,7 @@ import { moveThread } from "@/lib/threads-ext";
 import { Thread } from "@/types/chat";
 import { Section, EmptyState, ErrorBox, Notice, Btn, Badge, Field, SkeletonList, inputCls } from "@/components/ui";
 import { errMsg } from "@/lib/http";
-import { Plus, Archive, ArchiveRestore, Trash2, RefreshCw, Pencil, Users, UserPlus, X, Sparkles, MessagesSquare, MessageSquareText, Hash, ChevronRight, Settings2, CheckCheck, Building2, LayoutGrid, Brain, Wrench } from "lucide-react";
+import { Plus, Archive, ArchiveRestore, Trash2, RefreshCw, Pencil, Users, UserPlus, X, Sparkles, MessagesSquare, MessageSquareText, Hash, ChevronRight, Settings2, CheckCheck, Building2, LayoutGrid, Brain, Wrench, Folder } from "lucide-react";
 import { ProjectCrewPanel } from "@/components/sections/ProjectCrewPanel";
 import { ProjectOverviewPanel } from "@/components/sections/ProjectOverviewPanel";
 import { ProjectInspectorSection } from "@/components/sections/ProjectInspectorSection";
@@ -155,6 +155,7 @@ export function ProjectsSection(props: {
    * which would strand every conversation already inside it.
    */
   const [editing, setEditing] = useState<{ id: string; name: string; instructions: string } | null>(null);
+  const [editMeta, setEditMeta] = useState<{ company_id: string; folder: string }>({ company_id: "", folder: "" });
   const [botFilter, setBotFilter] = useState<string>("all");
   const [membersByProject, setMembersByProject] = useState<Record<string, ProjectMember[]>>({});
   const [teamLoading, setTeamLoading] = useState<Record<string, boolean>>({});
@@ -168,6 +169,8 @@ export function ProjectsSection(props: {
   // confirmation and stays editable before anything is created.
   const [templateId, setTemplateId] = useState("blank");
   const [draftInstructions, setDraftInstructions] = useState("");
+  const [draftFolder, setDraftFolder] = useState("");
+  const [draftCompanyId, setDraftCompanyId] = useState("");
   const [draftBots, setDraftBots] = useState<string[]>([]);
   const [touchedDraft, setTouchedDraft] = useState(false);
   /**
@@ -482,7 +485,10 @@ export function ProjectsSection(props: {
         name: botName,
         role: template.roles[0] || "worker",
       }));
-      const created = await createProject(projectName, draftInstructions, agents);
+      const created = await createProject(projectName, draftInstructions, agents, {
+        folder: draftFolder.trim() || null,
+        company_id: draftCompanyId.trim() || null,
+      });
 
       // The project and its crew are now real. A template's coordination
       // settings are a second, separate write, so apply them here and report
@@ -501,6 +507,8 @@ export function ProjectsSection(props: {
 
       setName("");
       setDraftInstructions("");
+      setDraftFolder("");
+      setDraftCompanyId("");
       setDraftBots([]);
       setTouchedDraft(false);
       setTemplateId("blank");
@@ -714,6 +722,27 @@ export function ProjectsSection(props: {
               />
             </Field>
 
+            <div className="grid sm:grid-cols-2 gap-2">
+              <Field label="Project folder" hint="Optional local directory for project files.">
+                <input
+                  value={draftFolder}
+                  onChange={(e) => setDraftFolder(e.target.value)}
+                  placeholder="C:\work\my-project"
+                  className={inputCls}
+                  aria-label="Project folder"
+                />
+              </Field>
+              <Field label="Company ID" hint="Optional company scope this project belongs to.">
+                <input
+                  value={draftCompanyId}
+                  onChange={(e) => setDraftCompanyId(e.target.value)}
+                  placeholder="northwind-robotics"
+                  className={inputCls}
+                  aria-label="Company ID"
+                />
+              </Field>
+            </div>
+
             {props.bots.length > 0 && (
               <Field
                 label={`Staff this project${draftBots.length > 0 ? ` (${draftBots.length} selected)` : ""}`}
@@ -872,7 +901,7 @@ export function ProjectsSection(props: {
                               previously unreachable from the UI. */}
                           <span className="text-[10px] font-mono text-muted-foreground inline-flex items-center gap-0.5" title={`Project id: ${p.id}`}>
                             <Hash className="size-2.5" />
-                            {p.id.slice(0, 8)}
+                            <span>{p.id.length <= 20 ? p.id : p.id.slice(0, 8)}</span>
                           </span>
                           {/*
                             Single-agent vs team crew, from the roster the server
@@ -927,14 +956,25 @@ export function ProjectsSection(props: {
                             className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
                             title={`${total} conversation${total === 1 ? "" : "s"} in this project`}
                           >
-                            <MessagesSquare className="size-2.5" /> {total} chat{total === 1 ? "" : "s"}
+                            <MessagesSquare className="size-2.5" />
+                            <span>{total} chat{total === 1 ? "" : "s"}</span>
                           </span>
                           <span
                             className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-medium inline-flex items-center gap-0.5"
                             title={`${members.length} bot${members.length === 1 ? "" : "s"} attached`}
                           >
-                            <Users className="size-2.5" /> {members.length} bot{members.length === 1 ? "" : "s"}
+                            <Users className="size-2.5" />
+                            <span>{members.length} bot{members.length === 1 ? "" : "s"}</span>
                           </span>
+                          {p.folder && (
+                            <span
+                              className="text-[10px] px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground font-mono inline-flex items-center gap-0.5 max-w-[220px] truncate"
+                              title={`Folder: ${p.folder}`}
+                            >
+                              <Folder className="size-2.5 shrink-0" />
+                              <span className="truncate">{p.folder}</span>
+                            </span>
+                          )}
                           {p.updated_at && (
                             <span className="text-[10px] text-muted-foreground" title={p.updated_at}>
                               updated {new Date(p.updated_at).toLocaleDateString()}
@@ -983,6 +1023,7 @@ export function ProjectsSection(props: {
                             event.stopPropagation();
                             setOpen(p.id);
                             setEditing({ id: p.id, name: p.name, instructions: p.instructions });
+                            setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
                           }}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-border text-[11px] font-semibold hover:bg-muted"
                           title={`Edit ${p.name} — rename it or change its instructions`}
@@ -1003,7 +1044,6 @@ export function ProjectsSection(props: {
                         >
                           View more <ChevronRight className="size-3" />
                         </button>
-                        <span className="text-[11px] text-muted-foreground">{open === p.id ? "Hide" : "Show"}</span>
                       </div>
                     </div>
               {open === p.id && (
@@ -1289,7 +1329,10 @@ export function ProjectsSection(props: {
                       {editing?.id !== p.id && (
                         <Btn
                           variant="ghost"
-                          onClick={() => setEditing({ id: p.id, name: p.name, instructions: p.instructions })}
+                          onClick={() => {
+                            setEditing({ id: p.id, name: p.name, instructions: p.instructions });
+                            setEditMeta({ company_id: p.company_id ?? "", folder: p.folder ?? "" });
+                          }}
                         >
                           <Pencil className="size-3.5" /> Edit
                         </Btn>
@@ -1308,6 +1351,26 @@ export function ProjectsSection(props: {
                         <Field label="Project instructions" hint="The agent follows these in every conversation inside this project.">
                           <textarea value={editing.instructions} onChange={(e) => setEditing({ ...editing, instructions: e.target.value })} rows={3} className={inputCls} />
                         </Field>
+                        <div className="grid sm:grid-cols-2 gap-2">
+                          <Field label="Project folder" hint="Optional local directory.">
+                            <input
+                              value={editMeta.folder}
+                              onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
+                              className={inputCls}
+                              placeholder="C:\work\my-project"
+                              aria-label="Project folder"
+                            />
+                          </Field>
+                          <Field label="Company ID" hint="Optional company scope.">
+                            <input
+                              value={editMeta.company_id}
+                              onChange={(e) => setEditMeta({ ...editMeta, company_id: e.target.value })}
+                              className={inputCls}
+                              placeholder="northwind-robotics"
+                              aria-label="Company ID"
+                            />
+                          </Field>
+                        </div>
                         <div className="flex gap-2">
                           <Btn
                             onClick={() =>
@@ -1316,11 +1379,13 @@ export function ProjectsSection(props: {
                                   updateProject(p.id, {
                                     name: editing.name.trim() || p.name,
                                     instructions: editing.instructions,
+                                    folder: editMeta.folder.trim() || null,
+                                    company_id: editMeta.company_id.trim() || null,
                                   }).then(() => setEditing(null)),
                                 "Project updated.",
                               )
                             }
-                            disabled={!editing.name.trim() || (editing.name === p.name && editing.instructions === p.instructions)}
+                            disabled={!editing.name.trim() || (editing.name === p.name && editing.instructions === p.instructions && editMeta.folder === (p.folder ?? "") && editMeta.company_id === (p.company_id ?? ""))}
                           >
                             Save changes
                           </Btn>

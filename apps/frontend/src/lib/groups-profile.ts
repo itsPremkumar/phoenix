@@ -68,7 +68,13 @@ export interface GroupLinkList {
 }
 
 export async function fetchGroupLinks(room: string): Promise<GroupLinkList> {
-  return (await get<Record<string, unknown>>(`/groups/${enc(room)}/links`)) as unknown as GroupLinkList;
+  const d = await get<Record<string, unknown>>(`/groups/${enc(room)}/links`);
+  return {
+    room: typeof d?.room === "string" ? d.room : room,
+    links: Array.isArray(d?.links) ? (d.links as GroupLink[]) : [],
+    count: typeof d?.count === "number" ? d.count : Array.isArray(d?.links) ? d.links.length : 0,
+    valid_types: Array.isArray(d?.valid_types) ? (d.valid_types as string[]) : [],
+  };
 }
 
 export async function addGroupLink(

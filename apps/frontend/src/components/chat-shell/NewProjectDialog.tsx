@@ -29,6 +29,8 @@ export function NewProjectDialog(props: {
 }) {
   const [name, setName] = useState("");
   const [instructions, setInstructions] = useState("");
+  const [folder, setFolder] = useState("");
+  const [companyId, setCompanyId] = useState("");
   const [attachBot, setAttachBot] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -44,7 +46,10 @@ export function NewProjectDialog(props: {
     setError(null);
     try {
       const agents = attachBot && props.botName ? [{ name: props.botName, role: "lead" }] : [];
-      const project = await createProject(trimmed, instructions.trim(), agents);
+      const project = await createProject(trimmed, instructions.trim(), agents, {
+        folder: folder.trim() || null,
+        company_id: companyId.trim() || null,
+      });
       // The server's own record, not the draft.
       props.onCreated(project);
     } catch (err) {
@@ -92,6 +97,25 @@ export function NewProjectDialog(props: {
             placeholder="What this project is for, and what done looks like."
           />
         </Field>
+
+        <div className="grid grid-cols-2 gap-2">
+          <Field label="Project folder" hint="Optional local path.">
+            <input
+              value={folder}
+              onChange={(event) => setFolder(event.target.value)}
+              className={inputCls}
+              placeholder="C:\work\my-project"
+            />
+          </Field>
+          <Field label="Company ID" hint="Optional company scope.">
+            <input
+              value={companyId}
+              onChange={(event) => setCompanyId(event.target.value)}
+              className={inputCls}
+              placeholder="northwind-robotics"
+            />
+          </Field>
+        </div>
 
         {props.botName && (
           <label className="flex items-start gap-2 text-[11px]">

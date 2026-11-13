@@ -34,7 +34,7 @@ export function killSwitchView(kill: KillSwitchState): {
   }
   if (kill.active) {
     return {
-      heading: "is ENGAGED - all bots halted",
+      heading: "Emergency stop is ENGAGED — all bots halted",
       badge: "stopped",
       tone: undefined,
       engaged: true,
@@ -42,7 +42,7 @@ export function killSwitchView(kill: KillSwitchState): {
     };
   }
   return {
-    heading: "is off - team working normally",
+    heading: "Emergency stop is off — team working normally",
     badge: "running",
     tone: "green",
     engaged: false,

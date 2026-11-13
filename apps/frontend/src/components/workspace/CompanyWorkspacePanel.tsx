@@ -423,19 +423,18 @@ export function CompanyWorkspacePanel({
 
   return (
     <section style={{ display: "grid", gap: 16 }}>
-      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10 }}>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
         <button type="button" style={styles.tab(false)} onClick={() => { setSelected(null); setView(null); setRoom(null); setError(null); }}>
           ← All companies
         </button>
-        <span style={styles.muted}>{view?.company.name ?? "Company details"}</span>
+        {view && (
+          <nav aria-label="Open company workspace in top navigation" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>
+            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", { projectId: boardProject || undefined })}>Open Board</button>
+            <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: room?.room.name })}>Open Messages</button>
+          </nav>
+        )}
       </div>
-      {view && (
-        <nav aria-label="Open company workspace in top navigation" style={styles.tabs}>
-          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>
-          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("kanban", "board", { projectId: boardProject || undefined })}>Open Board</button>
-          <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: room?.room.name })}>Open Messages</button>
-        </nav>
-      )}
       <div style={styles.panel}>
         {error && (
           <p role="alert" style={{ color: "#b42318", fontSize: 13 }}>
@@ -650,9 +649,23 @@ export function CompanyWorkspacePanel({
             {tab === "rooms" && (
               <div style={{ display: "grid", gap: 12 }}>
                 <div style={styles.grid}>
-                  {view.rooms.map((entry) => (
+                  {view.rooms.map((entry) => {
+                    const directTarget = entry.name.replace(/^direct-/, "");
+                    const matchedBot = entry.category === "direct"
+                      ? view.bots.find(
+                          (b) =>
+                            b.id === directTarget ||
+                            b.profile_id === directTarget ||
+                            directTarget.endsWith(`-${b.id}`) ||
+                            b.name.toLowerCase() === directTarget.toLowerCase(),
+                        )
+                      : undefined;
+                    const roomLabel = entry.category === "direct"
+                      ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
+                      : `#${entry.name}`;
+                    return (
                     <article key={entry.name} style={{ ...styles.card, display: "grid", gap: 8 }}>
-                      <strong>{entry.category === "direct" ? entry.name.replace(/^direct-/, "Direct · ") : `#${entry.name}`}</strong>
+                      <strong>{roomLabel}</strong>
                       <span style={styles.muted}>{entry.category ?? "room"} · {entry.members} members · {entry.messages} messages{entry.category === "direct" ? " · 1:1" : ""}</span>
                       <span style={styles.muted}>{entry.purpose} · {entry.mode}</span>
                       <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
@@ -660,11 +673,26 @@ export function CompanyWorkspacePanel({
                         <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("messages", "rooms", { roomName: entry.name })}>Open in Messages</button>
                       </div>
                     </article>
-                  ))}
+                    );
+                  })}
                 </div>
-                {room && (
+                {room && (() => {
+                  const directTarget = (room.room.description ?? room.room.name).replace(/^direct-/, "");
+                  const matchedBot = room.room.category === "direct"
+                    ? view.bots.find(
+                        (b) =>
+                          b.id === directTarget ||
+                          b.profile_id === directTarget ||
+                          directTarget.endsWith(`-${b.id}`) ||
+                          b.name.toLowerCase() === directTarget.toLowerCase(),
+                      )
+                    : undefined;
+                  const activeRoomTitle = room.room.category === "direct"
+                    ? `Direct · ${matchedBot ? matchedBot.name : directTarget}`
+                    : `#${room.room.name}`;
+                  return (
                   <article style={styles.card}>
-                    <strong>{room.room.category === "direct" ? `Direct · ${room.room.description ?? room.room.name}` : `#${room.room.name}`}</strong>
+                    <strong>{activeRoomTitle}</strong>
                     <div style={{ display: "grid", gap: 6, margin: "10px 0", maxHeight: 260, overflowY: "auto" }}>
                       {room.messages.map((message) => (
                         <p key={message.id} style={{ margin: 0, fontSize: 13 }}>
@@ -685,7 +713,8 @@ export function CompanyWorkspacePanel({
                       </button>
                     </div>
                   </article>
-                )}
+                  );
+                })()}
               </div>
             )}
           </>

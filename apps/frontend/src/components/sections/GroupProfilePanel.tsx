@@ -143,8 +143,8 @@ export function GroupProfilePanel(props: {
     setLinksError(null);
     try {
       const read = await fetchGroupLinks(room);
-      setLinks(read.links);
-      setLinkTypes(read.valid_types ?? []);
+      setLinks(Array.isArray(read?.links) ? read.links : []);
+      setLinkTypes(Array.isArray(read?.valid_types) ? read.valid_types : []);
     } catch (e) {
       setLinksError(errMsg(e));
     }
@@ -153,7 +153,8 @@ export function GroupProfilePanel(props: {
   const loadGoals = useCallback(async () => {
     setGoalsError(null);
     try {
-      setGoals(await fetchGroupGoals(room));
+      const readGoals = await fetchGroupGoals(room);
+      setGoals(Array.isArray(readGoals) ? readGoals : []);
     } catch (e) {
       setGoalsError(errMsg(e));
     }

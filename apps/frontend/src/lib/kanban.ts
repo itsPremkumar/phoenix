@@ -102,6 +102,39 @@ function asEpoch(value: unknown): number | null {
  * down. Callers show the reason instead (`serverBoardError` in KanbanSection,
  * `onError` in TeamOpsSection).
  */
+const KANBAN_PLUGIN_BASE = "/plugins/phoenix.kanban.core/v1";
+
+function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): KanbanTask {
+  const createdRaw = raw.created_at;
+  const updatedRaw = raw.updated_at;
+  const parseStamp = (v: unknown): number | null => {
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+    if (typeof v === "string" && v.trim()) {
+      const ms = Date.parse(v);
+      return Number.isFinite(ms) ? Math.floor(ms / 1000) : null;
+    }
+    return null;
+  };
+  return {
+    id: String(pick(raw, ["id", "card_id", "task_id"], "")),
+    title: String(pick(raw, ["title", "name", "summary"], "")),
+    status: String(pick(raw, ["status", "column", "state"], "")),
+    assignee: String(pick(raw, ["assignee", "bot_name", "owner"], "")),
+    description: String(pick(raw, ["description", "body", "notes"], "")),
+    createdAt: parseStamp(createdRaw),
+    updatedAt: parseStamp(updatedRaw),
+    priority: typeof raw.priority === "string" && raw.priority !== "" ? raw.priority : null,
+    result: typeof raw.result === "string" && raw.result !== "" ? raw.result : null,
+    companyId: boardId?.startsWith("company:") ? boardId.slice("company:".length) : undefined,
+  };
+}
+
+export async function listPluginKanbanCards(boardId = "default"): Promise<KanbanTask[]> {
+  const query = boardId ? `?board_id=${encodeURIComponent(boardId)}` : "";
+  const data = await get<unknown>(`${KANBAN_PLUGIN_BASE}/cards${query}`);
+  return asList(data, ["cards", "tasks", "data"]).map((row) => pluginCardToTask(row, boardId));
+}
+
 export async function listKanbanTasks(): Promise<KanbanTask[]> {
   const { listCompanies, getCompanyWork } = await import("./company");
   const companies = (await listCompanies()).filter((company) => company.state === "active");
@@ -122,9 +155,6 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
       result: null,
       companyId,
     })));
-    // The Company OS and the older autonomous-company engine use separate
-    // stores. Preserve legacy cards when present; its documented 404 means
-    // only that this owner has no legacy organization to read.
     try {
       return [...companyTasks, ...legacyTaskRows(await get<unknown>("/company/kanban/tasks?limit=100"))];
     } catch (error) {
@@ -144,7 +174,6 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
 function legacyTaskRows(data: unknown): KanbanTask[] {
   return asList(data, ["tasks", "data"]).map((t) => ({
     id: String(pick(t, ["id", "task_id"], "")),
-    // Preserve the server's status verbatim so unfamiliar states stay visible.
     status: String(pick(t, ["status", "state"], "")),
     title: String(pick(t, ["title", "name", "summary"], "")),
     assignee: String(pick(t, ["assignee", "bot_name", "owner"], "")),
@@ -154,6 +183,32 @@ function legacyTaskRows(data: unknown): KanbanTask[] {
     priority: typeof t.priority === "string" && t.priority !== "" ? t.priority : null,
     result: typeof t.result === "string" && t.result !== "" ? t.result : null,
   }));
+}
+
+export async function createPluginCard(
+  boardId: string,
+  card: { title: string; description?: string; status?: string; assignee?: string | null; priority?: string | null },
+): Promise<KanbanTask> {
+  const data = await send<Record<string, unknown>>(`${KANBAN_PLUGIN_BASE}/cards`, "POST", {
+    title: card.title,
+    description: card.description ?? "",
+    status: card.status ?? "backlog",
+    assignee: card.assignee ?? null,
+    priority: card.priority ?? "medium",
+    board_id: boardId || "default",
+  });
+  return pluginCardToTask((data.card as Record<string, unknown>) ?? data, boardId);
+}
+
+export async function updatePluginCard(
+  cardId: string,
+  patch: { title?: string; description?: string; assignee?: string | null; priority?: string | null },
+): Promise<void> {
+  await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);
+}
+
+export async function deletePluginCard(cardId: string): Promise<void> {
+  await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "DELETE");
 }
 
 /**
@@ -195,6 +250,20 @@ export function nextKanbanStatus(from: string, dir: 1 | -1): KanbanStatus | null
  */
 export function serverStatusFor(status: KanbanStatus): ServerKanbanStatus {
   return status;
+}
+
+export async function movePluginKanbanCard(
+  taskId: string,
+  status: KanbanStatus | string,
+  note = "",
+  boardId = "default",
+): Promise<void> {
+  await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(taskId)}/move`, "POST", {
+    new_status: status,
+    bot_name: "ui",
+    log_message: note,
+    board_id: boardId || "default",
+  });
 }
 
 export async function moveKanbanTask(taskId: string, status: KanbanStatus, note = ""): Promise<void> {

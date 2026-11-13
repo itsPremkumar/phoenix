@@ -14,7 +14,8 @@ import {
   CardStatus,
   Priority,
 } from "@/lib/kanban-board";
-import { listKanbanTasks } from "@/lib/kanban";
+import { listPluginKanbanCards } from "@/lib/kanban";
+import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
 import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
 import { botRosterLabel, collidingBotLabels } from "@/types/bots";
@@ -112,6 +113,8 @@ export function KanbanSection(props: {
   const [search, setSearch] = useState("");
   const [botFilter, setBotFilter] = useState("all");
   const [projectFilter, setProjectFilter] = useState("all");
+  const [boardScope, setBoardScope] = useState("default");
+  const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [editing, setEditing] = useState<Card | null>(null);
   const [dragId, setDragId] = useState<string | null>(null);
@@ -119,7 +122,8 @@ export function KanbanSection(props: {
   const [busyCard, setBusyCard] = useState<string | null>(null);
   const spacePress = useRef<string | null>(null);
 
-  const load = async () => {
+  const load = async (scopeOverride?: string) => {
+    const activeScope = scopeOverride ?? boardScope;
     setLoading(true);
     setError(null);
     setProjectsError(null);
@@ -137,8 +141,13 @@ export function KanbanSection(props: {
           // plus this banner is "unavailable", not "no projects exist".
           setProjectsError(errMsg(e));
         });
+      listCompanies()
+        .then((c) => setCompanies(c))
+        .catch(() => {
+          /* optional company list for board scope picker */
+        });
       try {
-        const server = await listKanbanTasks();
+        const server = await listPluginKanbanCards(activeScope);
         setCards(mergeServerCards(local, server));
       } catch (e) {
         setCards(local);
@@ -166,9 +175,9 @@ export function KanbanSection(props: {
   };
 
   useEffect(() => {
-    load();
+    load(boardScope);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [boardScope]);
 
   /**
    * Apply a board request from another surface, then acknowledge it.
@@ -338,7 +347,7 @@ export function KanbanSection(props: {
               <Badge tone="amber">{stats.blocked} blocked</Badge>
             )}
           </div>
-          <Btn variant="ghost" onClick={load}>
+          <Btn variant="ghost" onClick={() => void load()}>
             <RefreshCw className="size-3.5" /> Refresh
           </Btn>
           <Btn onClick={() => setEditing(emptyCard())}>
@@ -378,6 +387,32 @@ export function KanbanSection(props: {
           />
         </div>
         <div className="flex gap-2 flex-wrap">
+          <select
+            value={boardScope}
+            onChange={(e) => {
+              const nextScope = e.target.value;
+              setBoardScope(nextScope);
+              if (nextScope.startsWith("project:")) {
+                setProjectFilter(nextScope.slice("project:".length));
+              } else if (nextScope === "default") {
+                setProjectFilter("all");
+              }
+            }}
+            className={`${inputCls} !w-auto`}
+            aria-label="Board scope"
+          >
+            <option value="default">Default board</option>
+            {projects.map((p) => (
+              <option key={`proj:${p.id}`} value={`project:${p.id}`}>
+                Project: {projectFilterLabels.get(p.id) ?? p.name}
+              </option>
+            ))}
+            {companies.map((c) => (
+              <option key={`comp:${c.company_id}`} value={`company:${c.company_id}`}>
+                Company: {c.name || c.company_id}
+              </option>
+            ))}
+          </select>
           <select
             value={botFilter}
             onChange={(e) => setBotFilter(e.target.value)}
@@ -492,7 +527,8 @@ export function KanbanSection(props: {
           }
         />
       ) : (
-        <div className="flex gap-3 overflow-x-auto pb-4 items-start">
+        <div className="w-full min-w-0 overflow-x-auto pb-4">
+          <div className="flex gap-3 items-start w-max min-w-full">
           {COLUMNS.map((col) => {
             const items = filtered.filter((c) => c.status === col.id);
             return (
@@ -506,11 +542,11 @@ export function KanbanSection(props: {
                     setDragId(null);
                   }
                 }}
-                className={`w-64 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-amber-500/40" : col.id === "done" ? "border-emerald-500/30" : "border-border/60"}`}
+                className={`w-56 shrink-0 rounded-2xl border bg-card/40 p-2.5 space-y-2 ${col.id === "blocked" ? "border-amber-500/40" : col.id === "done" ? "border-emerald-500/30" : "border-border/60"}`}
               >
                 <div className="flex items-center gap-1.5 px-1">
-                  <p className="text-[11px] font-bold flex-1">{col.label}</p>
-                  <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                  <p className="text-[11px] font-bold flex-1 min-w-0 truncate">{col.label}</p>
+                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
                     {items.length}
                   </span>
                 </div>
@@ -674,6 +710,7 @@ export function KanbanSection(props: {
               </div>
             );
           })}
+          </div>
         </div>
       )}
 
