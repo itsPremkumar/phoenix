@@ -86,6 +86,20 @@ export function BotOpsSection(props: { bots: BotProfile[]; onRefreshBots: () => 
 
   useEffect(() => {
     load();
+    const onRefresh = () => {
+      void load();
+      props.onRefreshBots();
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    const timer = window.setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void load();
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+      window.clearInterval(timer);
+    };
   }, []);
 
   const flash = (m: string) => {

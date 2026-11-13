@@ -2731,6 +2731,7 @@ export default function ChatView({
 
       responseStarted = true;
       updateLion("working", "I'm on it. Roaring quietly.");
+      let lastMidStreamRefresh = 0;
       const updateStream = (partial: StreamMessage[], runId?: string) => {
         if (runId) streamedRunId = runId;
         deliveredMessages = partial.map((message) => ({
@@ -2752,6 +2753,16 @@ export default function ChatView({
             enqueueVoiceSegment(segment);
         }
         for (const message of deliveredMessages) streamedIds.add(message.id);
+        const hasSettledTool = deliveredMessages.some((m) =>
+          m.toolCalls?.some((tc) => tc.status !== undefined && tc.status !== "running"),
+        );
+        if (hasSettledTool && typeof window !== "undefined") {
+          const now = Date.now();
+          if (now - lastMidStreamRefresh > 1500) {
+            lastMidStreamRefresh = now;
+            window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+          }
+        }
         // A run that outlived its conversation must not repaint the thread the
         // user opened next; the transcript is still archived below.
         if (!runIsCurrent()) return;
