@@ -58,6 +58,9 @@
     "phoenix-company": [
       "src/storage/mod.rs"
     ],
+    "phoenix-company-workspace": [
+      "src/lib.rs"
+    ],
     "phoenix-durable-storage": [
       "src/backend.rs"
     ],
