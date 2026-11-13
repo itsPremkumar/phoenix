@@ -1,6 +1,15 @@
 [workspace]
 resolver = "2"
-exclude = ["frontend/src-tauri", "crates/experimental/phoenix-brain-agent"]
+exclude = [
+    "frontend/src-tauri",
+    "crates/experimental/phoenix-brain-agent",
+    "crates/compat",
+    "crates/test-fixtures",
+]
+default-members = [
+    "crates/hosts/phoenix-cli",
+    "crates/hosts/phoenix-api",
+]
 members = [
     "crates/kernel/phoenix-core",
     "crates/platform/storage/phoenix-storage-surrealdb",
