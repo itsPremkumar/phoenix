@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 UI = "http://127.0.0.1:3000/api"
-LIB = Path("apps/frontend/src/lib")
+LIB = Path("frontend/src/lib")
 
 CALL = re.compile(r"\b(?:get|req|apiFetch)\s*(?:<[^>(]*>)?\s*\(\s*[`\"](/[^`\"]*)[`\"]")
 PLACEHOLDER = re.compile(r"\$\{[^}]*\}|\{\}")

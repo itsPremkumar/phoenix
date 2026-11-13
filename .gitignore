@@ -3,10 +3,10 @@
 # The writable TEMP the tests use on this machine
 /.tmp/
 /dist/
-/apps/frontend/dist/
-/apps/frontend/node_modules/
+/frontend/dist/
+/frontend/node_modules/
 /apps/.npm-cache/
-/apps/frontend/.pnpm-store/
+/frontend/.pnpm-store/
 
 # Downloaded installer artifact (re-downloadable, 14 MB)
 rustup-init.exe

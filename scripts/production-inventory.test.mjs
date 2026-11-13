@@ -18,10 +18,10 @@ function fixture(t) {
   put("crates/kernel/phoenix-core/src/lib.rs", 'pub trait Example {}\n#[test]\nfn checked() {}\n');
   put("crates/experimental/phoenix-brain-agent/Cargo.toml", '[package]\nname = "phoenix-brain-agent"\nversion = "0.1.0"\n');
   put("crates/experimental/phoenix-brain-agent/src/lib.rs", 'pub const ID: &str = "phoenix.brain.fixture";\n');
-  put("apps/frontend/package.json", JSON.stringify({ scripts: { test: "node --test src/lib/*.test.mjs" } }));
-  put("apps/frontend/src/lib/simple.test.mjs", "// fixture\n");
-  put("apps/frontend/src/lib/phoenix/phoenix.test.mjs", "// nested suite\n");
-  put("apps/frontend/node_modules/ignored.test.mjs", "// never scan installed dependencies\n");
+  put("frontend/package.json", JSON.stringify({ scripts: { test: "node --test src/lib/*.test.mjs" } }));
+  put("frontend/src/lib/simple.test.mjs", "// fixture\n");
+  put("frontend/src/lib/phoenix/phoenix.test.mjs", "// nested suite\n");
+  put("frontend/node_modules/ignored.test.mjs", "// never scan installed dependencies\n");
   return {
     root, put,
     metadata: { workspace_members: ["core"], packages: [{ id: "core", name: "phoenix-core", manifest_path: manifest }] },
@@ -69,7 +69,7 @@ test("nested frontend suites are explicitly outside the existing default test gl
 
 test("an unrecognized frontend discovery command stays unknown, not fully covered", (t) => {
   const data = fixture(t);
-  data.put("apps/frontend/package.json", JSON.stringify({ scripts: { test: "some-other-runner" } }));
+  data.put("frontend/package.json", JSON.stringify({ scripts: { test: "some-other-runner" } }));
   const report = collectInventory(data);
   assert.equal(report.summary.frontend_tests_outside_default_glob, null);
   assert.ok(report.frontend.tests.every((item) => item.in_default_test_glob === null));
@@ -109,7 +109,7 @@ test("external metadata manifests are not read or presented as inspected local s
 test("frontend and build-input edits invalidate the verification input fingerprint", (t) => {
   const data = fixture(t);
   const before = collectInventory(data);
-  data.put("apps/frontend/src/example.ts", "export const changed = true;\n");
+  data.put("frontend/src/example.ts", "export const changed = true;\n");
   const afterFrontend = collectInventory(data);
   assert.equal(before.rust_source_fingerprint, afterFrontend.rust_source_fingerprint);
   assert.notEqual(before.verification_input_fingerprint, afterFrontend.verification_input_fingerprint);
@@ -123,7 +123,7 @@ test("build configuration, frontend locks, and bundled prompt edits invalidate e
   for (const [path, text] of [
     [".cargo/config.toml", "[profile.test]\ndebug = 0\n"],
     ["rust-toolchain.toml", "[toolchain]\nchannel = 'stable'\n"],
-    ["apps/frontend/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
+    ["frontend/pnpm-lock.yaml", "lockfileVersion: '9.0'\n"],
     ["crates/experimental/phoenix-brain-agent/docs/prompt.md", "Changed bundled context\n"],
   ]) {
     data.put(path, text);

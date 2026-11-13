@@ -34,7 +34,7 @@ jobs:
           node-version: '24.21.0'
       - uses: pnpm/action-setup@v4
         with:
-          package_json_file: apps/frontend/package.json
+          package_json_file: frontend/package.json
           run_install: false
       - name: Install the tested Rust toolchain
         run: rustup toolchain install 1.99.1 --profile minimal
@@ -44,7 +44,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y pkg-config libssl-dev bubblewrap
       - name: Frozen frontend dependencies
-        working-directory: apps/frontend
+        working-directory: frontend
         run: pnpm install --frozen-lockfile
       - name: Verification and packaging contracts
         run: node --test --test-concurrency=1 scripts/production-inventory.test.mjs scripts/verification-runner.test.mjs scripts/storage-architecture.test.mjs scripts/surrealdb-audit.test.mjs scripts/frontend-artifact.test.mjs scripts/isolated-runtime.test.mjs scripts/scripted-provider.test.mjs scripts/package-production.test.mjs scripts/production-build.test.mjs
@@ -53,21 +53,21 @@ jobs:
       - name: Complete declared workspace tests
         run: cargo test --workspace --locked -j 1 -- --test-threads=1
       - name: All frontend checks including the nested relay suite
-        working-directory: apps/frontend
+        working-directory: frontend
         run: pnpm verify
       - name: Build the isolated runtime, never the operator executable
         run: cargo build --locked -p phoenix-cli --bin phoenix-verification --features verification-runtime -j 1
       - name: Build a fresh isolated Vite artifact
-        working-directory: apps/frontend
+        working-directory: frontend
         env:
           PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm build
       - name: Install isolated browser support
         if: runner.os == 'Linux'
-        working-directory: apps/frontend
+        working-directory: frontend
         run: pnpm exec playwright install --with-deps chromium
       - name: Real browser to isolated Rust and SurrealDB
-        working-directory: apps/frontend
+        working-directory: frontend
         env:
           PHOENIX_FRONTEND_VERIFY_DIST: .verification/verify-ci-${{ github.run_id }}-${{ github.run_attempt }}
         run: pnpm test:e2e
@@ -86,7 +86,7 @@ jobs:
           node-version: '24.21.0'
       - uses: pnpm/action-setup@v4
         with:
-          package_json_file: apps/frontend/package.json
+          package_json_file: frontend/package.json
           run_install: false
       - run: rustup toolchain install 1.99.1 --profile minimal
       - name: Build a new checksummed package (no installation/deployment)

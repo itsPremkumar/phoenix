@@ -139,7 +139,7 @@ export function collectInventory({ root = ROOT, metadata, sourceState = null, st
   const skipped = [];
   const crateFiles = files(root, join(root, "crates"), skipped);
   const toolFiles = files(root, join(root, "tools"), skipped);
-  const frontendFiles = files(root, join(root, "apps/frontend"), skipped);
+  const frontendFiles = files(root, join(root, "frontend"), skipped);
   const scriptFiles = files(root, join(root, "scripts"), skipped);
   const workspace = new Set(metadata.workspace_members);
   const packages = new Map();
@@ -206,12 +206,12 @@ export function collectInventory({ root = ROOT, metadata, sourceState = null, st
     routes.push(...declarations.routes.map((item) => ({ ...origin, ...item })));
     interfaces.push(...declarations.interfaces.map((item) => ({ ...origin, ...item })));
   }
-  const packagePath = join(root, "apps/frontend/package.json");
+  const packagePath = join(root, "frontend/package.json");
   const frontendPackage = existsSync(packagePath) ? JSON.parse(readFileSync(packagePath, "utf8")) : null;
   const defaultGlobKnown = typeof frontendPackage?.scripts?.test === "string"
     && /(?:^|\s)src\/lib\/\*\.test\.mjs(?:\s|$)/.test(frontendPackage.scripts.test);
   const frontendTests = frontendFiles.filter((file) => file.endsWith(".test.mjs")).map((path) => {
-    const file = portable(join(root, "apps/frontend"), path);
+    const file = portable(join(root, "frontend"), path);
     return { file, in_default_test_glob: defaultGlobKnown ? /^src\/lib\/[^/]+\.test\.mjs$/.test(file) : null };
   }).sort((a, b) => a.file.localeCompare(b.file, "en"));
   const manifests = [...packages.values()].map(({ directory, ...item }) => ({ ...item, test_files: item.test_files.sort() }))

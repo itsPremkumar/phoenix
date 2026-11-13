@@ -4,7 +4,7 @@
 // Inputs:
 //   contracts/alpha-parity.md   Alpha's route list (method | path | tier | status)
 //   crates/hosts/phoenix-api/src/**   Phoenix's registered Axum routes
-//   apps/frontend/src/**        the shared Next.js frontend
+//   frontend/src/**        the shared Next.js frontend
 //
 // Output: pending Alpha routes that the frontend references, grouped by capability family.
 
@@ -99,7 +99,7 @@ function routeIsRegistered(route) {
 
 // --- Frontend call sites ----------------------------------------------------
 const references = new Map();
-for (const file of walk(join(ROOT, 'apps/frontend/src'))) {
+for (const file of walk(join(ROOT, 'frontend/src'))) {
   if (!/\.(ts|tsx|js|jsx|mjs)$/.test(file)) continue;
   const text = readFileSync(file, 'utf8');
   for (const match of text.matchAll(/["'`](\/api\/[A-Za-z0-9_\-./{}$%:]*)["'`]/g)) {

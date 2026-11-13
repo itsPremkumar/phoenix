@@ -63,7 +63,7 @@ export function buildPlan({ scope, root = ROOT, inventory, node = process.execPa
     add("workspace-tests", "cargo", ["test", "--workspace", "--locked", "-j", "1", "--", "--test-threads=1"]);
   }
   if (scope === "frontend-unit") {
-    const frontend = join(root, "apps/frontend");
+    const frontend = join(root, "frontend");
     if (!Array.isArray(inventory?.frontend?.tests) || inventory.frontend.tests.length === 0) throw new Error("No frontend suites were discovered");
     const tests = inventory.frontend.tests.map((item) => {
       const path = resolve(frontend, item.file);

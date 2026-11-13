@@ -131,7 +131,7 @@ $release = @{
             objective = "Render every completion surface from the ledger instead of inventing state."
             state = "waiting"
             depends_on = @("task-api")
-            expected_outputs = @("apps/frontend/src/components/sections/CompletionSection.tsx")
+            expected_outputs = @("frontend/src/components/sections/CompletionSection.tsx")
         },
         @{
             task_id = "task-docs"

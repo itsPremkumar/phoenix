@@ -1401,7 +1401,7 @@ pub fn router_with_extras(
         .ok()
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "apps/frontend/dist".to_string());
+        .unwrap_or_else(|| "frontend/dist".to_string());
     let app = if std::path::Path::new(&frontend_dir)
         .join("index.html")
         .exists()

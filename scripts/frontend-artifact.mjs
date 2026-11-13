@@ -12,7 +12,7 @@ export function verificationFrontendDirectory(root, dist) {
   if (typeof dist !== "string" || !/^\.verification\/verify-[a-z0-9-]{1,80}$/.test(dist)) {
     throw new Error("Set PHOENIX_FRONTEND_VERIFY_DIST to a dedicated .verification/verify-<id>");
   }
-  const frontend = join(root, "apps/frontend");
+  const frontend = join(root, "frontend");
   const directory = join(frontend, dist);
   for (const path of [join(root, "apps"), frontend, join(frontend, ".verification"), directory]) {
     if (existsSync(path) && lstatSync(path).isSymbolicLink()) throw new Error("Verification artifacts must not use symbolic links or junctions");

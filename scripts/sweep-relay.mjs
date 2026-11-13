@@ -1,7 +1,7 @@
 // Exercise the frontend's API paths through the running relay.
 //
 // Reads the path literals the UI's clients use (the same input as
-// `apps/frontend/scripts/phoenix-coverage.mjs`), substitutes real ids obtained
+// `frontend/scripts/phoenix-coverage.mjs`), substitutes real ids obtained
 // from the running ledger, and reports every non-2xx answer. A `501` is a route
 // the relay cannot bridge; a `5xx` is a translation or handler failure; a `404`
 // is a path mismatch. `405` is expected for a write-only route probed with GET
@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 
 const UI = process.env.UI_URL || "http://127.0.0.1:3000/api";
-const reportPath = process.argv[2] || "apps/frontend/phoenix-coverage-report.json";
+const reportPath = process.argv[2] || "frontend/phoenix-coverage-report.json";
 const report = JSON.parse(readFileSync(reportPath, "utf8").replace(/^\uFEFF/, ""));
 const rows = report.report || report.routes || [];
 

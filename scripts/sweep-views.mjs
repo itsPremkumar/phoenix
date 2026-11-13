@@ -1,6 +1,6 @@
 // Render every workspace view through the running Next.js UI.
 //
-// For each id in `apps/frontend/src/lib/workspace-view.ts`, fetch
+// For each id in `frontend/src/lib/workspace-view.ts`, fetch
 // `/?view=<id>` and report the status, the response size, and whether the page
 // still shows the loading skeleton or a Next.js error page. Node port of
 // `scripts/sweep_views.py`, which needs a Python interpreter this host does not
@@ -8,7 +8,7 @@
 import { readFileSync } from "node:fs";
 
 const UI = process.env.UI_URL || "http://127.0.0.1:3000";
-const source = readFileSync("apps/frontend/src/lib/workspace-view.ts", "utf8");
+const source = readFileSync("frontend/src/lib/workspace-view.ts", "utf8");
 const block = source.slice(
   source.indexOf("export const WORKSPACE_VIEW_IDS"),
   source.indexOf("] as const"),

@@ -92,7 +92,7 @@ function packagingFingerprint(root) {
   // packaging. Bind configuration, launch/build definitions and instructions too.
   const paths = ["config/phoenix.production.toml", "docs/implementation/PRODUCTION_PACKAGING.md",
     "Dockerfile", "Dockerfile.production", ".dockerignore", "docker-compose.yml", "scripts/build-production.ps1",
-    "apps/frontend/Dockerfile", ".github/workflows/production-verification.yml"];
+    "frontend/Dockerfile", ".github/workflows/production-verification.yml"];
   return createHash("sha256").update(paths.map((path) => {
     const file = join(root, path);
     refuseLinks(file);

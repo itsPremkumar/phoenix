@@ -23,7 +23,7 @@ test("both root image entrypoints build the current workspace and actual CLI bin
 });
 
 test("package manager and container frontend build use the same frozen dependency policy", () => {
-  const pkg = JSON.parse(read("apps/frontend/package.json"));
+  const pkg = JSON.parse(read("frontend/package.json"));
   assert.equal(pkg.packageManager, "pnpm@11.25.0");
   assert.ok(pkg.scripts.verify.includes("pnpm test:phoenix"), "the nested relay suite must not be omitted");
   assert.match(read("Dockerfile.production"), /corepack prepare pnpm@11\.25\.0 --activate/);
@@ -35,7 +35,7 @@ test("package manager and container frontend build use the same frozen dependenc
   assert.match(script, /frontend-unit/);
   assert.match(script, /Push-Location \$frontend\s+try \{\s+\$actualPnpm/, "version resolution must not inherit a parent package manager");
   assert.doesNotMatch(script, /build:vite|target\/\$profile\/phoenix-cli|npx pnpm install/);
-  const assets = read("apps/frontend/Dockerfile");
+  const assets = read("frontend/Dockerfile");
   assert.match(assets, /FROM scratch AS assets/);
   assert.match(assets, /COPY --from=build \/src\/apps\/frontend\/dist \//);
   assert.doesNotMatch(assets, /\.next\/|server\.js|NEXT_CONFIG|COPY frontend\//);

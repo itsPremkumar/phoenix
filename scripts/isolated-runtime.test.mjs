@@ -16,7 +16,7 @@ test("fixture discovery requires an existing dedicated verification artifact, ne
   }
   assert.equal(existsSync(join(root, "apps")), false, "inspection must not create or start a frontend");
   assert.throws(() => verificationFrontendArtifact(root, ".verification/verify-fixture"), /Build/);
-  const directory = join(root, "apps/frontend/.verification/verify-fixture");
+  const directory = join(root, "frontend/.verification/verify-fixture");
   mkdirSync(join(directory, "assets"), { recursive: true });
   writeFileSync(join(directory, "index.html"), '<script src="/assets/app.js"></script>');
   writeFileSync(join(directory, "assets/app.js"), "console.log('fixture');");
@@ -80,7 +80,7 @@ test("Vite verification preparation preserves the source tsconfig and existing p
   mkdirSync(parent, { recursive: true });
   const root = mkdtempSync(join(parent, "phoenix-types-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  const frontend = join(root, "apps/frontend");
+  const frontend = join(root, "frontend");
   mkdirSync(frontend, { recursive: true });
   const base = JSON.stringify({ compilerOptions: { strict: true }, include: ["src/**/*.ts"], exclude: ["node_modules"] });
   writeFileSync(join(frontend, "tsconfig.json"), base);

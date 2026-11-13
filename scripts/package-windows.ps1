@@ -19,7 +19,7 @@ if (Test-Path $distDir) {
 New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 $distBin = Join-Path $distDir "bin"
 $distTray = Join-Path $distDir "tray"
-$distFrontend = Join-Path $distDir "apps\frontend\dist"
+$distFrontend = Join-Path $distDir "frontend\dist"
 $distAssets = Join-Path $distDir "assets"
 
 New-Item -ItemType Directory -Force -Path $distBin | Out-Null
@@ -39,11 +39,11 @@ Copy-Item -Path "$env:APPDATA\phoenix\tray\tray.ps1" -Destination (Join-Path $di
 
 # 3. Copy Icon Assets
 Write-Host "Copying icon assets..." -ForegroundColor Yellow
-Copy-Item -Path (Join-Path $repoRoot "apps\frontend\src-tauri\icons\icon.ico") -Destination (Join-Path $distAssets "icon.ico") -Force
+Copy-Item -Path (Join-Path $repoRoot "frontend\src-tauri\icons\icon.ico") -Destination (Join-Path $distAssets "icon.ico") -Force
 
 # 4. Copy Frontend Build
 Write-Host "Copying built frontend distribution..." -ForegroundColor Yellow
-$frontendDist = Join-Path $repoRoot "apps\frontend\dist"
+$frontendDist = Join-Path $repoRoot "frontend\dist"
 Copy-Item -Path $frontendDist -Destination $distFrontend -Recurse -Force
 
 # 5. Generate Standalone Installer Script (install.ps1)
@@ -56,7 +56,7 @@ Write-Host "Installing Phoenix AI Agent..." -ForegroundColor Cyan
 $appData = Join-Path $env:APPDATA "phoenix"
 $binDir = Join-Path $appData "bin"
 $trayDir = Join-Path $appData "tray"
-$frontendDir = Join-Path $appData "apps\frontend\dist"
+$frontendDir = Join-Path $appData "frontend\dist"
 $assetsDir = Join-Path $appData "assets"
 
 New-Item -ItemType Directory -Force -Path $binDir | Out-Null
@@ -69,8 +69,8 @@ $scriptDir = $PSScriptRoot
 Copy-Item -Path "$scriptDir\bin\*" -Destination $binDir -Recurse -Force
 Copy-Item -Path "$scriptDir\tray\*" -Destination $trayDir -Recurse -Force
 Copy-Item -Path "$scriptDir\assets\*" -Destination $assetsDir -Recurse -Force
-if (Test-Path "$scriptDir\apps\frontend\dist") {
-    Copy-Item -Path "$scriptDir\apps\frontend\dist" -Destination (Join-Path $appData "apps\frontend\dist") -Recurse -Force
+if (Test-Path "$scriptDir\frontend\dist") {
+    Copy-Item -Path "$scriptDir\frontend\dist" -Destination (Join-Path $appData "frontend\dist") -Recurse -Force
 }
 
 # Create Shortcuts

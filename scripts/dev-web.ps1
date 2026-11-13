@@ -7,7 +7,7 @@
     to it. A healthy existing local runtime is reused and left running.
 
     Vite proxies `/api/*` requests to PHOENIX_API_URL, as configured in
-    `apps/frontend/vite.config.ts`.
+    `frontend/vite.config.ts`.
 
 .PARAMETER PhoenixUrl
     The runtime's base address. The default matches phoenix.toml's listener.
@@ -31,7 +31,7 @@ param(
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 $repoRoot = Split-Path -Parent $PSScriptRoot
-$frontend = Join-Path $repoRoot "apps/frontend"
+$frontend = Join-Path $repoRoot "frontend"
 $binary = Join-Path $repoRoot "target/debug/phoenix.exe"
 if (-not (Test-Path $binary)) { $binary = Join-Path $repoRoot "target/debug/phoenix" }
 
@@ -39,10 +39,10 @@ if ($Port -lt 1 -or $Port -gt 65535) {
     throw "Port must be between 1 and 65535."
 }
 if (-not (Get-Command pnpm -ErrorAction SilentlyContinue)) {
-    throw "pnpm is required to run the frontend; install the version declared in apps/frontend/package.json."
+    throw "pnpm is required to run the frontend; install the version declared in frontend/package.json."
 }
 if (-not (Test-Path (Join-Path $frontend "node_modules/.bin/vite.cmd"))) {
-    throw "Frontend dependencies are missing; run pnpm install in apps/frontend first."
+    throw "Frontend dependencies are missing; run pnpm install in frontend first."
 }
 
 $apiUri = [Uri]$PhoenixUrl

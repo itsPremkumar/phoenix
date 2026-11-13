@@ -1,6 +1,6 @@
 """Render every workspace view through the running Next.js UI.
 
-For each view id in `apps/frontend/src/lib/workspace-view.ts` this fetches
+For each view id in `frontend/src/lib/workspace-view.ts` this fetches
 `/?view=<id>` from the UI server and records the status, the response size and
 whether the page still shows the loading skeleton (which means the section never
 resolved on the server).
@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 UI = "http://127.0.0.1:3000"
-SOURCE = Path("apps/frontend/src/lib/workspace-view.ts")
+SOURCE = Path("frontend/src/lib/workspace-view.ts")
 
 text = SOURCE.read_text(encoding="utf-8")
 block = text[text.index("export const WORKSPACE_VIEW_IDS") : text.index("] as const")]

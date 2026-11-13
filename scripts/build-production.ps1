@@ -5,7 +5,7 @@
 .DESCRIPTION
   Uses locked dependencies, checks the frontend, builds in a fresh verification
   directory, and creates a new checksummed install under target/production.
-  Never overwrites apps/frontend/dist or installs, migrates data, or deploys.
+  Never overwrites frontend/dist or installs, migrates data, or deploys.
 
   Run from the repository root.
 #>
@@ -29,7 +29,7 @@ $previousDist = $env:PHOENIX_FRONTEND_VERIFY_DIST
 Push-Location $root
 try {
   Invoke-Checked -Program 'node' -Arguments @('--test', '--test-concurrency=1', 'scripts/package-production.test.mjs', 'scripts/production-build.test.mjs')
-  $frontend = Join-Path $root 'apps/frontend'
+  $frontend = Join-Path $root 'frontend'
   $package = Get-Content -LiteralPath (Join-Path $frontend 'package.json') -Raw | ConvertFrom-Json
   $expectedPnpm = $package.packageManager -replace '^pnpm@', ''
   # A parent directory can declare another package manager. Resolve pnpm only
