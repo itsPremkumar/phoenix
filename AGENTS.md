@@ -104,11 +104,19 @@ This is a Cargo workspace (edition 2021, Rust 1.82). Reuse the shared target
 directory to avoid rebuilding the large SurrealDB dependency graph:
 
 ```powershell
+$env:TEMP = 'C:\Users\PREM KUMAR\Videos\phoenix\.tmp'
+$env:TMP = $env:TEMP
 $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
-cargo check -p <touched-crate>
-cargo test -p <touched-crate>
-cargo clippy -p <touched-crate> --all-targets
+cargo check -p <touched-crate> --offline -j 1
+cargo test -p <touched-crate> --offline -j 1
+cargo clippy -p <touched-crate> --all-targets --offline -j 1
 ```
+
+On this Windows host (`x86_64-pc-windows-gnu`, ~6 GB RAM):
+- Pass `--offline -j 1` and keep `TEMP`/`TMP` under `.tmp` to avoid memory/disk thrashing.
+- Fast compilation, builds, recompiles, and rebuilds are configured in `%USERPROFILE%\.cargo\config.toml` via `sccache` 0.19.0 (`C:\Users\PREM KUMAR\.cargo\bin\sccache.exe`, 10 GiB local disk cache at `%LOCALAPPDATA%\Mozilla\sccache\cache`), `protocol = "sparse"`, and `[profile.dev] debug = "line-tables-only"`. Inspect cache hits/misses anytime with `sccache --show-stats` (and reset counters with `sccache --zero-stats`).
+- Linker note: `rust-lld.exe` is available in the Rust sysroot (`lib\rustlib\x86_64-pc-windows-gnu\bin\rust-lld.exe`), but keep the default `gcc` linker driver active for `x86_64-pc-windows-gnu` (do not set `linker = "rust-lld.exe"` directly on `-gnu`, which breaks MinGW CRT/stdio init; `rust-lld.exe` is only suitable if switching to `x86_64-pc-windows-msvc` with MSVC Build Tools).
+- If a build script (e.g., `rustversion`) fails inside an agent tool runner with empty `rustc --version` output (`0xC0000142` / `STATUS_DLL_INIT_FAILED` on child process spawn from freshly compiled `.exe`s), run `cargo build` from a regular local PowerShell terminal to warm `target/` and `sccache`.
 
 Run checks relevant to the changed paths and the user's request. For frontend
 changes, inspect `apps/frontend/package.json` and use its declared typecheck and
