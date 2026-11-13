@@ -14,10 +14,10 @@
     "preview": "vite preview",
     "typecheck": "bunx tsc --noEmit",
     "lint": "bun run typecheck",
-    "test": "node --test src/lib/*.test.mjs",
+    "test": "node --test tests/unit/*.test.mjs",
     "test:branding": "node --test tests/branding.test.mjs",
     "test:extra": "node --test tests/reasoning-effort.test.mjs",
-    "test:phoenix": "node --test src/lib/phoenix/phoenix.test.mjs",
+    "test:phoenix": "node --test tests/unit/phoenix/phoenix.test.mjs",
     "test:e2e": "playwright test",
     "coverage:phoenix": "node scripts/phoenix-coverage.mjs",
     "verify": "pnpm typecheck && pnpm test && pnpm test:phoenix && pnpm test:branding && pnpm test:extra"
