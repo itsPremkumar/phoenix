@@ -2922,6 +2922,9 @@ export default function ChatView({
       setStreamReconnect(null);
       abortRef.current = null;
       runLock.current = false;
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+      }
     }
     return completed;
   };

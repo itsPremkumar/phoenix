@@ -399,7 +399,19 @@ export function ProjectsSection(props: {
 
   useEffect(() => {
     void load();
-    // Initial project/team load only; explicit Refresh re-runs it.
+    const onRefresh = () => {
+      if (!editing && !creatingProject) void load();
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !editing && !creatingProject) {
+        void load();
+      }
+    }, 15000);
+    return () => {
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+      window.clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 

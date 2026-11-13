@@ -14,7 +14,13 @@ import {
   CardStatus,
   Priority,
 } from "@/lib/kanban-board";
-import { listPluginKanbanCards } from "@/lib/kanban";
+import {
+  listPluginKanbanCards,
+  createPluginCard,
+  updatePluginCard,
+  deletePluginCard,
+  movePluginKanbanCard,
+} from "@/lib/kanban";
 import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
 import { uniqueFilterLabels } from "@/lib/kanban-filter-options";
@@ -176,6 +182,19 @@ export function KanbanSection(props: {
 
   useEffect(() => {
     load(boardScope);
+    const onRefresh = () => {
+      if (!editing) void load(boardScope);
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible" && !editing) {
+        void load(boardScope);
+      }
+    }, 12000);
+    return () => {
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+      window.clearInterval(timer);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardScope]);
 
@@ -258,7 +277,12 @@ export function KanbanSection(props: {
     setCards((cs) => saveCard(next, `${labelOf(prev)} → ${labelOf(to)}`));
     if (next.serverId) {
       try {
-        await pushStatus(next, to);
+        await movePluginKanbanCard(
+          next.serverId,
+          to,
+          `${labelOf(prev)} → ${labelOf(to)}`,
+          boardScope,
+        );
       } catch (e) {
         // Only undo our own move: a newer move must not be clobbered.
         const current = loadCards().find((c) => c.id === card.id);
@@ -287,18 +311,47 @@ export function KanbanSection(props: {
       return;
     }
     const existing = cards.find((item) => item.id === card.id);
-    const next = { ...card, title };
+    let next = { ...card, title };
+    if (!existing) {
+      try {
+        const created = await createPluginCard(boardScope, {
+          title,
+          description: next.description,
+          status: next.status,
+          assignee: next.agent,
+          priority: next.priority,
+        });
+        next = { ...next, id: `srv-${created.id}`, serverId: created.id };
+      } catch (e) {
+        setError(`Could not save card to server: ${errMsg(e)}`);
+        return;
+      }
+    } else if (existing.serverId) {
+      try {
+        await updatePluginCard(existing.serverId, {
+          title,
+          description: next.description,
+          assignee: next.agent,
+          priority: next.priority,
+        });
+      } catch (e) {
+        setError(`Could not update card on server: ${errMsg(e)}`);
+        return;
+      }
+    }
     setCards(
       saveCard(next, existing ? "Task details updated." : "Task created."),
     );
     setError(null);
 
-    // A mirrored server card owns its stage. Persist the local fields, then
-    // ask the Gateway to confirm a changed stage; on refusal restore only that
-    // stage while keeping the other saved fields available in the editor.
     if (existing?.serverId && existing.status !== next.status) {
       try {
-        await pushStatus(next, next.status);
+        await movePluginKanbanCard(
+          existing.serverId,
+          next.status,
+          `${labelOf(existing.status)} → ${labelOf(next.status)}`,
+          boardScope,
+        );
       } catch (e) {
         const restored = { ...next, status: existing.status };
         setCards(
@@ -315,12 +368,14 @@ export function KanbanSection(props: {
     setEditing(null);
   };
 
-  const removeEditing = (card: Card) => {
+  const removeEditing = async (card: Card) => {
     if (card.serverId) {
-      setError(
-        "This task is mirrored from the server board, which has no delete route.",
-      );
-      return;
+      try {
+        await deletePluginCard(card.serverId);
+      } catch (e) {
+        setError(`Could not delete card on server: ${errMsg(e)}`);
+        return;
+      }
     }
     setCards(deleteCard(card.id));
     setEditing(null);

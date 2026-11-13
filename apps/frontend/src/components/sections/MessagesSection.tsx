@@ -663,8 +663,13 @@ export function MessagesSection(props: {
 
   useEffect(() => {
     if (live) timer.current = window.setInterval(() => load(true), 10000);
+    const onRefresh = () => {
+      if (live) void load(true);
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
     return () => {
       if (timer.current) window.clearInterval(timer.current);
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, props.threadId]);

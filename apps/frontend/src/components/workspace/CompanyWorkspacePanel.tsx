@@ -109,6 +109,40 @@ export function CompanyWorkspacePanel({
   }, [refresh]);
 
   useEffect(() => {
+    const syncSelected = async () => {
+      void refresh();
+      if (!selected) return;
+      try {
+        const [nextView, nextAnalytics] = await Promise.all([
+          client.workspace(selected),
+          client.analytics(selected),
+        ]);
+        setView(nextView);
+        setAnalytics(nextAnalytics);
+        if (tab === "board") {
+          const nextBoard = await client.board(selected, boardProject || undefined);
+          setBoard(nextBoard.board);
+        }
+      } catch {
+        // Keep current view on background refresh error
+      }
+    };
+    const onRefresh = () => {
+      void syncSelected();
+    };
+    window.addEventListener("phoenix:workspace-refresh", onRefresh);
+    const timer = window.setInterval(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        void syncSelected();
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener("phoenix:workspace-refresh", onRefresh);
+      window.clearInterval(timer);
+    };
+  }, [refresh, client, selected, tab, boardProject]);
+
+  useEffect(() => {
     const request = openCompanyRequest;
     if (!request || !companiesLoaded) return;
     const match = companies.find((company) => company.id === request.companyId);
