@@ -4,7 +4,7 @@ exclude = [
     "frontend/src-tauri",
     "crates/experimental/phoenix-brain-agent",
     "crates/compat",
-    "crates/test-fixtures",
+    "tests/fixtures/extract_cfg_tests",
 ]
 default-members = [
     "crates/hosts/phoenix-cli",
@@ -200,13 +200,13 @@ phoenix-proactive = { path = "crates/plugins/proactive/phoenix-proactive" }
 phoenix-vitals = { path = "crates/plugins/diagnostics/phoenix-vitals" }
 phoenix-supervisor = { path = "crates/hosts/phoenix-supervisor" }
 phoenix-swarm = { path = "crates/plugins/delegation/phoenix-swarm" }
-phoenix-durable-core = { path = "crates/experimental/durable/phoenix-durable-core" }
-phoenix-durable-storage = { path = "crates/experimental/durable/phoenix-durable-storage" }
-phoenix-durable-env = { path = "crates/experimental/durable/phoenix-durable-env" }
-phoenix-durable-agent = { path = "crates/experimental/durable/phoenix-durable-agent" }
-phoenix-durable-ext = { path = "crates/experimental/durable/phoenix-durable-ext" }
-phoenix-durable-plugin = { path = "crates/experimental/durable/phoenix-durable-plugin" }
-phoenix-durable-api = { path = "crates/experimental/durable/phoenix-durable-api" }
+phoenix-durable-core = { path = "crates/platform/durable/phoenix-durable-core" }
+phoenix-durable-storage = { path = "crates/platform/durable/phoenix-durable-storage" }
+phoenix-durable-env = { path = "crates/platform/durable/phoenix-durable-env" }
+phoenix-durable-agent = { path = "crates/platform/durable/phoenix-durable-agent" }
+phoenix-durable-ext = { path = "crates/platform/durable/phoenix-durable-ext" }
+phoenix-durable-plugin = { path = "crates/platform/durable/phoenix-durable-plugin" }
+phoenix-durable-api = { path = "crates/platform/durable/phoenix-durable-api" }
 phoenix-agent-runtime = { path = "crates/plugins/agents/phoenix-agent-runtime" }
 phoenix-agent-types = { path = "crates/contracts/phoenix-agent-types" }
 phoenix-tui-session = { path = "crates/contracts/phoenix-tui-session" }

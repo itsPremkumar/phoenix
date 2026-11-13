@@ -70,7 +70,7 @@ owner = "phoenix-usage-types"
 
 [[crates]]
 name = "phoenix-durable-agent"
-path = "crates/experimental/durable/phoenix-durable-agent"
+path = "crates/platform/durable/phoenix-durable-agent"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-agent"
@@ -79,7 +79,7 @@ owner = "phoenix-durable-agent"
 
 [[crates]]
 name = "phoenix-durable-api"
-path = "crates/experimental/durable/phoenix-durable-api"
+path = "crates/platform/durable/phoenix-durable-api"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-api"
@@ -88,7 +88,7 @@ owner = "phoenix-durable-api"
 
 [[crates]]
 name = "phoenix-durable-core"
-path = "crates/experimental/durable/phoenix-durable-core"
+path = "crates/platform/durable/phoenix-durable-core"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-core"
@@ -97,7 +97,7 @@ owner = "phoenix-durable-core"
 
 [[crates]]
 name = "phoenix-durable-env"
-path = "crates/experimental/durable/phoenix-durable-env"
+path = "crates/platform/durable/phoenix-durable-env"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-env"
@@ -106,7 +106,7 @@ owner = "phoenix-durable-env"
 
 [[crates]]
 name = "phoenix-durable-ext"
-path = "crates/experimental/durable/phoenix-durable-ext"
+path = "crates/platform/durable/phoenix-durable-ext"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-ext"
@@ -115,7 +115,7 @@ owner = "phoenix-durable-ext"
 
 [[crates]]
 name = "phoenix-durable-plugin"
-path = "crates/experimental/durable/phoenix-durable-plugin"
+path = "crates/platform/durable/phoenix-durable-plugin"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-plugin"
@@ -124,7 +124,7 @@ owner = "phoenix-durable-plugin"
 
 [[crates]]
 name = "phoenix-durable-storage"
-path = "crates/experimental/durable/phoenix-durable-storage"
+path = "crates/platform/durable/phoenix-durable-storage"
 role = "zone"
 status = "planned"
 concern = "phoenix-durable-storage"
@@ -1247,7 +1247,7 @@ owner = "phoenix-projects"
 
 [[crates]]
 name = "extract_cfg_tests"
-path = "crates/test-fixtures/extract_cfg_tests"
+path = "tests/fixtures/extract_cfg_tests"
 role = "toolkit"
 status = "live"
 concern = "extract_cfg_tests"

@@ -51,12 +51,12 @@
 "contracts/phoenix-sdk-types/src/custom_requests.rs" = 2
 "contracts/phoenix-tui-session/src/lib.rs" = 3
 "contracts/phoenix-usage-types/src/lib.rs" = 1
-"experimental/durable/phoenix-durable-agent/src/builtins.rs" = 1
-"experimental/durable/phoenix-durable-agent/src/executor.rs" = 1
-"experimental/durable/phoenix-durable-core/src/conversation.rs" = 3
-"experimental/durable/phoenix-durable-core/src/doc.rs" = 3
-"experimental/durable/phoenix-durable-core/src/harness.rs" = 7
-"experimental/durable/phoenix-durable-storage/src/conformance.rs" = 6
+"platform/durable/phoenix-durable-agent/src/builtins.rs" = 1
+"platform/durable/phoenix-durable-agent/src/executor.rs" = 1
+"platform/durable/phoenix-durable-core/src/conversation.rs" = 3
+"platform/durable/phoenix-durable-core/src/doc.rs" = 3
+"platform/durable/phoenix-durable-core/src/harness.rs" = 7
+"platform/durable/phoenix-durable-storage/src/conformance.rs" = 6
 "experimental/phoenix-brain-agent/src/agent/service/builder.rs" = 38
 "experimental/phoenix-brain-agent/src/agent/service/compaction.rs" = 1
 "experimental/phoenix-brain-agent/src/agent/service/feedback.rs" = 3
@@ -1009,4 +1009,3 @@
 "plugins/work/phoenix-deliverables/src/lib.rs" = 7
 "plugins/work/phoenix-kanban/src/kanban.rs" = 8
 "plugins/work/phoenix-kanban/src/storage/surrealdb.rs" = 4
-"test-fixtures/extract_cfg_tests/src/main.rs" = 8
