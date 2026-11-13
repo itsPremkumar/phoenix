@@ -161,6 +161,14 @@ async fn get_workspace(
         .workspace
         .sync_projects_with_store(&resolved.company_id)
         .await?;
+    state
+        .workspace
+        .sync_board_with_store(&resolved.company_id)
+        .await?;
+    state
+        .workspace
+        .sync_rooms_with_store(&resolved.company_id)
+        .await?;
     let view = state.workspace.workspace(&resolved.company_id, None).await?;
     Ok(Json(json!(view)))
 }
@@ -211,6 +219,10 @@ async fn get_board(
     Query(query): Query<BoardQuery>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
+    state
+        .workspace
+        .sync_board_with_store(&resolved.company_id)
+        .await?;
     let board = state
         .workspace
         .board(&resolved.company_id, query.project.as_deref())?;
@@ -225,6 +237,10 @@ async fn create_card(
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
     let card = state.workspace.create_card(&resolved.company_id, request)?;
+    state
+        .workspace
+        .sync_card_row(&resolved.company_id, &card)
+        .await?;
     Ok(Json(json!({"card": card})))
 }
 
@@ -239,6 +255,10 @@ async fn move_card(
         &card,
         CardStatus::parse(&request.status),
     )?;
+    state
+        .workspace
+        .sync_card_row(&resolved.company_id, &moved)
+        .await?;
     Ok(Json(json!({"card": moved})))
 }
 
@@ -247,6 +267,10 @@ async fn list_rooms(
     Path(company): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
+    state
+        .workspace
+        .sync_rooms_with_store(&resolved.company_id)
+        .await?;
     let rooms = state.workspace.rooms(&resolved.company_id)?;
     Ok(Json(json!({"rooms": rooms})))
 }
@@ -256,6 +280,10 @@ async fn read_room(
     Path((company, room)): Path<(String, String)>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
+    state
+        .workspace
+        .sync_rooms_with_store(&resolved.company_id)
+        .await?;
     let room = state.workspace.room(&resolved.company_id, &room)?;
     Ok(Json(json!(room)))
 }
@@ -266,6 +294,10 @@ async fn open_direct_room(
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
     let room = state.workspace.direct_room(&resolved.company_id, &bot)?;
+    state
+        .workspace
+        .sync_rooms_with_store(&resolved.company_id)
+        .await?;
     Ok(Json(json!({"room": room})))
 }
 
@@ -280,6 +312,10 @@ async fn post_message(
         state
             .workspace
             .post_message(&resolved.company_id, &room, &sender, &request.content)?;
+    state
+        .workspace
+        .sync_room_message(&resolved.company_id, &room, &message)
+        .await?;
     Ok(Json(json!({"message": message})))
 }
 

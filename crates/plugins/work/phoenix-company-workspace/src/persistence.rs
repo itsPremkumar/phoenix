@@ -359,6 +359,8 @@ impl CompanyWorkspace {
         // bots.
         self.ensure_profiles(&company_id).await?;
         self.sync_projects_with_store(&company_id).await?;
+        self.sync_board_with_store(&company_id).await?;
+        self.sync_rooms_with_store(&company_id).await?;
         // And the links are kept, so the next restore does not have to make
         // them again.
         self.save_now(&company_id).await?;

@@ -471,6 +471,16 @@ pub struct CompanyWorkspace {
     /// projects created in Company Workspace and projects in the Projects tab
     /// share one durable store.
     project_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>>,
+    /// The canonical kanban repository, when the host provides one.
+    ///
+    /// Company boards are `company:{company_id}` scopes in the canonical `task`
+    /// table via `phoenix_kanban::KanbanRepository`, so cards created in Company
+    /// Workspace and cards in the Kanban tab share one durable store.
+    kanban_repo: Mutex<Option<Arc<dyn phoenix_kanban::KanbanRepository>>>,
+    /// The canonical group graph repository, when the host provides one.
+    group_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>>>,
+    /// The canonical agent message repository, when the host provides one.
+    message_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>>>,
 }
 
 impl std::fmt::Debug for CompanyWorkspace {
@@ -489,6 +499,9 @@ impl CompanyWorkspace {
             snapshot_writes: Arc::new(tokio::sync::Mutex::new(())),
             profiles: Mutex::new(None),
             project_repo: Mutex::new(None),
+            kanban_repo: Mutex::new(None),
+            group_repo: Mutex::new(None),
+            message_repo: Mutex::new(None),
         }
     }
 
@@ -502,8 +515,47 @@ impl CompanyWorkspace {
         self
     }
 
+    /// Give the workspace the canonical kanban repository.
+    pub fn with_kanban(&self, repo: Arc<dyn phoenix_kanban::KanbanRepository>) -> &Self {
+        let mut slot = self.kanban_repo.lock().unwrap_or_else(|error| error.into_inner());
+        *slot = Some(repo);
+        self
+    }
+
+    /// Give the workspace the canonical group graph and agent message repositories.
+    pub fn with_groups(
+        &self,
+        groups: Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>,
+        messages: Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>,
+    ) -> &Self {
+        *self.group_repo.lock().unwrap_or_else(|error| error.into_inner()) = Some(groups);
+        *self.message_repo.lock().unwrap_or_else(|error| error.into_inner()) = Some(messages);
+        self
+    }
+
     fn project_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>> {
         self.project_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn kanban_repo(&self) -> Option<Arc<dyn phoenix_kanban::KanbanRepository>> {
+        self.kanban_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn group_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository>> {
+        self.group_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    fn message_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::AgentMessageRepository>> {
+        self.message_repo
             .lock()
             .unwrap_or_else(|error| error.into_inner())
             .clone()
@@ -526,11 +578,7 @@ impl CompanyWorkspace {
         {
             return Ok(());
         }
-        let state_str = match project.status {
-            ProjectStatus::Planned => "planned",
-            ProjectStatus::Active => "active",
-            ProjectStatus::Completed => "completed",
-        };
+        let state_str = project.status.as_str();
         let row = phoenix_storage_surrealdb::ProjectRow {
             id: project.id.clone(),
             name: project.name.clone(),
@@ -578,11 +626,10 @@ impl CompanyWorkspace {
             if list.iter().any(|p| p.id == row.id || p.name == row.name) {
                 continue;
             }
-            let status = match row.state.as_str() {
-                "completed" | "done" => ProjectStatus::Completed,
-                "planned" => ProjectStatus::Planned,
+            let status = ProjectStatus::parse(&row.state).unwrap_or_else(|| match row.state.as_str() {
+                "completed" | "done" => ProjectStatus::Shipped,
                 _ => ProjectStatus::Active,
-            };
+            });
             let created_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
                 .map(|dt| dt.with_timezone(&Utc))
                 .unwrap_or_else(|_| Utc::now());
@@ -596,6 +643,277 @@ impl CompanyWorkspace {
                 milestones: Vec::new(),
                 created_at,
             });
+        }
+        Ok(())
+    }
+
+    /// Upsert one company card into the canonical `task` table on `company:{company_id}`.
+    pub async fn sync_card_row(
+        &self,
+        company_id: &str,
+        card: &KanbanCard,
+    ) -> Result<(), WorkspaceError> {
+        let Some(repo) = self.kanban_repo() else {
+            return Ok(());
+        };
+        let board_id = phoenix_kanban::storage::surrealdb::company_board(company_id);
+        let mut card = card.clone();
+        if card.company_id.is_none() {
+            card.company_id = Some(company_id.to_string());
+        }
+        repo.save_card(&board_id, &card)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))
+    }
+
+    /// Reconcile a company's board with the canonical `task` table (`company:{company_id}`):
+    /// push snapshot-only cards to `phoenix-kanban` and pull/merge store cards into
+    /// the workspace view.
+    pub async fn sync_board_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
+        let Some(repo) = self.kanban_repo() else {
+            return Ok(());
+        };
+        let board_id = phoenix_kanban::storage::surrealdb::company_board(company_id);
+        let store_cards = repo
+            .list_cards(&board_id, None, None)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+
+        let to_push: Vec<KanbanCard> = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            let local_cards = state
+                .boards
+                .get(company_id)
+                .map(|board| board.cards.as_slice())
+                .unwrap_or(&[]);
+            local_cards
+                .iter()
+                .filter(|card| !store_cards.iter().any(|remote| remote.id == card.id))
+                .cloned()
+                .collect()
+        };
+        for card in &to_push {
+            self.sync_card_row(company_id, card).await?;
+        }
+
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            if let Some(board) = state.boards.get_mut(company_id) {
+                for mut remote in store_cards {
+                    if remote.company_id.is_none() {
+                        remote.company_id = Some(company_id.to_string());
+                    }
+                    if let Some(local) = board.cards.iter_mut().find(|c| c.id == remote.id) {
+                        if remote.updated_at > local.updated_at {
+                            *local = remote;
+                        }
+                    } else {
+                        board.cards.push(remote);
+                    }
+                }
+            }
+        }
+        self.recalculate_workload(company_id);
+        Ok(())
+    }
+
+    fn company_group_name(company_id: &str, room_name: &str) -> String {
+        format!("company:{company_id}:{room_name}")
+    }
+
+    async fn ensure_group_row(
+        &self,
+        groups: &dyn phoenix_storage_surrealdb::GroupGraphRepository,
+        company_id: &str,
+        room: &GroupRoom,
+    ) -> Result<phoenix_storage_surrealdb::groups::GroupRow, WorkspaceError> {
+        let group_name = Self::company_group_name(company_id, &room.name);
+        let owner = phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE;
+        let existing = match groups.get_group_by_name_for_owner(&group_name, owner).await {
+            Ok(Some(row)) => Some(row),
+            Ok(None) => groups
+                .get_group_by_name(&group_name)
+                .await
+                .map_err(|error| WorkspaceError::Storage(error.to_string()))?,
+            Err(error) => return Err(WorkspaceError::Storage(error.to_string())),
+        };
+        let policy = json!({
+            "mode": room.mode,
+            "category": room.category,
+            "company_id": company_id,
+            "room": room.name,
+        })
+        .to_string();
+        let group = match existing {
+            Some(row) => row,
+            None => {
+                let row = phoenix_storage_surrealdb::groups::GroupRow {
+                    id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
+                    name: group_name,
+                    parent_id: None,
+                    project_id: None,
+                    description: room.description.clone(),
+                    state: room.status.as_str().to_string(),
+                    policy,
+                    owner_id: Some(owner.to_string()),
+                    created_at: room.created_at.to_rfc3339(),
+                    updated_at: Some(room.updated_at.to_rfc3339()),
+                    archived_at: None,
+                };
+                groups
+                    .insert_group(&row)
+                    .await
+                    .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+                row
+            }
+        };
+        let current = groups
+            .list_group_members(&group.id)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        for member in &room.members {
+            if !current.iter().any(|row| &row.bot_name == member) {
+                groups
+                    .add_group_member(&group.id, member, None)
+                    .await
+                    .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            }
+        }
+        Ok(group)
+    }
+
+    /// Persist one company room message into `phoenix_group` + `agent_message`.
+    pub async fn sync_room_message(
+        &self,
+        company_id: &str,
+        room_name: &str,
+        message: &ChatMessage,
+    ) -> Result<(), WorkspaceError> {
+        let (Some(groups), Some(messages)) = (self.group_repo(), self.message_repo()) else {
+            return Ok(());
+        };
+        let room = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .rooms
+                .get(company_id)
+                .and_then(|rooms| rooms.iter().find(|entry| entry.room.name == room_name))
+                .map(|entry| entry.room.clone())
+        };
+        let Some(room) = room else {
+            return Ok(());
+        };
+        let group = self.ensure_group_row(groups.as_ref(), company_id, &room).await?;
+        if messages
+            .get_owner_message(&message.id)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let kind = if message.kind.trim().is_empty() {
+            "text".to_string()
+        } else {
+            message.kind.clone()
+        };
+        let row = phoenix_storage_surrealdb::AgentMessageRow {
+            id: message.id.clone(),
+            swarm_id: None,
+            topic: None,
+            from_bot: message.sender.clone(),
+            to_bot: message.to.clone(),
+            kind,
+            content: message.content.clone(),
+            payload: serde_json::to_string(message).unwrap_or_else(|_| "{}".into()),
+            correlation_id: None,
+            group_id: Some(group.id),
+            reply_to: message.reply_to.clone(),
+            pinned: message.pinned,
+            status: if message.read == Some(true) {
+                "read".into()
+            } else {
+                "unread".into()
+            },
+            read_at: message
+                .read
+                .filter(|read| *read)
+                .map(|_| message.at.to_rfc3339()),
+            acked_at: None,
+            created_at: message.at.to_rfc3339(),
+        };
+        messages
+            .insert_owner_message(&row)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Reconcile company rooms and transcripts with `phoenix_group` and `agent_message`.
+    pub async fn sync_rooms_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
+        let (Some(groups), Some(messages)) = (self.group_repo(), self.message_repo()) else {
+            return Ok(());
+        };
+        let local_rooms = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.rooms.get(company_id).cloned().unwrap_or_default()
+        };
+        for entry in &local_rooms {
+            let group = self
+                .ensure_group_row(groups.as_ref(), company_id, &entry.room)
+                .await?;
+            let store_rows = messages
+                .list_owner_messages(Some(&group.id), None, 500)
+                .await
+                .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+            for msg in &entry.messages {
+                if !store_rows.iter().any(|row| row.id == msg.id) {
+                    self.sync_room_message(company_id, &entry.room.name, msg)
+                        .await?;
+                }
+            }
+            let mut pulled = Vec::new();
+            for row in store_rows {
+                if entry.messages.iter().any(|m| m.id == row.id) {
+                    continue;
+                }
+                let msg = if let Ok(mut parsed) = serde_json::from_str::<ChatMessage>(&row.payload) {
+                    if parsed.id.is_empty() {
+                        parsed.id = row.id.clone();
+                    }
+                    if parsed.room_name.is_none() {
+                        parsed.room_name = Some(entry.room.name.clone());
+                    }
+                    parsed
+                } else {
+                    let at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
+                        .map(|dt| dt.with_timezone(&Utc))
+                        .unwrap_or_else(|_| Utc::now());
+                    let mut m = ChatMessage::new(row.id, row.from_bot, row.content, row.kind)
+                        .in_room(&entry.room.name);
+                    m.at = at;
+                    m.to = row.to_bot;
+                    m.reply_to = row.reply_to;
+                    m.pinned = row.pinned;
+                    m.read = Some(row.status == "read");
+                    m
+                };
+                pulled.push(msg);
+            }
+            if !pulled.is_empty() {
+                let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+                if let Some(rooms) = state.rooms.get_mut(company_id) {
+                    if let Some(target) = rooms.iter_mut().find(|r| r.room.name == entry.room.name)
+                    {
+                        for msg in pulled {
+                            if !target.messages.iter().any(|m| m.id == msg.id) {
+                                target.messages.push(msg);
+                            }
+                        }
+                        target.messages.sort_by_key(|m| m.at);
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -2017,6 +2335,14 @@ impl WorkspacePlugin {
             phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
         );
         workspace.with_projects(project_repo);
+        let kanban_repo = Arc::new(phoenix_kanban::SurrealKanbanStore::new(store.clone()));
+        workspace.with_kanban(kanban_repo);
+        let repos = store.repositories();
+        let group_repo = repos.group_graph.clone();
+        let message_repo = repos
+            .agent_messages
+            .scoped_to(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+        workspace.with_groups(group_repo, message_repo);
         workspace.attach_store(Arc::new(persistence::KvSnapshotStore::new(store)));
         if let Some(bots) = bots {
             workspace.with_profiles(bots);
@@ -2293,6 +2619,13 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
+                if let Err(error) = self
+                    .workspace
+                    .sync_board_with_store(&resolved.company_id)
+                    .await
+                {
+                    return ToolOutput::error(error.to_string());
+                }
                 let project = arguments.get("project").and_then(Value::as_str);
                 match self.workspace.board(&resolved.company_id, project) {
                     Ok(board) => Ok(json!({"board": board, "metrics": board.metrics()})),
@@ -2337,7 +2670,16 @@ impl WorkspaceTool {
                             .to_string(),
                     },
                 ) {
-                    Ok(card) => Ok(json!({"card": card})),
+                    Ok(card) => {
+                        if let Err(error) = self
+                            .workspace
+                            .sync_card_row(&resolved.company_id, &card)
+                            .await
+                        {
+                            return ToolOutput::error(error.to_string());
+                        }
+                        Ok(json!({"card": card}))
+                    }
                     Err(error) => Err(error),
                 }
             }
@@ -2360,7 +2702,16 @@ impl WorkspaceTool {
                     card,
                     CardStatus::parse(status),
                 ) {
-                    Ok(card) => Ok(json!({"card": card})),
+                    Ok(card) => {
+                        if let Err(error) = self
+                            .workspace
+                            .sync_card_row(&resolved.company_id, &card)
+                            .await
+                        {
+                            return ToolOutput::error(error.to_string());
+                        }
+                        Ok(json!({"card": card}))
+                    }
                     Err(error) => Err(error),
                 }
             }
@@ -2372,6 +2723,13 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
+                if let Err(error) = self
+                    .workspace
+                    .sync_board_with_store(&resolved.company_id)
+                    .await
+                {
+                    return ToolOutput::error(error.to_string());
+                }
                 let project = arguments.get("project").and_then(Value::as_str);
                 match self.workspace.board_metrics(&resolved.company_id, project) {
                     Ok(metrics) => Ok(json!({"metrics": metrics})),
@@ -2386,6 +2744,13 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
+                if let Err(error) = self
+                    .workspace
+                    .sync_rooms_with_store(&resolved.company_id)
+                    .await
+                {
+                    return ToolOutput::error(error.to_string());
+                }
                 match self.workspace.rooms(&resolved.company_id) {
                     Ok(rooms) => Ok(json!({"rooms": rooms})),
                     Err(error) => Err(error),
@@ -2401,6 +2766,13 @@ impl WorkspaceTool {
                     Ok(company) => company,
                     Err(error) => return ToolOutput::error(error.to_string()),
                 };
+                if let Err(error) = self
+                    .workspace
+                    .sync_rooms_with_store(&resolved.company_id)
+                    .await
+                {
+                    return ToolOutput::error(error.to_string());
+                }
                 match self.workspace.room(&resolved.company_id, room) {
                     Ok(room) => Ok(json!(room)),
                     Err(error) => Err(error),
@@ -2426,7 +2798,16 @@ impl WorkspaceTool {
                     .workspace
                     .post_message(&resolved.company_id, room, sender, content)
                 {
-                    Ok(message) => Ok(json!({"message": message})),
+                    Ok(message) => {
+                        if let Err(error) = self
+                            .workspace
+                            .sync_room_message(&resolved.company_id, room, &message)
+                            .await
+                        {
+                            return ToolOutput::error(error.to_string());
+                        }
+                        Ok(json!({"message": message}))
+                    }
                     Err(error) => Err(error),
                 }
             }

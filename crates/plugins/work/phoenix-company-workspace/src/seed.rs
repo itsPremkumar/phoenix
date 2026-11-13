@@ -36,6 +36,8 @@ pub async fn seed_demo(workspace: &CompanyWorkspace) -> Result<Vec<CompanySpec>,
             .await?;
         decorate(workspace, &company.company_id)?;
         workspace.sync_projects_with_store(&company.company_id).await?;
+        workspace.sync_board_with_store(&company.company_id).await?;
+        workspace.sync_rooms_with_store(&company.company_id).await?;
         created.push(company);
     }
     Ok(created)
