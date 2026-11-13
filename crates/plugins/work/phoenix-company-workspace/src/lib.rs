@@ -465,6 +465,12 @@ pub struct CompanyWorkspace {
     /// when it hires one, and links it, so the roster and the Bots view are the
     /// same bot rather than two records that look alike.
     profiles: Mutex<Option<Arc<phoenix_bot::BotService>>>,
+    /// The canonical project repository, when the host provides one.
+    ///
+    /// Company projects are `phoenix_project` rows with `company_id` set, so
+    /// projects created in Company Workspace and projects in the Projects tab
+    /// share one durable store.
+    project_repo: Mutex<Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>>>,
 }
 
 impl std::fmt::Debug for CompanyWorkspace {
@@ -482,7 +488,116 @@ impl CompanyWorkspace {
             snapshots: Mutex::new(None),
             snapshot_writes: Arc::new(tokio::sync::Mutex::new(())),
             profiles: Mutex::new(None),
+            project_repo: Mutex::new(None),
         }
+    }
+
+    /// Give the workspace the canonical project repository.
+    pub fn with_projects(
+        &self,
+        repo: Arc<dyn phoenix_storage_surrealdb::ProjectRepository>,
+    ) -> &Self {
+        let mut slot = self.project_repo.lock().unwrap_or_else(|error| error.into_inner());
+        *slot = Some(repo);
+        self
+    }
+
+    fn project_repo(&self) -> Option<Arc<dyn phoenix_storage_surrealdb::ProjectRepository>> {
+        self.project_repo
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+
+    /// Upsert one company project into the canonical `phoenix_project` table.
+    pub async fn sync_project_row(
+        &self,
+        company_id: &str,
+        project: &Project,
+    ) -> Result<(), WorkspaceError> {
+        let Some(repo) = self.project_repo() else {
+            return Ok(());
+        };
+        if repo
+            .get_project(&project.id)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let state_str = match project.status {
+            ProjectStatus::Planned => "planned",
+            ProjectStatus::Active => "active",
+            ProjectStatus::Completed => "completed",
+        };
+        let row = phoenix_storage_surrealdb::ProjectRow {
+            id: project.id.clone(),
+            name: project.name.clone(),
+            description: Some(project.summary.clone()),
+            constitution: "{}".to_string(),
+            phase: "execution".to_string(),
+            state: state_str.to_string(),
+            owner_id: Some(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE.to_string()),
+            created_at: project.created_at.to_rfc3339(),
+            updated_at: Some(Utc::now().to_rfc3339()),
+            archived_at: None,
+            company_id: Some(company_id.to_string()),
+            folder: None,
+            presentation: None,
+        };
+        repo.upsert_project(&row)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))
+    }
+
+    /// Reconcile company projects with the canonical `phoenix_project` table:
+    /// push any snapshot-only projects to `phoenix_project`, and pull any
+    /// `phoenix_project` rows tagged with `company_id` into the workspace view.
+    pub async fn sync_projects_with_store(&self, company_id: &str) -> Result<(), WorkspaceError> {
+        let Some(repo) = self.project_repo() else {
+            return Ok(());
+        };
+        let existing = {
+            let state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.projects.get(company_id).cloned().unwrap_or_default()
+        };
+        for project in &existing {
+            self.sync_project_row(company_id, project).await?;
+        }
+        let store_rows = repo
+            .list_projects(500)
+            .await
+            .map_err(|error| WorkspaceError::Storage(error.to_string()))?;
+        let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+        let list = state.projects.entry(company_id.to_string()).or_default();
+        for row in store_rows {
+            if row.archived_at.is_some() || row.company_id.as_deref() != Some(company_id) {
+                continue;
+            }
+            if list.iter().any(|p| p.id == row.id || p.name == row.name) {
+                continue;
+            }
+            let status = match row.state.as_str() {
+                "completed" | "done" => ProjectStatus::Completed,
+                "planned" => ProjectStatus::Planned,
+                _ => ProjectStatus::Active,
+            };
+            let created_at = chrono::DateTime::parse_from_rfc3339(&row.created_at)
+                .map(|dt| dt.with_timezone(&Utc))
+                .unwrap_or_else(|_| Utc::now());
+            list.push(Project {
+                id: row.id,
+                company_id: company_id.to_string(),
+                name: row.name,
+                summary: row.description.unwrap_or_default(),
+                status,
+                lead_bot: None,
+                milestones: Vec::new(),
+                created_at,
+            });
+        }
+        Ok(())
     }
 
     /// Give the workspace the bot service it creates profiles with.
@@ -1897,6 +2012,11 @@ impl WorkspacePlugin {
     ) -> Self {
         let repository = Arc::new(InMemoryCompanyRepository::new());
         let workspace = Arc::new(CompanyWorkspace::new(repository));
+        let project_repo = phoenix_storage_surrealdb::ProjectRepository::scoped_to(
+            &store,
+            phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+        );
+        workspace.with_projects(project_repo);
         workspace.attach_store(Arc::new(persistence::KvSnapshotStore::new(store)));
         if let Some(bots) = bots {
             workspace.with_profiles(bots);
@@ -2114,10 +2234,19 @@ impl WorkspaceTool {
                     return ToolOutput::error("company is required");
                 };
                 match self.workspace.resolve(company).await {
-                    Ok(company) => match self.workspace.projects(&company.company_id) {
-                        Ok(projects) => Ok(json!({"projects": projects})),
-                        Err(error) => Err(error),
-                    },
+                    Ok(company) => {
+                        if let Err(error) = self
+                            .workspace
+                            .sync_projects_with_store(&company.company_id)
+                            .await
+                        {
+                            return ToolOutput::error(error.to_string());
+                        }
+                        match self.workspace.projects(&company.company_id) {
+                            Ok(projects) => Ok(json!({"projects": projects})),
+                            Err(error) => Err(error),
+                        }
+                    }
                     Err(error) => Err(error),
                 }
             }
@@ -2143,7 +2272,16 @@ impl WorkspaceTool {
                         lead_bot: None,
                     },
                 ) {
-                    Ok(project) => Ok(json!({"project": project})),
+                    Ok(project) => {
+                        if let Err(error) = self
+                            .workspace
+                            .sync_project_row(&resolved.company_id, &project)
+                            .await
+                        {
+                            return ToolOutput::error(error.to_string());
+                        }
+                        Ok(json!({"project": project}))
+                    }
                     Err(error) => Err(error),
                 }
             }

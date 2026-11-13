@@ -156,7 +156,12 @@ async fn get_workspace(
     State(state): State<ApiState>,
     Path(company): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
-    let view = state.workspace.workspace(&company, None).await?;
+    let resolved = state.workspace.resolve(&company).await?;
+    state
+        .workspace
+        .sync_projects_with_store(&resolved.company_id)
+        .await?;
+    let view = state.workspace.workspace(&resolved.company_id, None).await?;
     Ok(Json(json!(view)))
 }
 
@@ -175,6 +180,10 @@ async fn list_projects(
     Path(company): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
+    state
+        .workspace
+        .sync_projects_with_store(&resolved.company_id)
+        .await?;
     Ok(Json(json!({
         "projects": state.workspace.projects(&resolved.company_id)?
     })))
@@ -189,6 +198,10 @@ async fn create_project(
     let project = state
         .workspace
         .create_project(&resolved.company_id, request)?;
+    state
+        .workspace
+        .sync_project_row(&resolved.company_id, &project)
+        .await?;
     Ok(Json(json!({"project": project})))
 }
 
