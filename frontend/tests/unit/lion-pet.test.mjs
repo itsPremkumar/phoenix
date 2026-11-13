@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const source = readFileSync(new URL("../../src/components/lion-pet/lion-pet-model.ts", import.meta.url), "utf8");
 const { outputText } = ts.transpileModule(source, {

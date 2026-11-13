@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const { chatSupportId, chatSupportLine } = await import(moduleUrl("chat-support-id"));
 const { chatRequestErrorMessage } = await import(moduleUrl("chat-request-error"));

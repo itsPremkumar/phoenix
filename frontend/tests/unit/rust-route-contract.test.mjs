@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { assertRustRoutes } from "../../src/lib/test-support/rust-route-contract.mjs";
+import { assertRustRoutes } from "../support/rust-route-contract.mjs";
 
 function fixture({ routes = 'Router::new().route("/api/example", get(read).post(write))', mount = ".merge(example::router())" } = {}) {
   const sources = {

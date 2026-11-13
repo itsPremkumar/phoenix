@@ -14,7 +14,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const source = readFileSync(
-  new URL("../src/lib/reasoning-effort.ts", import.meta.url),
+  new URL("../../src/lib/reasoning-effort.ts", import.meta.url),
   "utf8",
 );
 const code = ts.transpileModule(source, {
@@ -378,15 +378,15 @@ test("an unresolvable model id is reported as fixed, never as a load failure", (
 // same way the other client contract tests in this repo do.
 
 const chatView = readFileSync(
-  new URL("../src/components/ChatView.tsx", import.meta.url),
+  new URL("../../src/components/ChatView.tsx", import.meta.url),
   "utf8",
 );
 const composer = readFileSync(
-  new URL("../src/components/Composer.tsx", import.meta.url),
+  new URL("../../src/components/Composer.tsx", import.meta.url),
   "utf8",
 );
 const picker = readFileSync(
-  new URL("../src/components/ReasoningEffortPicker.tsx", import.meta.url),
+  new URL("../../src/components/ReasoningEffortPicker.tsx", import.meta.url),
   "utf8",
 );
 

@@ -4,7 +4,7 @@ import ts from "typescript";
 const urls = new Map();
 export function moduleUrl(name) {
   if (urls.has(name)) return urls.get(name);
-  let source = readFileSync(new URL(`./${name}.ts`, import.meta.url), "utf8");
+  let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
   // Pure modules with no imports are loaded directly; modules whose relative
   // imports must resolve to the transpiled form get rewritten. A type-only
   // `import type` erases during transpile, so `@/types/chat` needs no entry

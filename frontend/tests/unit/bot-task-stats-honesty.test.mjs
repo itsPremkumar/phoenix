@@ -23,7 +23,7 @@ import { createRequire } from "node:module";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const require = createRequire(import.meta.url);
 const resolveUrl = (specifier) => require("node:url").pathToFileURL(require.resolve(specifier)).href;

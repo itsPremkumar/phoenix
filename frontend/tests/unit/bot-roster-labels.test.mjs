@@ -26,7 +26,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const { botRosterLabel, collidingBotLabels, botDisplayName } = await import("../../src/types/bots.ts")
   .catch(() => import(moduleUrl("../types/bots")))

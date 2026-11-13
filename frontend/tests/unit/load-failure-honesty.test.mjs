@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 const transpile = (source) =>

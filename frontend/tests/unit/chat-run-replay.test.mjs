@@ -18,7 +18,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const capture = JSON.parse(
-  readFileSync(new URL("../../src/lib/fixtures/chat-run-capture.json", import.meta.url), "utf8"),
+  readFileSync(new URL("../fixtures/chat-run-capture.json", import.meta.url), "utf8"),
 );
 
 const source = readFileSync(new URL("../../src/lib/sse-reducer.ts", import.meta.url), "utf8");

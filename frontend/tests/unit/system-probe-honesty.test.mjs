@@ -20,7 +20,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { supervisionStubSource } from "../../src/lib/test-supervision-stub.mjs";
+import { supervisionStubSource } from "../support/test-supervision-stub.mjs";
 
 const toDataUrl = (source) => `data:text/javascript;charset=utf-8,${encodeURIComponent(source)}`;
 

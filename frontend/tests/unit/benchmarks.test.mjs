@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import ts from "typescript";
-import { assertRustRoutes, coreMount } from "../../src/lib/test-support/rust-route-contract.mjs";
+import { assertRustRoutes, coreMount } from "../support/rust-route-contract.mjs";
 
 const transpile = (file) =>
   ts.transpileModule(readFileSync(new URL(`../../src/lib/${file}`, import.meta.url), "utf8"), {

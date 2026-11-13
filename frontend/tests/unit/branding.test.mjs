@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import ts from "typescript";
-import { documentBranding } from "../scripts/document-branding.mjs";
+import { documentBranding } from "../../scripts/document-branding.mjs";
 
-const source = (path) => readFile(new URL(`../src/${path}`, import.meta.url), "utf8");
+const source = (path) => readFile(new URL(`../../src/${path}`, import.meta.url), "utf8");
 
 async function loadModule(path) {
   const { outputText } = ts.transpileModule(await source(path), {
@@ -252,12 +252,12 @@ test("neutral branding has a single immutable display name", () => {
 test("metadata and visible UI consume centralized branding", async () => {
   // Vite transforms the actual HTML shell; a deleted Next layout is not a
   // metadata consumer. Exercise the transform and pin its build integration.
-  const shell = await readFile(new URL("../index.html", import.meta.url), "utf8");
+  const shell = await readFile(new URL("../../index.html", import.meta.url), "utf8");
   const document = documentBranding(shell, branding);
   assert.ok(document.includes(`<title>${branding.name}</title>`));
   assert.ok(document.includes(`<meta name="description" content="${branding.description}" />`));
   assert.ok(document.includes('src="/src/main.tsx"'), "the real application entrypoint remains mounted");
-  const config = await readFile(new URL("../vite.config.ts", import.meta.url), "utf8");
+  const config = await readFile(new URL("../../vite.config.ts", import.meta.url), "utf8");
   assert.ok(config.includes('import { branding } from "./src/lib/branding";'));
   assert.match(config, /transformIndexHtml\(html\)\s*\{\s*return documentBranding\(html, branding\)/);
   const consumers = {

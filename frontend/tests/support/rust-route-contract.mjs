@@ -1,10 +1,10 @@
 // Test-only source pins. Registration/composition is not proof of live auth, storage, or E2E behavior.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { maskRust, rustFunctions } from "../../../../../scripts/surrealdb-audit.mjs";
-import { sourceDeclarations } from "../../../../../scripts/production-inventory.mjs";
+import { maskRust, rustFunctions } from "../../../scripts/surrealdb-audit.mjs";
+import { sourceDeclarations } from "../../../scripts/production-inventory.mjs";
 
-const API_SOURCE = new URL("../../../../../crates/hosts/phoenix-api/src/", import.meta.url);
+const API_SOURCE = new URL("../../../crates/hosts/phoenix-api/src/", import.meta.url);
 
 function routerBody(file, operation, read) {
   assert.ok(!file.startsWith("/") && !file.includes(".."), "source pin must stay inside the Rust API source");

@@ -69,3 +69,5 @@ target-e2e/
 runs/e2e/
 playwright-report/
 test-results/
+*.tsbuildinfo
+.verification/

@@ -14,7 +14,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 // `moduleUrl` appends `.ts` itself. A static `import()` of the returned data
 // URL cannot destructure at the top level, so the namespace is bound first and

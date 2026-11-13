@@ -21,7 +21,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const HERE = fileURLToPath(new URL("../../src/lib", import.meta.url));
 const FRONTEND = join(HERE, "..", "..");

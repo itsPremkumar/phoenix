@@ -20,7 +20,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import { SUPERVISION_STUB_NAMES, supervisionStubSource, supervisionStubUrl } from "../../src/lib/test-supervision-stub.mjs";
+import { SUPERVISION_STUB_NAMES, supervisionStubSource, supervisionStubUrl } from "../support/test-supervision-stub.mjs";
 
 /** Every `export function|const` name in the real module, in source order. */
 function realExportNames() {
@@ -129,7 +129,7 @@ test("the stub URL loads and answers the live no-worker payload", async () => {
 test("the two suites that stub ./supervision both use the SHARED definition", () => {
   // A third hand-rolled copy is the failure mode itself, so this pins the
   // consolidation rather than trusting it.
-  const honest = readFileSync(new URL("../../src/lib/system-probe-honesty.test.mjs", import.meta.url), "utf8");
+  const honest = readFileSync(new URL("./system-probe-honesty.test.mjs", import.meta.url), "utf8");
   assert.match(
     honest,
     /supervisionStubSource/,

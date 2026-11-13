@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { moduleUrl } from "../../src/lib/test-modules.mjs";
+import { moduleUrl } from "../support/test-modules.mjs";
 
 const { newIdempotencyKey, isTransportFailure, sendIdempotent } = await import(
   moduleUrl("idempotency")

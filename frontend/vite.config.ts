@@ -2,14 +2,14 @@ import { defineConfig, loadEnv, type PluginOption } from "vite";
 import react from "@vitejs/plugin-react";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../../scripts/frontend-artifact.mjs";
-import { inspectRepository } from "../../scripts/production-inventory.mjs";
+import { recordFrontendArtifact, requireFreshVerificationDirectory } from "../scripts/frontend-artifact.mjs";
+import { inspectRepository } from "../scripts/production-inventory.mjs";
 import { branding } from "./src/lib/branding";
 import { documentBranding } from "./scripts/document-branding.mjs";
 
 export default defineConfig(({ command, mode }) => {
   const frontend = fileURLToPath(new URL(".", import.meta.url));
-  const root = path.resolve(frontend, "../..");
+  const root = path.resolve(frontend, "..");
   const environment = loadEnv(mode, frontend, "");
   if (environment.VITE_PHOENIX_API_TOKEN || process.env.VITE_PHOENIX_API_TOKEN) {
     throw new Error("Never put a machine API token in VITE_* configuration; browser authentication uses session cookies");
