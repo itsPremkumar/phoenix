@@ -563,16 +563,26 @@ export function CompanyWorkspacePanel({
                           <span key={milestone.id} style={styles.muted}>{milestone.done ? "✓" : "○"} {milestone.title}</span>
                         ))}
                       </div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        style={{ ...styles.tab(false), marginTop: 10, justifySelf: "start" }}
-                        onClick={() => onNavigate
-                          ? navigateToWorkspace("kanban", "board", { projectId: project.id })
-                          : void openProjectBoard(project.id)}
-                      >
-                        Open project in Board
-                      </button>
+                      <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          style={styles.tab(false)}
+                          onClick={() => onNavigate
+                            ? navigateToWorkspace("kanban", "board", { projectId: project.id })
+                            : void openProjectBoard(project.id)}
+                        >
+                          Open project in Board
+                        </button>
+                        <button
+                          type="button"
+                          disabled={busy}
+                          style={styles.tab(false)}
+                          onClick={() => navigateToWorkspace("projects", "projects", { projectId: project.id })}
+                        >
+                          Open in Projects
+                        </button>
+                      </div>
                     </article>
                   ))}
                 </div>

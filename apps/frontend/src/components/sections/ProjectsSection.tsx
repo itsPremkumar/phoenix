@@ -157,6 +157,7 @@ export function ProjectsSection(props: {
   const [editing, setEditing] = useState<{ id: string; name: string; instructions: string } | null>(null);
   const [editMeta, setEditMeta] = useState<{ company_id: string; folder: string }>({ company_id: "", folder: "" });
   const [botFilter, setBotFilter] = useState<string>("all");
+  const [companyFilter, setCompanyFilter] = useState<string>("all");
   const [membersByProject, setMembersByProject] = useState<Record<string, ProjectMember[]>>({});
   const [teamLoading, setTeamLoading] = useState<Record<string, boolean>>({});
   const [teamErrors, setTeamErrors] = useState<Record<string, string | null>>({});
@@ -332,6 +333,18 @@ export function ProjectsSection(props: {
       if (shape === "unknown") return false;
       if (shapeFilter === "crew" && shape !== "crew") return false;
       if (shapeFilter === "solo" && (shape === "crew" || shape === "empty")) return false;
+    }
+    if (companyFilter !== "all") {
+      const linkedCompanies = companiesByProject?.get(project.id) || [];
+      const hasCompany = Boolean(project.company_id) || linkedCompanies.length > 0;
+      if (companyFilter === "personal") {
+        if (hasCompany) return false;
+      } else if (
+        project.company_id !== companyFilter &&
+        !linkedCompanies.some((c) => c.company_id === companyFilter)
+      ) {
+        return false;
+      }
     }
     if (botFilter === "all" || teamLoading[project.id]) return true;
     const isMember = (membersByProject[project.id] || []).some((member) => member.bot_name === botFilter);
@@ -849,6 +862,27 @@ export function ProjectsSection(props: {
                 {shapeCounts.unknown} project{shapeCounts.unknown === 1 ? "" : "s"}: crew not reported
               </span>
             )}
+            <select
+              value={companyFilter}
+              onChange={(e) => setCompanyFilter(e.target.value)}
+              className={`${inputCls} !w-auto ml-auto`}
+              aria-label="Filter projects by scope"
+            >
+              <option value="all">All scopes</option>
+              <option value="personal">Personal (no company)</option>
+              {Array.from(
+                new Map(
+                  [
+                    ...Array.from(companiesByProject?.values() ?? []).flat().map((c) => [c.company_id, c.name || c.company_id] as const),
+                    ...projects.filter((p) => p.company_id).map((p) => [p.company_id!, p.company_id!] as const),
+                  ],
+                ).entries(),
+              ).map(([cid, cname]) => (
+                <option key={cid} value={cid}>
+                  Company: {cname}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
@@ -934,6 +968,20 @@ export function ProjectsSection(props: {
                               <Building2 className="size-2.5" /> {company.name || company.company_id}
                             </button>
                           ))}
+                          {p.company_id && !(companiesByProject?.get(p.id) || []).some((c) => c.company_id === p.company_id) && (
+                            <button
+                              type="button"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                props.onOpenCompany?.(p.company_id!);
+                              }}
+                              disabled={!props.onOpenCompany}
+                              className="text-[10px] px-1.5 py-0.5 rounded-full bg-primary/10 text-primary font-medium inline-flex items-center gap-0.5 hover:bg-primary/20 disabled:opacity-60 disabled:hover:bg-primary/10"
+                              title={`Company: ${p.company_id}`}
+                            >
+                              <Building2 className="size-2.5" /> {p.company_id}
+                            </button>
+                          )}
                           {companyReadFailures.length > 0 ? (
                             <span
                               className="text-[10px] text-muted-foreground"
