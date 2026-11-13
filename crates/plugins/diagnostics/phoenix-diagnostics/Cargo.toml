@@ -7,3 +7,6 @@ publish = false
 
 [dependencies]
 libc = "0.2.182"
+
+[dev-dependencies]
+pretty_assertions = "1"
