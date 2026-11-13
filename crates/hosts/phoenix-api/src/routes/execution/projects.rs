@@ -503,14 +503,68 @@ async fn update_project(
     Json(body): Json<Value>,
 ) -> Response {
     let repository = project_repository(&state, &principal);
-    let Ok(Some(project)) = repository.get_project(&project_id).await else {
+    let Ok(Some(mut project)) = repository.get_project(&project_id).await else {
         return api_error(StatusCode::NOT_FOUND, "project not found");
     };
     let name = body.get("name").and_then(Value::as_str);
-    let description = body.get("description").and_then(Value::as_str);
+    let description = body
+        .get("description")
+        .or_else(|| body.get("instructions"))
+        .and_then(Value::as_str);
     let constitution = body.get("constitution").map(|value| value.to_string());
     let phase = body.get("phase").and_then(Value::as_str);
     let state_value = body.get("state").and_then(Value::as_str);
+    let has_company_id = body.get("company_id").is_some();
+    let has_folder = body.get("folder").is_some();
+    if has_company_id || has_folder {
+        if let Some(n) = name {
+            project.name = n.to_string();
+        }
+        if let Some(d) = description {
+            project.description = Some(d.to_string());
+        }
+        if let Some(c) = constitution.as_deref() {
+            project.constitution = c.to_string();
+        }
+        if let Some(p) = phase {
+            project.phase = p.to_string();
+        }
+        if let Some(s) = state_value {
+            project.state = s.to_string();
+        }
+        if has_company_id {
+            project.company_id = body
+                .get("company_id")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        if has_folder {
+            project.folder = body
+                .get("folder")
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+        }
+        project.updated_at = Some(chrono::Utc::now().to_rfc3339());
+        return match repository.upsert_project(&project).await {
+            Ok(()) => Json(json!({
+                "id": project.id,
+                "name": project.name,
+                "instructions": project.description.unwrap_or_default(),
+                "status": project.state,
+                "company_id": project.company_id,
+                "folder": project.folder,
+                "created_at": project.created_at,
+                "updated_at": project.updated_at.unwrap_or_default(),
+                "updated": true,
+            }))
+            .into_response(),
+            Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+        };
+    }
     match repository
         .update_project(
             &project.id,
