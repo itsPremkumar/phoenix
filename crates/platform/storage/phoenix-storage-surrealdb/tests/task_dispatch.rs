@@ -56,6 +56,7 @@ async fn task(repositories: &SurrealRepositories, goal: GoalId) -> TaskId {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         })
         .await
         .unwrap();

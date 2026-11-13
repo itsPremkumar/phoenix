@@ -195,6 +195,10 @@ pub struct AgentMessageRow {
     pub content: String,
     pub payload: String,
     pub correlation_id: Option<String>,
+    /// The group room the message was posted in, when it has one.
+    pub group_id: Option<String>,
+    pub reply_to: Option<String>,
+    pub pinned: bool,
     pub status: String,
     pub read_at: Option<String>,
     pub acked_at: Option<String>,

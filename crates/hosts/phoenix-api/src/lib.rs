@@ -1089,11 +1089,9 @@ pub fn router_with_extras(
         .unwrap_or_else(|error| {
             panic!("failed to register the SurrealDB bot journal tool: {error}")
         });
-    tools
-        .register_plugin_tool(std::sync::Arc::new(
-            phoenix_tools::group_chat::GroupChatTool::new(extras.group_graph_repository.clone()),
-        ))
-        .unwrap_or_else(|error| panic!("failed to register the durable group chat tool: {error}"));
+    // The group chat tool is registered by the group chat plugin, under its
+    // own plugin id. A host that registers it too is a second owner of one
+    // surface.
     if let Some(repository) = extras.session_search_repository.clone() {
         tools = tools.with_session_search_repository(repository);
     }

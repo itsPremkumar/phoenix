@@ -2225,7 +2225,11 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS read_at ON TABLE agent_message TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS acked_at ON TABLE agent_message TYPE option<datetime>;
     DEFINE FIELD IF NOT EXISTS created_at ON TABLE agent_message TYPE datetime;
+        DEFINE FIELD IF NOT EXISTS group_id ON TABLE agent_message TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS pinned ON TABLE agent_message TYPE bool DEFAULT false;
+    DEFINE FIELD IF NOT EXISTS reply_to ON TABLE agent_message TYPE option<string>;
     DEFINE INDEX IF NOT EXISTS agent_message_inbox ON TABLE agent_message FIELDS owner_id, to_bot, status, created_at;
+    DEFINE INDEX IF NOT EXISTS agent_message_group ON TABLE agent_message FIELDS owner_id, group_id, created_at;
     DEFINE INDEX IF NOT EXISTS agent_message_swarm ON TABLE agent_message FIELDS owner_id, swarm_id, status, created_at;
     "#,
     r#"

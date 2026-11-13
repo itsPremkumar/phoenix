@@ -60,11 +60,7 @@ impl SurrealBotStore {
             raw_caps
         };
 
-        let toolsets = if raw_tools.is_empty() {
-            preset.toolsets.iter().map(|s| s.to_string()).collect()
-        } else {
-            raw_tools
-        };
+        let toolsets = crate::presets::effective_toolsets(&raw_tools, preset);
 
         let skills = if raw_skills.is_empty() {
             preset.skills.iter().map(|s| s.to_string()).collect()

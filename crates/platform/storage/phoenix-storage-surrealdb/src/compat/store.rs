@@ -7723,6 +7723,50 @@ impl crate::AgentMessageRepository for Store {
             .ack_agent_message(message_id, bot_id)
             .await
     }
+    async fn insert_owner_message(
+        &self,
+        message: &crate::AgentMessageRow,
+    ) -> phoenix_core::Result<crate::AgentMessageRow> {
+        self.repositories
+            .agent_messages
+            .insert_owner_message(message)
+            .await
+    }
+    async fn list_owner_messages(
+        &self,
+        group_id: Option<&str>,
+        participant: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::AgentMessageRow>> {
+        self.repositories
+            .agent_messages
+            .list_owner_messages(group_id, participant, limit)
+            .await
+    }
+    async fn get_owner_message(
+        &self,
+        message_id: &str,
+    ) -> phoenix_core::Result<Option<crate::AgentMessageRow>> {
+        self.repositories
+            .agent_messages
+            .get_owner_message(message_id)
+            .await
+    }
+    async fn replace_owner_message(
+        &self,
+        message: &crate::AgentMessageRow,
+    ) -> phoenix_core::Result<bool> {
+        self.repositories
+            .agent_messages
+            .replace_owner_message(message)
+            .await
+    }
+    async fn delete_owner_message(&self, message_id: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .agent_messages
+            .delete_owner_message(message_id)
+            .await
+    }
 }
 
 #[async_trait::async_trait]

@@ -10,7 +10,7 @@ use crate::{
 };
 use async_trait::async_trait;
 use phoenix_core::{PhoenixError, Result};
-use surrealdb::types::{RecordId, SurrealValue};
+use surrealdb::types::{Datetime, RecordId, SurrealValue};
 
 use crate::SurrealEngine;
 
@@ -92,6 +92,29 @@ struct GroupDocument {
     order_num: Option<i64>,
     created_at: String,
     payload: String,
+}
+
+/// A room message, as the one `agent_message` table stores it.
+#[derive(Debug, Clone, SurrealValue)]
+struct MessageDocument {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    swarm_id: Option<RecordId>,
+    topic: Option<String>,
+    from_bot: RecordId,
+    to_bot: Option<RecordId>,
+    kind: String,
+    content: String,
+    payload: String,
+    correlation_id: Option<String>,
+    group_id: Option<String>,
+    reply_to: Option<String>,
+    pinned: bool,
+    status: String,
+    read_at: Option<Datetime>,
+    acked_at: Option<Datetime>,
+    created_at: Datetime,
 }
 
 #[derive(Clone)]
@@ -245,6 +268,154 @@ impl SurrealGroupGraphRepository {
             vec![("domain", crate::engine::value(domain.to_owned())), ("record_id", crate::engine::value(id.to_owned()))],
         ).await.map_err(Self::storage)?;
         Ok(!rows.is_empty())
+    }
+
+    /// Move the messages the group graph used to keep in `phoenix_group_document`
+    /// into the one `agent_message` table.
+    ///
+    /// The write is keyed by `record_id` and the legacy rows that have already
+    /// moved are excluded, so this is idempotent and runs on every open. The old
+    /// documents are kept: a downgrade can still read the room, and deleting a
+    /// message removes both copies.
+    pub async fn migrate_legacy_messages(&self) -> Result<usize> {
+        let rows: Vec<GroupDocument> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group_document WHERE domain = 'message' AND record_id NOT IN (SELECT VALUE record_id FROM agent_message);",
+                vec![],
+            )
+            .await
+            .map_err(Self::storage)?;
+        let mut moved = 0;
+        for row in rows {
+            let message: GroupMessageRow = serde_json::from_str(&row.payload)
+                .map_err(|error| {
+                    PhoenixError::Storage(format!(
+                        "legacy group message `{}` cannot be read: {error}",
+                        row.record_id
+                    ))
+                })?;
+            let owner = if message.group_id.is_empty() {
+                crate::LOCAL_OWNER_SCOPE.to_owned()
+            } else {
+                self.message_owner(&message.group_id).await?
+            };
+            self.write_message(&message, &owner).await?;
+            moved += 1;
+        }
+        Ok(moved)
+    }
+
+    /// The bot name behind a `record<bot>` link.
+    fn message_key(id: &RecordId) -> String {        use surrealdb::types::RecordIdKey;
+        match &id.key {
+            RecordIdKey::String(value) => value.clone(),
+            RecordIdKey::Uuid(value) => value.to_string(),
+            RecordIdKey::Number(value) => value.to_string(),
+            other => serde_json::to_string(other).unwrap_or_default(),
+        }
+    }
+
+    /// The owner of the group a room message belongs to.
+    ///
+    /// The group graph predates owner scoping and a room may have been created
+    /// before an owner existed; the local owner is then the honest fallback.
+    async fn message_owner(&self, group_id: &str) -> Result<String> {
+        let rows: Vec<GroupRecord> = self
+            .engine
+            .query_with(
+                "SELECT * FROM phoenix_group WHERE record_id = $id LIMIT 1;",
+                vec![("id", crate::engine::value(group_id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .and_then(|group| group.owner_id)
+            .unwrap_or_else(|| crate::LOCAL_OWNER_SCOPE.to_owned()))
+    }
+
+    /// Write one room message to the single `agent_message` table.
+    async fn write_message(&self, row: &GroupMessageRow, owner: &str) -> Result<()> {
+        let created_at = row
+            .created_at
+            .parse::<Datetime>()
+            .unwrap_or_else(|_| Datetime::now());
+        let read_at = row
+            .read_at
+            .as_deref()
+            .and_then(|raw| raw.parse::<Datetime>().ok());
+        let acked_at = row
+            .acked_at
+            .as_deref()
+            .and_then(|raw| raw.parse::<Datetime>().ok());
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "UPSERT $id CONTENT { record_id: $record_id, owner_id: $owner, swarm_id: NONE, topic: NONE, from_bot: $from, to_bot: $to, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, group_id: $group, reply_to: $reply_to, pinned: $pinned, status: $status, read_at: $read_at, acked_at: $acked_at, created_at: $created } RETURN AFTER;",
+                vec![
+                    (
+                        "id",
+                        crate::engine::value(RecordId::new("agent_message", row.id.as_str())),
+                    ),
+                    ("record_id", crate::engine::value(row.id.clone())),
+                    ("owner", crate::engine::value(owner.to_owned())),
+                    (
+                        "from",
+                        crate::engine::value(RecordId::new("bot", row.from_bot.as_str())),
+                    ),
+                    (
+                        "to",
+                        crate::engine::value(
+                            row.to_bot
+                                .as_deref()
+                                .map(|bot| RecordId::new("bot", bot)),
+                        ),
+                    ),
+                    ("kind", crate::engine::value(row.kind.clone())),
+                    ("content", crate::engine::value(row.content.clone())),
+                    ("payload", crate::engine::value(row.payload.clone())),
+                    (
+                        "correlation",
+                        crate::engine::value(row.correlation_id.clone()),
+                    ),
+                    ("group", crate::engine::value(row.group_id.clone())),
+                    ("reply_to", crate::engine::value(row.reply_to.clone())),
+                    ("pinned", crate::engine::value(row.pinned)),
+                    ("status", crate::engine::value(row.status.clone())),
+                    ("read_at", crate::engine::value(read_at)),
+                    ("acked_at", crate::engine::value(acked_at)),
+                    ("created", crate::engine::value(created_at)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
+            return Err(PhoenixError::Storage(
+                "message write returned no row".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn message_row(record: MessageDocument) -> GroupMessageRow {
+        GroupMessageRow {
+            id: record.record_id,
+            group_id: record.group_id.unwrap_or_default(),
+            from_bot: Self::message_key(&record.from_bot),
+            to_bot: record.to_bot.as_ref().map(Self::message_key),
+            kind: record.kind,
+            content: record.content,
+            payload: record.payload,
+            correlation_id: record.correlation_id,
+            reply_to: record.reply_to,
+            status: record.status,
+            pinned: record.pinned,
+            read_at: record.read_at.map(|value| value.to_string()),
+            acked_at: record.acked_at.map(|value| value.to_string()),
+            created_at: record.created_at.to_string(),
+        }
     }
 }
 
@@ -417,6 +588,17 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
             return Ok(false);
         }
         self.engine.execute_with("DELETE phoenix_group_document WHERE group_id = $id; DELETE phoenix_group_parent WHERE group_id = $id OR parent_id = $id; DELETE phoenix_group_relay WHERE from_group_id = $id OR to_group_id = $id;", vec![("id", crate::engine::value(id.to_owned()))]).await.map_err(Self::storage)?;
+        // The room's transcript lives in the one message table, addressed to
+        // the group. A deleted room takes its transcript with it, or the
+        // messages would be left addressed to a room that no longer exists.
+        let _: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "DELETE agent_message WHERE group_id = $id RETURN BEFORE;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
         Ok(true)
     }
 
@@ -542,19 +724,8 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
     }
 
     async fn insert_group_message(&self, row: &GroupMessageRow) -> Result<()> {
-        let record = Self::document(
-            "message",
-            &row.id,
-            Some(&row.group_id),
-            Some(&row.from_bot),
-            row.to_bot.as_deref(),
-            Some(&row.kind),
-            Some(&row.status),
-            None,
-            &row.created_at,
-            row,
-        )?;
-        self.save(record).await
+        let owner = self.message_owner(&row.group_id).await?;
+        self.write_message(row, &owner).await
     }
 
     async fn list_group_messages(
@@ -562,35 +733,48 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         group_id: &str,
         limit: usize,
     ) -> Result<Vec<GroupMessageRow>> {
-        let mut rows: Vec<GroupMessageRow> = self.list_docs("message", group_id).await?;
-        rows.sort_by(|a, b| a.created_at.cmp(&b.created_at));
-        rows.truncate(limit);
-        Ok(rows)
+        let owner = self.message_owner(group_id).await?;
+        let limit = if limit == usize::MAX { 1_000_000 } else { limit };
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "SELECT * FROM agent_message WHERE owner_id = $owner AND group_id = $group ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                vec![
+                    ("owner", crate::engine::value(owner)),
+                    ("group", crate::engine::value(group_id.to_owned())),
+                    ("limit", crate::engine::value(limit as i64)),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().map(Self::message_row).collect())
     }
 
     async fn get_group_message(&self, id: &str) -> Result<Option<GroupMessageRow>> {
-        self.find("message", id).await
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "SELECT * FROM agent_message WHERE record_id = $id LIMIT 1;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(rows.into_iter().next().map(Self::message_row))
     }
 
     async fn update_group_message_content(&self, id: &str, content: &str) -> Result<bool> {
-        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else {
-            return Ok(false);
-        };
-        row.content = content.to_owned();
-        let record = Self::document(
-            "message",
-            id,
-            Some(&row.group_id),
-            Some(&row.from_bot),
-            row.to_bot.as_deref(),
-            Some(&row.kind),
-            Some(&row.status),
-            None,
-            &row.created_at,
-            &row,
-        )?;
-        self.save(record).await?;
-        Ok(true)
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "UPDATE agent_message SET content = $content WHERE record_id = $id RETURN AFTER;",
+                vec![
+                    ("id", crate::engine::value(id.to_owned())),
+                    ("content", crate::engine::value(content.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
     }
 
     async fn update_group_message(
@@ -600,7 +784,7 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         pinned: Option<bool>,
         read_at: Option<Option<String>>,
     ) -> Result<bool> {
-        let Some(mut row): Option<GroupMessageRow> = self.find("message", id).await? else {
+        let Some(mut row) = self.get_group_message(id).await? else {
             return Ok(false);
         };
         if let Some(status) = status {
@@ -612,24 +796,21 @@ impl GroupGraphRepository for SurrealGroupGraphRepository {
         if let Some(Some(read_at)) = read_at {
             row.read_at = Some(read_at);
         }
-        let record = Self::document(
-            "message",
-            id,
-            Some(&row.group_id),
-            Some(&row.from_bot),
-            row.to_bot.as_deref(),
-            Some(&row.kind),
-            Some(&row.status),
-            None,
-            &row.created_at,
-            &row,
-        )?;
-        self.save(record).await?;
+        let owner = self.message_owner(&row.group_id).await?;
+        self.write_message(&row, &owner).await?;
         Ok(true)
     }
 
     async fn delete_group_message(&self, id: &str) -> Result<bool> {
-        if !self.delete_doc("message", id).await? {
+        let rows: Vec<MessageDocument> = self
+            .engine
+            .query_with(
+                "DELETE agent_message WHERE record_id = $id RETURN BEFORE;",
+                vec![("id", crate::engine::value(id.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        if rows.is_empty() {
             return Ok(false);
         }
         for domain in ["reaction", "read"] {

@@ -1,22 +1,33 @@
 //! SurrealDB storage adapter for Messages and Group Rooms.
+//!
+//! Rooms are `phoenix_group` rows and messages are `agent_message` rows. The
+//! plugin used to keep rooms, messages, direct messages and activity in four
+//! JSON blobs in the key/value area, beside the tables the rest of the product
+//! reads. The blobs are migrated once into the group graph and the one message
+//! table, and are left in place so a downgrade still sees them.
+//!
+//! A room message carries the whole [`ChatMessage`] in the message payload, so
+//! reactions, edits and forwards live with the message; its addressee is the
+//! room's group. A direct message is the same row without a group and with a
+//! recipient.
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use phoenix_core::Result;
-use phoenix_storage_surrealdb::Store;
-use std::sync::Arc;
-use tokio::sync::RwLock;
+use phoenix_storage_surrealdb::{
+    AgentMessageRepository, AgentMessageRow, GroupActivityRow, GroupGraphRepository, GroupRow,
+    Store,
+};
+use serde_json::json;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use super::repository::MessagesPluginRepository;
-use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity};
+use crate::domain::{ChatMessage, DmThread, GroupRoom, MemberPresence, RoomActivity, RoomMode, RoomStatus};
 
 pub struct SurrealMessagesStore {
     store: Store,
-    rooms: Arc<RwLock<Vec<GroupRoom>>>,
-    messages: Arc<RwLock<Vec<ChatMessage>>>,
-    dm_messages: Arc<RwLock<Vec<ChatMessage>>>,
-    activities: Arc<RwLock<Vec<RoomActivity>>>,
-    hydrated: std::sync::atomic::AtomicBool,
-    hydrate_lock: tokio::sync::Mutex<()>,
+    migrated: AtomicBool,
+    migration_lock: tokio::sync::Mutex<()>,
 }
 
 impl SurrealMessagesStore {
@@ -24,86 +35,377 @@ impl SurrealMessagesStore {
     const MESSAGES_KEY: &'static str = "plugin.messages.messages.v1";
     const DM_KEY: &'static str = "plugin.messages.dms.v1";
     const ACTIVITY_KEY: &'static str = "plugin.messages.activity.v1";
+    /// The marker that says the blobs above have been copied into the tables.
+    const MIGRATED_KEY: &'static str = "plugin.messages.migrated.v2";
+    /// How many rows a conversation query may scan. The service bounds the
+    /// limits it accepts; this bounds the migration-era transcripts.
+    const MAX_MESSAGES: usize = 5_000;
 
     pub fn new(store: Store) -> Self {
         Self {
             store,
-            rooms: Arc::new(RwLock::new(Vec::new())),
-            messages: Arc::new(RwLock::new(Vec::new())),
-            dm_messages: Arc::new(RwLock::new(Vec::new())),
-            activities: Arc::new(RwLock::new(Vec::new())),
-            hydrated: std::sync::atomic::AtomicBool::new(false),
-            hydrate_lock: tokio::sync::Mutex::new(()),
+            migrated: AtomicBool::new(false),
+            migration_lock: tokio::sync::Mutex::new(()),
         }
     }
 
-    /// Load the persisted collections once. The vectors are a cache; the
-    /// primary store is the source of truth.
-    pub async fn hydrate(&self) -> Result<()> {
-        use std::sync::atomic::Ordering;
-        if self.hydrated.load(Ordering::Acquire) {
+    /// Copy the plugin's old key/value blobs into the tables, once.
+    ///
+    /// The writes are upserts keyed by message id, so a failed run is safe to
+    /// repeat, and the marker is written only after every blob has been read.
+    async fn migrate_once(&self) -> Result<()> {
+        if self.migrated.load(Ordering::Acquire) {
             return Ok(());
         }
-        let _guard = self.hydrate_lock.lock().await;
-        if self.hydrated.load(Ordering::Acquire) {
+        let _guard = self.migration_lock.lock().await;
+        if self.migrated.load(Ordering::Acquire) {
             return Ok(());
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::ROOMS_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<GroupRoom>>(&raw) {
-                *self.rooms.write().await = parsed;
+        if self.store.kv_get(Self::MIGRATED_KEY).await?.is_some() {
+            self.migrated.store(true, Ordering::Release);
+            return Ok(());
+        }
+        if let Some(raw) = self.store.kv_get(Self::ROOMS_KEY).await? {
+            if let Ok(rooms) = serde_json::from_str::<Vec<GroupRoom>>(&raw) {
+                for room in rooms {
+                    self.write_room(&room).await?;
+                }
             }
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::MESSAGES_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
-                *self.messages.write().await = parsed;
+        if let Some(raw) = self.store.kv_get(Self::MESSAGES_KEY).await? {
+            if let Ok(messages) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
+                for message in messages {
+                    self.write_message(&message).await?;
+                }
             }
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::DM_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
-                *self.dm_messages.write().await = parsed;
+        if let Some(raw) = self.store.kv_get(Self::DM_KEY).await? {
+            if let Ok(messages) = serde_json::from_str::<Vec<ChatMessage>>(&raw) {
+                for message in messages {
+                    self.write_message(&message).await?;
+                }
             }
         }
-        if let Ok(Some(raw)) = self.store.kv_get(Self::ACTIVITY_KEY).await {
-            if let Ok(parsed) = serde_json::from_str::<Vec<RoomActivity>>(&raw) {
-                *self.activities.write().await = parsed;
+        if let Some(raw) = self.store.kv_get(Self::ACTIVITY_KEY).await? {
+            if let Ok(activities) = serde_json::from_str::<Vec<RoomActivity>>(&raw) {
+                for activity in activities {
+                    self.write_activity(&activity).await?;
+                }
             }
         }
-        self.hydrated.store(true, Ordering::Release);
+        self.store.kv_set(Self::MIGRATED_KEY, "1").await?;
+        self.migrated.store(true, Ordering::Release);
         Ok(())
     }
 
-    async fn flush_rooms(&self, rooms: &[GroupRoom]) {
-        if let Ok(serialized) = serde_json::to_string(rooms) {
-            let _ = self.store.kv_set(Self::ROOMS_KEY, &serialized).await;
+    /// The group a room name resolves to, if the room exists.
+    ///
+    /// A room is a group. The room the operator owns wins; a room no owner
+    /// claims is found by name, the same rule the host's group surface uses.
+    /// One room name is one group, so the conversation and the room it lives
+    /// in can never drift apart.
+    async fn room_group(&self, name: &str) -> Result<Option<GroupRow>> {
+        if let Some(group) = self
+            .store
+            .get_group_by_name_for_owner(name, self.store.owner_id())
+            .await?
+        {
+            return Ok(Some(group));
+        }
+        Ok(self.store.get_group_by_name(name).await?)
+    }
+
+    /// The owner a room's transcript belongs to.
+    ///
+    /// The transcript follows the room: a room that belongs to a principal
+    /// keeps its messages under that principal, and a room that belongs to
+    /// nobody keeps them under the local operator. The group graph resolves
+    /// the same owner, so both writers see one transcript.
+    fn room_owner(&self, group: &GroupRow) -> String {
+        group
+            .owner_id
+            .clone()
+            .unwrap_or_else(|| self.store.owner_id().to_owned())
+    }
+
+    /// The group id a room's messages are addressed to, and the store bound to
+    /// the owner that room belongs to.
+    ///
+    /// A message may have been written before its room row existed; the name
+    /// itself is then the stable address, and the message is not lost.
+    async fn room_scope(&self, name: &str) -> Result<(String, Store)> {
+        match self.room_group(name).await? {
+            Some(group) => {
+                let owner = self.room_owner(&group);
+                Ok((group.id.clone(), self.store.scoped_to(&owner)))
+            }
+            None => Ok((name.to_owned(), self.store.clone())),
         }
     }
 
-    async fn flush_messages(&self, messages: &[ChatMessage]) {
-        if let Ok(serialized) = serde_json::to_string(messages) {
-            let _ = self.store.kv_set(Self::MESSAGES_KEY, &serialized).await;
+    fn policy_value(raw: &str) -> serde_json::Value {
+        serde_json::from_str::<serde_json::Value>(raw)
+            .ok()
+            .filter(serde_json::Value::is_object)
+            .unwrap_or_else(|| json!({}))
+    }
+
+    fn policy_mode(raw: &str) -> RoomMode {
+        let policy = Self::policy_value(raw);
+        policy
+            .pointer("/phoenix_messages/mode")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| {
+                policy
+                    .pointer("/phoenix_group_chat/mode")
+                    .and_then(serde_json::Value::as_str)
+            })
+            .map(RoomMode::parse)
+            .unwrap_or_else(|| RoomMode::parse(raw))
+    }
+
+    fn policy_category(raw: &str) -> Option<String> {
+        Self::policy_value(raw)
+            .pointer("/phoenix_messages/category")
+            .and_then(serde_json::Value::as_str)
+            .filter(|category| !category.trim().is_empty())
+            .map(str::to_owned)
+    }
+
+    /// Keep the group chat's policy keys and add the plugin's own.
+    fn policy_document(mode: RoomMode, category: Option<&str>, existing: Option<&str>) -> String {
+        let mut policy = existing.map(Self::policy_value).unwrap_or_else(|| json!({}));
+        if let Some(object) = policy.as_object_mut() {
+            object.insert(
+                "phoenix_messages".into(),
+                json!({ "mode": mode.as_str(), "category": category }),
+            );
+        }
+        policy.to_string()
+    }
+
+    fn timestamp(raw: &str) -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(raw)
+            .map(|value| value.with_timezone(&Utc))
+            .unwrap_or_else(|_| Utc::now())
+    }
+
+    async fn room_from_group(&self, group: &GroupRow) -> Result<GroupRoom> {
+        let members = self
+            .store
+            .list_group_members(&group.id)
+            .await?
+            .into_iter()
+            .filter(|member| member.state == "active")
+            .map(|member| member.bot_name)
+            .collect();
+        Ok(GroupRoom {
+            name: group.name.clone(),
+            members,
+            status: RoomStatus::parse(&group.state),
+            mode: Self::policy_mode(&group.policy),
+            category: Self::policy_category(&group.policy),
+            description: group.description.clone(),
+            parent_room: group.parent_id.clone(),
+            created_at: Self::timestamp(&group.created_at),
+            updated_at: group
+                .updated_at
+                .as_deref()
+                .map(Self::timestamp)
+                .unwrap_or_else(|| Self::timestamp(&group.created_at)),
+        })
+    }
+
+    /// Create or update the group behind a room and sync its members.
+    async fn write_room(&self, room: &GroupRoom) -> Result<GroupRow> {
+        let owner = self.store.owner_id();
+        // The room is found the same way it is read, so a room the host's group
+        // surface created is updated here and never duplicated.
+        let existing = self.room_group(&room.name).await?;
+        let policy = Self::policy_document(
+            room.mode.clone(),
+            room.category.as_deref(),
+            existing.as_ref().map(|group| group.policy.as_str()),
+        );
+        let parent_id = match room.parent_room.as_deref() {
+            Some(name) if name != room.name => self
+                .room_group(name)
+                .await?
+                .map(|parent| parent.id),
+            _ => existing.as_ref().and_then(|group| group.parent_id.clone()),
+        };
+        let mut group = match existing {
+            Some(mut group) => {
+                self.store
+                    .update_group(
+                        &group.id,
+                        Some(&room.name),
+                        room.description.as_deref(),
+                        Some(&policy),
+                        Some(room.status.as_str()),
+                    )
+                    .await?;
+                group.name = room.name.clone();
+                group.description = room.description.clone();
+                group.policy = policy;
+                group.state = room.status.as_str().to_owned();
+                group.updated_at = Some(Utc::now().to_rfc3339());
+                group
+            }
+            None => {
+                let group = GroupRow {
+                    id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
+                    name: room.name.clone(),
+                    parent_id: parent_id.clone(),
+                    project_id: None,
+                    description: room.description.clone(),
+                    state: room.status.as_str().to_owned(),
+                    policy,
+                    owner_id: Some(owner.to_owned()),
+                    created_at: room.created_at.to_rfc3339(),
+                    updated_at: Some(room.updated_at.to_rfc3339()),
+                    archived_at: None,
+                };
+                self.store.insert_group(&group).await?;
+                group
+            }
+        };
+        if group.parent_id != parent_id {
+            self.store
+                .move_group(&group.id, parent_id.as_deref())
+                .await?;
+            group.parent_id = parent_id;
+        }
+
+        let current = self.store.list_group_members(&group.id).await?;
+        for member in &room.members {
+            if !current.iter().any(|row| &row.bot_name == member) {
+                self.store
+                    .add_group_member(&group.id, member, None)
+                    .await?;
+            }
+        }
+        for member in current {
+            if !room.members.contains(&member.bot_name) {
+                self.store
+                    .remove_group_member(&group.id, &member.bot_name)
+                    .await?;
+            }
+        }
+        Ok(group)
+    }
+
+    fn message_row(message: &ChatMessage, group_id: Option<&str>) -> AgentMessageRow {
+        let kind = if message.kind.trim().is_empty() {
+            "text".to_owned()
+        } else {
+            message.kind.clone()
+        };
+        AgentMessageRow {
+            id: message.id.clone(),
+            swarm_id: None,
+            topic: None,
+            from_bot: message.sender.clone(),
+            to_bot: message.to.clone(),
+            kind,
+            content: message.content.clone(),
+            payload: serde_json::to_string(message).unwrap_or_else(|_| "{}".into()),
+            correlation_id: None,
+            group_id: group_id.map(str::to_owned),
+            reply_to: message.reply_to.clone(),
+            pinned: message.pinned,
+            status: if message.read == Some(true) {
+                "read".into()
+            } else {
+                "unread".into()
+            },
+            read_at: message
+                .read
+                .filter(|read| *read)
+                .map(|_| message.at.to_rfc3339()),
+            acked_at: None,
+            created_at: message.at.to_rfc3339(),
         }
     }
 
-    async fn flush_dms(&self, messages: &[ChatMessage]) {
-        if let Ok(serialized) = serde_json::to_string(messages) {
-            let _ = self.store.kv_set(Self::DM_KEY, &serialized).await;
+    /// Read a message back as the plugin's vocabulary.
+    ///
+    /// A row written by the group chat tool carries no `ChatMessage` payload;
+    /// its columns are enough to reconstruct the conversation entry, so both
+    /// writers share one transcript without either losing its own view.
+    ///
+    /// The room a message belongs to is the room the reader asked for: the
+    /// group id is an address, not a name.
+    fn chat_message(row: &AgentMessageRow, room: Option<&str>) -> ChatMessage {
+        if let Ok(mut message) = serde_json::from_str::<ChatMessage>(&row.payload) {
+            if message.id.is_empty() {
+                message.id = row.id.clone();
+            }
+            if message.room_name.is_none() {
+                message.room_name = room.map(str::to_owned);
+            }
+            return message;
+        }
+        ChatMessage {
+            id: row.id.clone(),
+            room_name: room.map(str::to_owned),
+            sender: row.from_bot.clone(),
+            content: row.content.clone(),
+            at: Self::timestamp(&row.created_at),
+            kind: row.kind.clone(),
+            read: Some(row.status == "read"),
+            to: row.to_bot.clone(),
+            reply_to: row.reply_to.clone(),
+            forwarded_from: None,
+            edited_at: None,
+            deleted: false,
+            reactions: Default::default(),
+            pinned: row.pinned,
         }
     }
 
-    async fn flush_activity(&self, activity: &[RoomActivity]) {
-        if let Ok(serialized) = serde_json::to_string(activity) {
-            let _ = self.store.kv_set(Self::ACTIVITY_KEY, &serialized).await;
-        }
+    async fn write_message(&self, message: &ChatMessage) -> Result<()> {
+        let (group_id, store) = match message.room_name.as_deref() {
+            Some(room) => {
+                let (group_id, store) = self.room_scope(room).await?;
+                (Some(group_id), store)
+            }
+            None => (None, self.store.clone()),
+        };
+        store
+            .insert_owner_message(&Self::message_row(message, group_id.as_deref()))
+            .await?;
+        Ok(())
+    }
+
+    async fn write_activity(&self, activity: &RoomActivity) -> Result<()> {
+        let (group_id, _) = self.room_scope(&activity.room_name).await?;
+        let row = GroupActivityRow {
+            id: activity.id.clone(),
+            group_id,
+            bot_name: activity.actor.clone(),
+            kind: activity.activity_type.clone(),
+            message: Some(activity.summary.clone()),
+            payload: serde_json::to_string(&activity.payload).unwrap_or_else(|_| "{}".into()),
+            created_at: activity.timestamp.to_rfc3339(),
+        };
+        self.store.insert_group_activity(&row).await
     }
 
     /// Seed the standard starter group rooms shown in Alpha (e.g. merge-src, merge-dst, general).
     pub async fn ensure_seed_rooms(&self) -> Result<()> {
-        self.hydrate().await?;
-        let mut rooms = self.rooms.write().await;
-        if rooms.is_empty() {
-            let r1 = GroupRoom::new("merge-src", vec!["phoenix".into(), "coder".into()]);
-            let r2 = GroupRoom::new("merge-dst", vec!["phoenix".into(), "reviewer".into()]);
-            let r3 = GroupRoom::new(
+        self.migrate_once().await?;
+        let groups = self
+            .store
+            .list_groups_for_owner(self.store.owner_id(), 1)
+            .await?;
+        if !groups.is_empty() {
+            return Ok(());
+        }
+        let rooms = [
+            GroupRoom::new("merge-src", vec!["phoenix".into(), "coder".into()]),
+            GroupRoom::new("merge-dst", vec!["phoenix".into(), "reviewer".into()]),
+            GroupRoom::new(
                 "general",
                 vec![
                     "phoenix".into(),
@@ -111,38 +413,38 @@ impl SurrealMessagesStore {
                     "researcher".into(),
                     "reviewer".into(),
                 ],
-            );
+            ),
+        ];
+        for room in &rooms {
+            self.write_room(room).await?;
+        }
 
-            rooms.extend([r1, r2, r3]);
-
-            let mut msgs = self.messages.write().await;
-            let mut m1 = ChatMessage::new(
-                "msg-init-1",
-                "phoenix",
-                "Welcome to the #merge-src room. Source workspace branches are ready for inspection.",
-                "discussion",
-            ).in_room("merge-src");
-            m1.read = Some(true);
-
-            let mut m2 = ChatMessage::new(
-                "msg-init-2",
-                "coder",
-                "Reviewing latest patch sets and dependency trees.",
-                "action",
-            )
-            .in_room("merge-src");
-            m2.read = Some(true);
-
-            let mut m3 = ChatMessage::new(
-                "msg-init-3",
-                "phoenix",
-                "Target merge destination channel initialized. All verified changes land here.",
-                "update",
-            )
-            .in_room("merge-dst");
-            m3.read = Some(true);
-
-            msgs.extend([m1, m2, m3]);
+        let mut welcome = ChatMessage::new(
+            "msg-init-1",
+            "phoenix",
+            "Welcome to the #merge-src room. Source workspace branches are ready for inspection.",
+            "discussion",
+        )
+        .in_room("merge-src");
+        welcome.read = Some(true);
+        let mut review = ChatMessage::new(
+            "msg-init-2",
+            "coder",
+            "Reviewing latest patch sets and dependency trees.",
+            "action",
+        )
+        .in_room("merge-src");
+        review.read = Some(true);
+        let mut target = ChatMessage::new(
+            "msg-init-3",
+            "phoenix",
+            "Target merge destination channel initialized. All verified changes land here.",
+            "update",
+        )
+        .in_room("merge-dst");
+        target.read = Some(true);
+        for message in [welcome, review, target] {
+            self.write_message(&message).await?;
         }
         Ok(())
     }
@@ -152,174 +454,188 @@ impl SurrealMessagesStore {
 impl MessagesPluginRepository for SurrealMessagesStore {
     async fn list_rooms(&self) -> Result<Vec<GroupRoom>> {
         self.ensure_seed_rooms().await?;
-        let rooms = self.rooms.read().await;
-        Ok(rooms.clone())
+        let mut groups = self
+            .store
+            .list_groups_for_owner(self.store.owner_id(), 10_000)
+            .await?;
+        // A room no owner claims is still a room the operator can see: the
+        // host's group surface creates them that way.
+        for group in self.store.list_groups(None, 10_000).await? {
+            if group.owner_id.is_none() && !groups.iter().any(|owned| owned.id == group.id) {
+                groups.push(group);
+            }
+        }
+        let mut rooms = Vec::with_capacity(groups.len());
+        for group in &groups {
+            rooms.push(self.room_from_group(group).await?);
+        }
+        Ok(rooms)
     }
 
     async fn get_room(&self, name: &str) -> Result<Option<GroupRoom>> {
         self.ensure_seed_rooms().await?;
-        let rooms = self.rooms.read().await;
-        Ok(rooms.iter().find(|r| r.name == name).cloned())
+        match self.room_group(name).await? {
+            Some(group) => Ok(Some(self.room_from_group(&group).await?)),
+            None => Ok(None),
+        }
     }
 
     async fn save_room(&self, room: &GroupRoom) -> Result<()> {
-        self.hydrate().await?;
-        let snapshot = {
-            let mut rooms = self.rooms.write().await;
-            if let Some(idx) = rooms.iter().position(|r| r.name == room.name) {
-                rooms[idx] = room.clone();
-            } else {
-                rooms.push(room.clone());
-            }
-            rooms.clone()
-        };
-        self.flush_rooms(&snapshot).await;
+        self.migrate_once().await?;
+        self.write_room(room).await?;
         Ok(())
     }
 
     async fn delete_room(&self, name: &str) -> Result<bool> {
-        self.hydrate().await?;
-        let (removed, snapshot) = {
-            let mut rooms = self.rooms.write().await;
-            let prev_len = rooms.len();
-            rooms.retain(|r| r.name != name);
-            (rooms.len() < prev_len, rooms.clone())
-        };
-        self.flush_rooms(&snapshot).await;
-        Ok(removed)
+        self.migrate_once().await?;
+        // The room is the group, and the group's transcript is addressed to it.
+        // Deleting the room therefore deletes the transcript with it, which is
+        // what the group graph has always done to a deleted room.
+        match self.room_group(name).await? {
+            Some(group) => self.store.delete_group(&group.id).await,
+            None => Ok(false),
+        }
     }
 
     async fn list_room_messages(&self, room: &str, limit: usize) -> Result<Vec<ChatMessage>> {
-        self.ensure_seed_rooms().await?;
-        let msgs = self.messages.read().await;
-        Ok(msgs
+        self.migrate_once().await?;
+        let (group_id, store) = self.room_scope(room).await?;
+        let rows = store
+            .list_owner_messages(Some(&group_id), None, limit)
+            .await?;
+        Ok(rows
             .iter()
-            .filter(|m| m.room_name.as_deref() == Some(room))
-            .take(limit)
-            .cloned()
+            .map(|row| Self::chat_message(row, Some(room)))
             .collect())
     }
 
     async fn get_message(&self, room: &str, message_id: &str) -> Result<Option<ChatMessage>> {
-        self.hydrate().await?;
-        let msgs = self.messages.read().await;
-        Ok(msgs
-            .iter()
-            .find(|m| m.room_name.as_deref() == Some(room) && m.id == message_id)
-            .cloned())
+        self.migrate_once().await?;
+        let (group_id, store) = self.room_scope(room).await?;
+        let Some(row) = store.get_owner_message(message_id).await? else {
+            return Ok(None);
+        };
+        if row.group_id.as_deref() != Some(group_id.as_str())
+            && row.group_id.as_deref() != Some(room)
+        {
+            return Ok(None);
+        }
+        Ok(Some(Self::chat_message(&row, Some(room))))
     }
 
     async fn save_message(&self, message: &ChatMessage) -> Result<()> {
-        self.hydrate().await?;
-        let snapshot = {
-            let mut msgs = self.messages.write().await;
-            if let Some(idx) = msgs.iter().position(|m| m.id == message.id) {
-                msgs[idx] = message.clone();
-            } else {
-                msgs.push(message.clone());
-            }
-            msgs.clone()
-        };
-        self.flush_messages(&snapshot).await;
-        Ok(())
+        self.migrate_once().await?;
+        self.write_message(message).await
     }
 
     async fn delete_message(&self, room: &str, message_id: &str) -> Result<bool> {
-        self.hydrate().await?;
-        let (found, snapshot) = {
-            let mut msgs = self.messages.write().await;
-            let found = if let Some(msg) = msgs
-                .iter_mut()
-                .find(|m| m.room_name.as_deref() == Some(room) && m.id == message_id)
-            {
-                msg.mark_deleted();
-                true
-            } else {
-                false
-            };
-            (found, msgs.clone())
+        self.migrate_once().await?;
+        let (group_id, store) = self.room_scope(room).await?;
+        let Some(mut row) = store.get_owner_message(message_id).await? else {
+            return Ok(false);
         };
-        if found {
-            self.flush_messages(&snapshot).await;
+        if row.group_id.as_deref() != Some(group_id.as_str())
+            && row.group_id.as_deref() != Some(room)
+        {
+            return Ok(false);
         }
-        Ok(found)
+        let mut message = Self::chat_message(&row, Some(room));
+        message.mark_deleted();
+        row.content = message.content.clone();
+        row.payload = serde_json::to_string(&message).unwrap_or_else(|_| "{}".into());
+        row.pinned = message.pinned;
+        store.replace_owner_message(&row).await?;
+        Ok(true)
     }
 
     async fn list_dm_threads(&self, participant: &str) -> Result<Vec<DmThread>> {
-        self.hydrate().await?;
-        let dms = self.dm_messages.read().await;
-        let mut peers = std::collections::BTreeSet::new();
-        for msg in dms.iter() {
-            if msg.sender == participant {
-                if let Some(ref to) = msg.to {
-                    peers.insert(to.clone());
-                }
-            } else if msg.to.as_deref() == Some(participant) {
-                peers.insert(msg.sender.clone());
+        self.migrate_once().await?;
+        let rows = self
+            .store
+            .list_owner_messages(None, Some(participant), Self::MAX_MESSAGES)
+            .await?;
+        let mut threads: std::collections::BTreeMap<String, Vec<ChatMessage>> =
+            std::collections::BTreeMap::new();
+        for row in &rows {
+            // A swarm post is addressed to a swarm, not a person, and must not
+            // become a direct-message thread.
+            if row.group_id.is_some() || row.to_bot.is_none() {
+                continue;
             }
+            let message = Self::chat_message(row, None);
+            let peer = if message.sender == participant {
+                match message.to.clone() {
+                    Some(to) => to,
+                    None => continue,
+                }
+            } else {
+                message.sender.clone()
+            };
+            threads.entry(peer).or_default().push(message);
         }
-
-        let mut threads = Vec::new();
-        for peer in peers {
-            let thread_msgs: Vec<ChatMessage> = dms
-                .iter()
-                .filter(|m| {
-                    (m.sender == participant && m.to.as_deref() == Some(&peer))
-                        || (m.sender == peer && m.to.as_deref() == Some(participant))
-                })
-                .cloned()
-                .collect();
-            threads.push(DmThread {
-                id: format!("dm-{}", peer),
+        Ok(threads
+            .into_iter()
+            .map(|(peer, messages)| DmThread {
+                id: format!("dm-{peer}"),
                 peer,
-                messages: thread_msgs,
-            });
-        }
-        Ok(threads)
+                messages,
+            })
+            .collect())
     }
 
     async fn save_dm_message(&self, message: &ChatMessage) -> Result<()> {
-        self.hydrate().await?;
-        let snapshot = {
-            let mut dms = self.dm_messages.write().await;
-            dms.push(message.clone());
-            dms.clone()
-        };
-        self.flush_dms(&snapshot).await;
+        self.migrate_once().await?;
+        let mut message = message.clone();
+        if message.room_name.is_some() {
+            // A direct message has no room; keep the one address a DM can have.
+            message.room_name = None;
+        }
+        self.store
+            .insert_owner_message(&Self::message_row(&message, None))
+            .await?;
         Ok(())
     }
 
     async fn list_presence(&self, room: &str) -> Result<Vec<MemberPresence>> {
-        let room_opt = self.get_room(room).await?;
-        let members = room_opt.map(|r| r.members).unwrap_or_default();
+        let Some(group) = self.room_group(room).await? else {
+            return Ok(Vec::new());
+        };
+        let members = self.store.list_group_members(&group.id).await?;
         Ok(members
             .into_iter()
-            .map(|bot| MemberPresence::new(bot))
+            .filter(|member| member.state == "active")
+            .map(|member| {
+                let mut presence = MemberPresence::new(member.bot_name);
+                presence.status = crate::domain::PresenceState::Active;
+                presence
+            })
             .collect())
     }
 
     async fn log_activity(&self, activity: &RoomActivity) -> Result<()> {
-        self.hydrate().await?;
-        let snapshot = {
-            let mut acts = self.activities.write().await;
-            acts.insert(0, activity.clone());
-            if acts.len() > 1000 {
-                acts.truncate(1000);
-            }
-            acts.clone()
-        };
-        self.flush_activity(&snapshot).await;
-        Ok(())
+        self.migrate_once().await?;
+        self.write_activity(activity).await
     }
 
     async fn list_activity(&self, room: &str, limit: usize) -> Result<Vec<RoomActivity>> {
-        self.hydrate().await?;
-        let acts = self.activities.read().await;
-        Ok(acts
-            .iter()
-            .filter(|a| a.room_name == room)
-            .take(limit)
-            .cloned()
+        self.migrate_once().await?;
+        let (group_id, _) = self.room_scope(room).await?;
+        let rows = self
+            .store
+            .list_group_activity(&group_id, None, limit)
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| RoomActivity {
+                id: row.id,
+                room_name: room.to_owned(),
+                activity_type: row.kind,
+                actor: row.bot_name,
+                summary: row.message.unwrap_or_default(),
+                payload: serde_json::from_str(&row.payload)
+                    .unwrap_or_else(|_| serde_json::json!({})),
+                timestamp: Self::timestamp(&row.created_at),
+            })
             .collect())
     }
 }

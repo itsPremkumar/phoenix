@@ -29,6 +29,12 @@ pub struct CreateProjectRequest {
     pub instructions: String,
     #[serde(default)]
     pub presentation: Option<serde_json::Value>,
+    /// The company that owns the project, when one does.
+    #[serde(default)]
+    pub company_id: Option<String>,
+    /// The folder the project's work lives in on this machine.
+    #[serde(default)]
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -120,11 +126,13 @@ pub async fn create_project(
 ) -> Response {
     match state
         .service
-        .create_project(
+        .create_project_in(
             "local-user",
             &body.name,
             &body.instructions,
             body.presentation,
+            body.company_id.as_deref(),
+            body.folder.as_deref(),
         )
         .await
     {

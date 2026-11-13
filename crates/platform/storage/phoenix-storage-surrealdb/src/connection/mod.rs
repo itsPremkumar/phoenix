@@ -306,6 +306,13 @@ impl SurrealEngine {
                     SurrealError::Query(format!("schema statement failed: {error}\n{statement}"))
                 })?;
         }
+        // The old group graph stored room messages in `phoenix_group_document`.
+        // The one message table is `agent_message`; move the legacy rows before
+        // the owner-scope repair so they land under the same owner label.
+        crate::SurrealGroupGraphRepository::new(self.clone())
+            .migrate_legacy_messages()
+            .await
+            .map_err(|error| SurrealError::Query(format!("group message migration failed: {error}")))?;
         // The owner-scope repair runs once per datastore, not once per open: it
         // touches every owner-scoped table, and a datastore that has been repaired
         // does not become unrepaired by being closed. The marker records that it

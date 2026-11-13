@@ -6,8 +6,11 @@
 pub mod group_chat;
 pub use group_chat::*;
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginManifest};
+use phoenix_storage_surrealdb::GroupGraphRepository;
 
 // The group's messages are the messages plugin's messages. This crate used to
 // carry a second `ChatMessage` — a different shape, with a timestamp in
@@ -17,6 +20,7 @@ use phoenix_plugin_sdk::{PhoenixPlugin, PluginCategory, PluginContext, PluginMan
 
 pub struct GroupChatPlugin {
     manifest: PluginManifest,
+    groups: Option<Arc<dyn GroupGraphRepository>>,
 }
 
 impl GroupChatPlugin {
@@ -34,7 +38,16 @@ impl GroupChatPlugin {
             .requested_permissions
             .insert("tools.register".into());
 
-        Self { manifest }
+        Self {
+            manifest,
+            groups: None,
+        }
+    }
+
+    /// The durable group repository the rooms and their messages live in.
+    pub fn with_repository(mut self, groups: Arc<dyn GroupGraphRepository>) -> Self {
+        self.groups = Some(groups);
+        self
     }
 }
 
@@ -50,7 +63,17 @@ impl PhoenixPlugin for GroupChatPlugin {
         self.manifest.clone()
     }
 
-    async fn activate(&self, _context: PluginContext) -> Result<(), String> {
+    async fn activate(&self, context: PluginContext) -> Result<(), String> {
+        // The plugin owns its surface: the group chat tool is registered here,
+        // under this plugin's own id. A host that registers the same tool
+        // under a different id is a second owner of one capability.
+        let groups = self
+            .groups
+            .clone()
+            .ok_or_else(|| "the group chat plugin needs the group repository".to_owned())?;
+        context
+            .register_tool(Arc::new(GroupChatTool::new(Some(groups))))
+            .map_err(|error| error.to_string())?;
         tracing::info!(plugin = Self::ID, "Group chat plugin activated");
         Ok(())
     }

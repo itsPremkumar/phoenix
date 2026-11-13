@@ -12,6 +12,8 @@ pub struct ProjectPatch {
     pub name: Option<String>,
     pub instructions: Option<String>,
     pub presentation: Option<serde_json::Value>,
+    pub company_id: Option<Option<String>>,
+    pub folder: Option<Option<String>>,
 }
 
 pub type EventBroadcaster = Arc<dyn Fn(&str, &str, &str) + Send + Sync>;
@@ -59,11 +61,43 @@ impl ProjectService {
         instructions: &str,
         presentation: Option<serde_json::Value>,
     ) -> Result<Project> {
+        self.create_project_in(
+            owner_id,
+            name,
+            instructions,
+            presentation,
+            None,
+            None,
+        )
+        .await
+    }
+
+    /// Create a project, optionally inside a company and in a folder.
+    ///
+    /// A project's folder is where its work lives on this machine, and its
+    /// company is who owns it. Both are facts of the project, so both are set
+    /// when the project is created rather than patched on later.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn create_project_in(
+        &self,
+        owner_id: &str,
+        name: &str,
+        instructions: &str,
+        presentation: Option<serde_json::Value>,
+        company_id: Option<&str>,
+        folder: Option<&str>,
+    ) -> Result<Project> {
         let id = format!("proj-{}", uuid::Uuid::new_v4());
         let mut project = Project::new(&id, name, owner_id);
         project.instructions = instructions.to_string();
         if let Some(pres) = presentation {
             project.presentation = pres;
+        }
+        if let Some(company_id) = company_id {
+            project = project.for_company(company_id);
+        }
+        if let Some(folder) = folder {
+            project = project.in_folder(folder);
         }
 
         self.repository.save_project(&project).await?;
@@ -102,6 +136,12 @@ impl ProjectService {
         }
         if let Some(pres) = patch.presentation {
             project.presentation = pres;
+        }
+        if let Some(company_id) = patch.company_id {
+            project.company_id = company_id;
+        }
+        if let Some(folder) = patch.folder {
+            project.folder = folder;
         }
         project.updated_at = chrono::Utc::now();
 

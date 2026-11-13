@@ -19,6 +19,14 @@ impl RoomStatus {
             Self::Paused => "paused",
         }
     }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "archived" => Self::Archived,
+            "paused" => Self::Paused,
+            _ => Self::Active,
+        }
+    }
 }
 
 impl Default for RoomStatus {
@@ -35,6 +43,28 @@ pub enum RoomMode {
     Quorum,
     Parallel,
     RoundRobin,
+}
+
+impl RoomMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Mention => "mention",
+            Self::Moderated => "moderated",
+            Self::Quorum => "quorum",
+            Self::Parallel => "parallel",
+            Self::RoundRobin => "round_robin",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        match value.trim().to_lowercase().as_str() {
+            "moderated" => Self::Moderated,
+            "quorum" => Self::Quorum,
+            "parallel" => Self::Parallel,
+            "round_robin" => Self::RoundRobin,
+            _ => Self::Mention,
+        }
+    }
 }
 
 impl Default for RoomMode {

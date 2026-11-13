@@ -343,6 +343,11 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     host_plugins.push(kanban_plugin);
     host_plugins.push(projects_plugin);
     host_plugins.push(messages_plugin);
+    // The group chat plugin owns its own tool: the multi-agent room surface is
+    // registered by the plugin that declares it, under its own id.
+    host_plugins.push(Arc::new(
+        phoenix_groupchat::GroupChatPlugin::new().with_repository(repos.group_graph()),
+    ));
     host_plugins.push(Arc::new(phoenix_fleet::FleetPlugin::new()));
     host_plugins.push(company_plugin);
     host_plugins.push(Arc::new(phoenix_graph_engine::codeintel::CodeIntelPlugin::new()));
@@ -2489,6 +2494,13 @@ impl EngineRepos {
     fn goals(&self) -> Arc<dyn phoenix_storage_surrealdb::GoalRepository> {
         match self {
             Self::Surreal(repos) => repos.goals.clone(),
+        }
+    }
+
+    /// The group graph: rooms, members, and their transcripts.
+    fn group_graph(&self) -> Arc<dyn phoenix_storage_surrealdb::GroupGraphRepository> {
+        match self {
+            Self::Surreal(repos) => repos.group_graph.clone(),
         }
     }
 

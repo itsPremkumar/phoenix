@@ -426,6 +426,7 @@ async fn global_kill_switch_fences_unassigned_task_claims() {
             tokens_out: 0,
             cost_micros: 0,
             owner_agent: None,
+            ..Default::default()
         })
         .await
         .unwrap();

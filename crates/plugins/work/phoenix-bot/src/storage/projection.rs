@@ -15,7 +15,6 @@ use crate::presets::get_role_preset;
 /// The bot as the fleet sees it.
 pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
     let capabilities: Value = serde_json::from_str(&row.capabilities).unwrap_or_else(|_| json!([]));
-    let toolsets: Value = serde_json::from_str(&row.toolsets).unwrap_or_else(|_| json!([]));
     let skills: Value = serde_json::from_str(&row.skills).unwrap_or_else(|_| json!([]));
 
     let preset = get_role_preset(&row.role);
@@ -24,10 +23,9 @@ pub fn bot_json(row: &phoenix_storage_surrealdb::BotRow) -> Value {
     } else {
         capabilities
     };
-    let toolsets = if toolsets.as_array().map_or(true, |a| a.is_empty()) {
-        serde_json::to_value(preset.toolsets).unwrap_or_default()
-    } else {
-        toolsets
+    let toolsets = {
+        let raw: Vec<String> = serde_json::from_str(&row.toolsets).unwrap_or_default();
+        serde_json::to_value(crate::presets::effective_toolsets(&raw, preset)).unwrap_or_default()
     };
     let skills = if skills.as_array().map_or(true, |a| a.is_empty()) {
         serde_json::to_value(preset.skills).unwrap_or_default()

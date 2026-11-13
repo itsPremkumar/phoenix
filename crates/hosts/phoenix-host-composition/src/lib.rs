@@ -1192,6 +1192,7 @@ pub async fn build_tooling_with(
                 | phoenix_kanban::KanbanPlugin::ID
                 | phoenix_projects::ProjectsPlugin::ID
                 | phoenix_messages::MessagesPlugin::ID
+                | phoenix_groupchat::GroupChatPlugin::ID
         ) {
             let requested = plugin.manifest().requested_permissions;
             let activation = plugin_config.entry(id.clone()).or_default();

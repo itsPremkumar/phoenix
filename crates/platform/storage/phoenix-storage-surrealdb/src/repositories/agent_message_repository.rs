@@ -22,6 +22,9 @@ struct MessageRecord {
     content: String,
     payload: String,
     correlation_id: Option<String>,
+    group_id: Option<String>,
+    reply_to: Option<String>,
+    pinned: bool,
     status: String,
     read_at: Option<Datetime>,
     acked_at: Option<Datetime>,
@@ -69,6 +72,9 @@ impl SurrealAgentMessageRepository {
             content: record.content,
             payload: record.payload,
             correlation_id: record.correlation_id,
+            group_id: record.group_id,
+            reply_to: record.reply_to,
+            pinned: record.pinned,
             status: record.status,
             read_at: record.read_at.map(|value| value.to_string()),
             acked_at: record.acked_at.map(|value| value.to_string()),
@@ -153,7 +159,7 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
             ("correlation", value(correlation_id.map(str::to_owned))),
         ];
         self.core.engine().execute_with(
-            "BEGIN TRANSACTION; LET $sender = SELECT * FROM bot WHERE id = $from AND owner_id = $owner AND state != 'archived'; IF array::len($sender) = 0 { THROW 'sender bot unavailable'; }; IF $to != NONE { LET $recipient = SELECT * FROM bot WHERE id = $to AND owner_id = $owner AND state IN ['active', 'sleeping']; IF array::len($recipient) = 0 { THROW 'recipient bot unavailable'; }; }; IF $swarm != NONE { LET $sw = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner; IF array::len($sw) = 0 { THROW 'swarm not found'; }; LET $member = SELECT * FROM swarm_member WHERE in = $swarm AND out = $from AND in.owner_id = $owner; IF array::len($member) = 0 { THROW 'sender is not a swarm member'; }; }; CREATE $id CONTENT { record_id: $record_id, owner_id: $owner, from_bot: $from, to_bot: $to, swarm_id: $swarm, topic: $topic, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;",
+            "BEGIN TRANSACTION; LET $sender = SELECT * FROM bot WHERE id = $from AND owner_id = $owner AND state != 'archived'; IF array::len($sender) = 0 { THROW 'sender bot unavailable'; }; IF $to != NONE { LET $recipient = SELECT * FROM bot WHERE id = $to AND owner_id = $owner AND state IN ['active', 'sleeping']; IF array::len($recipient) = 0 { THROW 'recipient bot unavailable'; }; }; IF $swarm != NONE { LET $sw = SELECT * FROM swarm WHERE id = $swarm AND owner_id = $owner; IF array::len($sw) = 0 { THROW 'swarm not found'; }; LET $member = SELECT * FROM swarm_member WHERE in = $swarm AND out = $from AND in.owner_id = $owner; IF array::len($member) = 0 { THROW 'sender is not a swarm member'; }; }; CREATE $id CONTENT { record_id: $record_id, owner_id: $owner, from_bot: $from, to_bot: $to, swarm_id: $swarm, topic: $topic, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, group_id: NONE, reply_to: NONE, pinned: false, status: 'unread', read_at: NONE, acked_at: NONE, created_at: time::now() } RETURN AFTER; COMMIT TRANSACTION;",
             params.drain(..).collect(),
         ).await.map_err(Self::storage_error)?;
         let inserted: Vec<MessageRecord> = self
@@ -229,6 +235,177 @@ impl AgentMessageRepository for SurrealAgentMessageRepository {
     }
     async fn ack_agent_message(&self, message_id: &str, bot_id: &str) -> Result<AgentMessageRow> {
         self.update_status(message_id, bot_id, true).await
+    }
+
+    async fn insert_owner_message(&self, message: &AgentMessageRow) -> Result<AgentMessageRow> {
+        if message.content.trim().is_empty() {
+            return Err(PhoenixError::Invalid(
+                "message content must not be empty".into(),
+            ));
+        }
+        if message.content.len() > 64 * 1024 {
+            return Err(PhoenixError::Invalid(
+                "message content must be at most 65536 bytes".into(),
+            ));
+        }
+        let created_at = message
+            .created_at
+            .parse::<Datetime>()
+            .unwrap_or_else(|_| Datetime::now());
+        let read_at = message
+            .read_at
+            .as_deref()
+            .and_then(|raw| raw.parse::<Datetime>().ok());
+        let acked_at = message
+            .acked_at
+            .as_deref()
+            .and_then(|raw| raw.parse::<Datetime>().ok());
+        let status = if message.status.trim().is_empty() {
+            "unread".to_string()
+        } else {
+            message.status.clone()
+        };
+        let rows: Vec<MessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "UPSERT $id CONTENT { record_id: $record_id, owner_id: $owner, swarm_id: $swarm, group_id: $group, topic: $topic, from_bot: $from, to_bot: $to, kind: $kind, content: $content, payload: $payload, correlation_id: $correlation, status: $status, read_at: $read_at, acked_at: $acked_at, pinned: $pinned, reply_to: $reply_to, created_at: $created } RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("agent_message", &message.id))),
+                    ("record_id", value(message.id.clone())),
+                    ("owner", value(self.owner_id.clone())),
+                    (
+                        "swarm",
+                        value(message.swarm_id.as_deref().map(|id| Self::id("swarm", id))),
+                    ),
+                    ("group", value(message.group_id.clone())),
+                    ("topic", value(message.topic.clone())),
+                    ("from", value(Self::id("bot", &message.from_bot))),
+                    (
+                        "to",
+                        value(message.to_bot.as_deref().map(|id| Self::id("bot", id))),
+                    ),
+                    ("kind", value(message.kind.clone())),
+                    ("content", value(message.content.clone())),
+                    ("payload", value(message.payload.clone())),
+                    ("correlation", value(message.correlation_id.clone())),
+                    ("status", value(status)),
+                    ("read_at", value(read_at)),
+                    ("acked_at", value(acked_at)),
+                    ("pinned", value(message.pinned)),
+                    ("reply_to", value(message.reply_to.clone())),
+                    ("created", value(created_at)),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        rows.into_iter()
+            .next()
+            .map(Self::row)
+            .ok_or_else(|| PhoenixError::Storage("message insert returned no row".into()))
+    }
+
+    async fn list_owner_messages(
+        &self,
+        group_id: Option<&str>,
+        participant: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<AgentMessageRow>> {
+        let limit = limit.clamp(1, 5_000) as i64;
+        let engine = self.core.engine();
+        let rows: Vec<MessageRecord> = if let Some(group) = group_id {
+            engine
+                .query_with(
+                    "SELECT * FROM agent_message WHERE owner_id = $owner AND group_id = $group ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("group", value(group.to_owned())),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+        } else if let Some(bot) = participant {
+            engine
+                .query_with(
+                    "SELECT * FROM agent_message WHERE owner_id = $owner AND group_id = NONE AND (from_bot = $bot OR to_bot = $bot) ORDER BY created_at ASC, record_id ASC LIMIT $limit;",
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("bot", value(Self::id("bot", bot))),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+        } else {
+            engine
+                .query_with(
+                    "SELECT * FROM agent_message WHERE owner_id = $owner ORDER BY created_at DESC, record_id DESC LIMIT $limit;",
+                    vec![
+                        ("owner", value(self.owner_id.clone())),
+                        ("limit", value(limit)),
+                    ],
+                )
+                .await
+        }
+        .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::row).collect())
+    }
+
+    async fn get_owner_message(&self, message_id: &str) -> Result<Option<AgentMessageRow>> {
+        let rows: Vec<MessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "SELECT * FROM agent_message WHERE owner_id = $owner AND record_id = $id LIMIT 1;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("id", value(message_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().next().map(Self::row))
+    }
+
+    async fn replace_owner_message(&self, message: &AgentMessageRow) -> Result<bool> {
+        let rows: Vec<MessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "UPDATE $id SET content = $content, payload = $payload, status = $status, pinned = $pinned, reply_to = $reply_to, group_id = $group WHERE owner_id = $owner RETURN AFTER;",
+                vec![
+                    ("id", value(Self::id("agent_message", &message.id))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("content", value(message.content.clone())),
+                    ("payload", value(message.payload.clone())),
+                    ("status", value(if message.status.trim().is_empty() {
+                        "unread".to_string()
+                    } else {
+                        message.status.clone()
+                    })),
+                    ("pinned", value(message.pinned)),
+                    ("reply_to", value(message.reply_to.clone())),
+                    ("group", value(message.group_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(!rows.is_empty())
+    }
+
+    async fn delete_owner_message(&self, message_id: &str) -> Result<bool> {
+        let rows: Vec<MessageRecord> = self
+            .core
+            .engine()
+            .query_with(
+                "DELETE $id WHERE owner_id = $owner RETURN BEFORE;",
+                vec![
+                    ("id", value(Self::id("agent_message", message_id))),
+                    ("owner", value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(!rows.is_empty())
     }
 }
 

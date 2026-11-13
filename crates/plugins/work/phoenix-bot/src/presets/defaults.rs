@@ -87,3 +87,28 @@ pub fn get_role_preset(role: &str) -> &'static RolePreset {
         _ => &PHOENIX_PRESET,
     }
 }
+
+/// The toolsets every bot may use.
+///
+/// A bot works on cards, on projects and in rooms, so the tools for those
+/// three concerns are part of every bot's scope. There is one implementation
+/// of each, and a bot asks the same one the operator does.
+pub const WORK_TOOLSETS: &[&str] = &["kanban", "projects", "messages", "collaboration"];
+
+/// The toolsets a bot actually has.
+///
+/// A bot's own list wins over the preset's, and the work toolsets are always
+/// present: a bot that created a card, a project or a room can use them.
+pub fn effective_toolsets(raw_toolsets: &[String], preset: &RolePreset) -> Vec<String> {
+    let mut toolsets: Vec<String> = if raw_toolsets.is_empty() {
+        preset.toolsets.iter().map(|set| set.to_string()).collect()
+    } else {
+        raw_toolsets.to_vec()
+    };
+    for toolset in WORK_TOOLSETS {
+        if !toolsets.iter().any(|declared| declared == toolset) {
+            toolsets.push((*toolset).to_owned());
+        }
+    }
+    toolsets
+}

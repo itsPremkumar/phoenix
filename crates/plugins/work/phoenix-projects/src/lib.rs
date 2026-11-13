@@ -92,7 +92,9 @@ impl PhoenixTool for ProjectManageTool {
                     "owner_id": { "type": "string", "default": "local" },
                     "project_id": { "type": "string" },
                     "name": { "type": "string" },
-                    "instructions": { "type": "string" }
+                    "instructions": { "type": "string" },
+                    "company_id": { "type": "string" },
+                    "folder": { "type": "string" }
                 },
                 "required": ["action"]
             }),
@@ -128,9 +130,18 @@ impl PhoenixTool for ProjectManageTool {
                     return ToolOutput::error("name is required for create action");
                 };
                 let instructions = arguments["instructions"].as_str().unwrap_or("");
+                let company_id = arguments["company_id"].as_str();
+                let folder = arguments["folder"].as_str();
                 match self
                     .service
-                    .create_project(owner_id, name, instructions, None)
+                    .create_project_in(
+                        owner_id,
+                        name,
+                        instructions,
+                        None,
+                        company_id,
+                        folder,
+                    )
                     .await
                 {
                     Ok(proj) => {

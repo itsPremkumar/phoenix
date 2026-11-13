@@ -66,7 +66,9 @@ impl GroupChatTool {
 #[async_trait]
 impl PhoenixTool for GroupChatTool {
     fn plugin_id(&self) -> &str {
-        "phoenix.agents.group_chat"
+        // The tool is owned by the plugin that declares it. A tool registered
+        // under another id is a second owner of the same surface.
+        crate::GroupChatPlugin::ID
     }
 
     fn spec(&self) -> ToolSpec {
