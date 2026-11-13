@@ -42,7 +42,7 @@ const {
   deletionNote,
   browserTimezone,
 } = load({
-  "../../src/lib/http": { get: async () => ({}), send: async () => ({}) },
+  "./http": { get: async () => ({}), send: async () => ({}) },
 });
 
 const ROUTINE = {

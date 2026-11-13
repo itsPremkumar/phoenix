@@ -29,7 +29,7 @@ import test from "node:test";
 import { moduleUrl } from "../../src/lib/test-modules.mjs";
 
 const { botRosterLabel, collidingBotLabels, botDisplayName } = await import("../../src/types/bots.ts")
-  .catch(() => import(moduleUrl("../../src/types/bots")))
+  .catch(() => import(moduleUrl("../types/bots")))
   .catch(async () => {
     // `types/bots.ts` lives one directory up from `lib/`, and `moduleUrl`
     // resolves siblings by bare name, so transpile it directly.

@@ -81,7 +81,7 @@ const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
   for (const [spec, url] of Object.entries(deps))
     src = src.replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
-  src = src.replaceAll('import("../../src/lib/company")', `import("${companyStubUrl}")`);
+  src = src.replaceAll('import("./company")', `import("${companyStubUrl}")`);
   return transpile(src);
 };
 
@@ -91,7 +91,7 @@ const board = await load(compileTs("kanban-board", { kanban: kanbanUrl }));
 const teamops = await load(compileTs("teamops", { http: httpStubUrl }));
 const subagents = await load(compileTs("subagents", { http: httpStubUrl }));
 // The real classifier, not a stub: the sections below branch on what it
-// returns, so a stub would test the stub. Only its `../../src/lib/http` dependency is
+// returns, so a stub would test the stub. Only its `./http` dependency is
 // redirected, which is the same shim every other client here gets.
 const serverReasonsUrl = toUrl(compileTs("server-reasons", { http: httpStubUrl }));
 

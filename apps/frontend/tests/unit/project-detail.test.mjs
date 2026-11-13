@@ -23,7 +23,7 @@ import ts from "typescript";
 const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8");
 
 /**
- * Load the client with its `../../src/lib/http` dependency replaced by an inlined stub.
+ * Load the client with its `./http` dependency replaced by an inlined stub.
  *
  * The stub is injected as source rather than imported, because a `data:` URL
  * cannot resolve a relative specifier. It records every path the client asked

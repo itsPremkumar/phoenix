@@ -41,7 +41,7 @@ function loadClient(handler) {
       };
     }
     if (dependency === "@/lib/api-client") return { apiUrl: (path) => `/api${path}` };
-    if (dependency === "../../src/lib/groups-profile-model") return model;
+    if (dependency === "./groups-profile-model") return model;
     assert.fail(`Unexpected dependency: ${dependency}`);
   });
   return exports;

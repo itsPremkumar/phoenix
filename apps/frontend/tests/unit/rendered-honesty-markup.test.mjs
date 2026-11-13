@@ -47,7 +47,7 @@ function removeStubs() {
 // A throw anywhere in that setup (a component import that no longer resolves is
 // enough) therefore skipped cleanup entirely and left `__render_stub_*.mjs`
 // debris in `src/lib/`, which is exactly what happened when `system.ts` gained
-// the `../../src/lib/multimodal` import. An `exit` hook is registered before any stub is
+// the `./multimodal` import. An `exit` hook is registered before any stub is
 // written, so cleanup is guaranteed on every path: pass, fail, or throw.
 process.on("exit", removeStubs);
 function stub(name, source) {
@@ -132,7 +132,7 @@ function loadComponent(rel, extraRewrites = {}) {
     'from "@/lib/projects"': `from "${projectsStubUrl}"`,
     'from "@/types/bots"': `from "${typesBotsStubUrl}"`,
     'from "@/types/chat"': `from "${typesChatStubUrl}"`,
-    'from "../../src/lib/api-client"': `from "${apiClientStubUrl}"`,
+    'from "./api-client"': `from "${apiClientStubUrl}"`,
     ...extraRewrites,
   };
   for (const [from, to] of Object.entries(rewrites)) {

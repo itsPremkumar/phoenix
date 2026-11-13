@@ -6,7 +6,7 @@ import test from "node:test";
 import ts from "typescript";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const componentDir = join(here, "../../src/components/agent-ui");
+const componentDir = join(here, "../components/agent-ui");
 
 function tagName(node) {
   if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return null;

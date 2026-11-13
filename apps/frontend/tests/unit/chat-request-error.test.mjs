@@ -32,7 +32,7 @@ const compile = (source) =>
       module: ts.ModuleKind.ESNext,
     },
   }).outputText;
-// `chat-request-error.ts` now imports `../../src/lib/chat-support-id`, so it is loaded
+// `chat-request-error.ts` now imports `./chat-support-id`, so it is loaded
 // through `moduleUrl` rather than hand-transpiled: a raw data: URL has no base
 // to resolve the relative specifier against. This suite transpiles the module
 // itself (to drive the real ChatView send path) and `moduleUrl` does the same

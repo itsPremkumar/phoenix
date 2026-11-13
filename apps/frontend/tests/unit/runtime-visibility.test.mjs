@@ -149,7 +149,7 @@ const LIVE_HEALTH = {
   generated_at: "2026-09-29T01:00:16Z",
 };
 
-/* ── The client, behind a recording `../../src/lib/http` ───────────────────────────────── */
+/* ── The client, behind a recording `./http` ───────────────────────────────── */
 
 function loadIntegration(getImpl) {
   const calls = [];
@@ -158,7 +158,7 @@ function loadIntegration(getImpl) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http", `integration.ts pulled an unexpected dependency: ${dependency}`);
+    assert.equal(dependency, "./http", `integration.ts pulled an unexpected dependency: ${dependency}`);
     return { get: (path) => { calls.push({ path, method: "GET" }); return getImpl(path); } };
   });
   return { integration: exports, calls };

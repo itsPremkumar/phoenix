@@ -19,7 +19,7 @@ function loadMemory(getImpl, sendImpl) {
   const sends = [];
   const exports = {};
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http");
+    assert.equal(dependency, "./http");
     return {
       async get(path, timeoutMs) {
         calls.push({ path, method: "GET", timeoutMs });

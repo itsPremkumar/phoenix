@@ -36,7 +36,7 @@ class FakeApiError extends Error {
   }
 }
 
-/** Shared `../../src/lib/http` stub: records `METHOD path` plus bodies, answers from `responder`. */
+/** Shared `./http` stub: records `METHOD path` plus bodies, answers from `responder`. */
 function httpStub(calls, bodies, responder) {
   return {
     __esModule: true,
@@ -69,7 +69,7 @@ function httpStub(calls, bodies, responder) {
   };
 }
 
-/** `inbox` over a stubbed `../../src/lib/http`. */
+/** `inbox` over a stubbed `./http`. */
 function inboxClient(responder) {
   const calls = [];
   const bodies = [];
@@ -77,7 +77,7 @@ function inboxClient(responder) {
   new Function("exports", "require", "process", "console", compiled.get("inbox"))(
     exports,
     (dependency) => {
-      if (dependency === "../../src/lib/http") return httpStub(calls, bodies, responder);
+      if (dependency === "./http") return httpStub(calls, bodies, responder);
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },
@@ -87,7 +87,7 @@ function inboxClient(responder) {
 }
 
 /**
- * `comm` over a stubbed `../../src/lib/inbox`. The mailbox answers with the rows a
+ * `comm` over a stubbed `./inbox`. The mailbox answers with the rows a
  * per-receiver `fetchInbox` would see; `listDmThreads` dedupes them itself.
  */
 function commClient({ roster, inboxRows }) {
@@ -103,9 +103,9 @@ function commClient({ roster, inboxRows }) {
   new Function("exports", "require", "process", "console", compiled.get("comm"))(
     exports,
     (dependency) => {
-      if (dependency === "../../src/lib/inbox") return inbox;
-      if (dependency === "../../src/lib/group-activity") return groupActivity;
-      if (dependency === "../../src/lib/http") return httpStub([], [], () => ({}));
+      if (dependency === "./inbox") return inbox;
+      if (dependency === "./group-activity") return groupActivity;
+      if (dependency === "./http") return httpStub([], [], () => ({}));
       throw new Error(`Unexpected dependency: ${dependency}`);
     },
     { env: {} },

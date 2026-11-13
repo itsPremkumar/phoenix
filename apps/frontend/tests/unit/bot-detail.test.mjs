@@ -18,8 +18,8 @@ import ts from "typescript";
  * Gateway did not send is `null`, and a list it sent empty is `[]`.** Those two
  * payloads drive opposite operator conclusions and must never render alike.
  *
- * LOADER NOTE. `bot-detail.ts` imports `../../src/lib/api-client`, `../../src/lib/bots`,
- * `../../src/lib/bot-working-status`, `../../src/lib/kanban`, `../../src/lib/bot-capabilities` and `../../src/lib/bot-routines`
+ * LOADER NOTE. `bot-detail.ts` imports `./api-client`, `./bots`,
+ * `./bot-working-status`, `./kanban`, `./bot-capabilities` and `./bot-routines`
  * with extensionless specifiers, so the repo's `data:text/javascript` trick
  * cannot resolve them. It is transpiled through `ts.transpileModule` and loaded
  * with an injected `require` that only satisfies those known dependencies and
@@ -64,17 +64,17 @@ const {
   workRunsForBot,
   enumOrUnknown,
 } = load("bot-detail", {
-  "../../src/lib/api-client": { apiFetch: async () => ({}) },
-  "../../src/lib/bots": { normalizeBot: (raw) => raw },
-  "../../src/lib/bot-working-status": {
+  "./api-client": { apiFetch: async () => ({}) },
+  "./bots": { normalizeBot: (raw) => raw },
+  "./bot-working-status": {
     fetchPauseState: async () => ({ ok: true, value: {} }),
     normalizeWorkReport: (raw) => raw,
     normalizeHealthOverview: (raw) => raw,
     workRunsFor: (report, bot) => report.active_runs_by_bot?.[bot.trim().toLowerCase()] ?? [],
   },
-  "../../src/lib/kanban": { listKanbanTasks: async () => [] },
-  "../../src/lib/bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
-  "../../src/lib/bot-routines": { normalizeBotRoutines: (raw) => raw },
+  "./kanban": { listKanbanTasks: async () => [] },
+  "./bot-capabilities": { normalizeCapabilityScope: (raw) => raw },
+  "./bot-routines": { normalizeBotRoutines: (raw) => raw },
 });
 
 /* -------------------------------------------------------------------------- */

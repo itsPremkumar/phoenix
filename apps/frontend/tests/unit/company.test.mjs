@@ -48,8 +48,8 @@ function fixture(respond) {
       },
     }),
   };
-  const http = load(sources.http, { "../../src/lib/api-client": api });
-  return { calls, company: load(sources.company, { "../../src/lib/http": http }) };
+  const http = load(sources.http, { "./api-client": api });
+  return { calls, company: load(sources.company, { "./http": http }) };
 }
 
 // The shared client reads failure text via `response.clone().json()`, so the

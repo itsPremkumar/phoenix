@@ -21,7 +21,7 @@ function fixture(responses) {
   new Function("exports", "require", "process", "console", source)(
     exports,
     (name) => {
-      assert.equal(name, "../../src/lib/http");
+      assert.equal(name, "./http");
       return {
         get: (path) => request(path, "GET"),
         send: (path, method, payload) => request(path, method, payload),

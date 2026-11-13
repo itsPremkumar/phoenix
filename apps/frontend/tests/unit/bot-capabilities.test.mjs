@@ -39,7 +39,7 @@ const apiClient = instantiate(compile("api-client"));
 
 /** Pure helpers and the class identity for this suite. */
 const module = instantiate(compile("bot-capabilities"), {
-  requireMap: { "../../src/lib/api-client": apiClient },
+  requireMap: { "./api-client": apiClient },
 });
 
 function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=test_token-123" } = {}) {
@@ -52,7 +52,7 @@ function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=
     return respond(url, init);
   };
   const instance = instantiate(compile("bot-capabilities"), {
-    requireMap: { "../../src/lib/api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
+    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
   });
   return {
     calls,

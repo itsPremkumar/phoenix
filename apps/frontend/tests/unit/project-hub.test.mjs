@@ -45,39 +45,39 @@ function loadHub(handlers = {}) {
 
   const http = {
     async get(path) {
-      record("../../src/lib/http", "get", [path]);
+      record("./http", "get", [path]);
       return handlers.get ? handlers.get(path) : {};
     },
   };
   const bots = {
     async fetchBot(name) {
-      record("../../src/lib/bots", "fetchBot", [name]);
+      record("./bots", "fetchBot", [name]);
       return handlers.fetchBot ? handlers.fetchBot(name) : null;
     },
   };
   const company = {
     async listCompanies() {
-      record("../../src/lib/company", "listCompanies", []);
+      record("./company", "listCompanies", []);
       return handlers.listCompanies ? handlers.listCompanies() : [];
     },
     async getCompany(id) {
-      record("../../src/lib/company", "getCompany", [id]);
+      record("./company", "getCompany", [id]);
       return handlers.getCompany ? handlers.getCompany(id) : { company: { projects: [] } };
     },
   };
   const kanban = {
     async listKanbanTasks() {
-      record("../../src/lib/kanban", "listKanbanTasks", []);
+      record("./kanban", "listKanbanTasks", []);
       return handlers.listKanbanTasks ? handlers.listKanbanTasks() : [];
     },
   };
   const kanbanBoard = {
     loadCards() {
-      record("../../src/lib/kanban-board", "loadCards", []);
+      record("./kanban-board", "loadCards", []);
       return handlers.loadCards ? handlers.loadCards() : [];
     },
     mergeServerCards(local, server) {
-      record("../../src/lib/kanban-board", "mergeServerCards", [local, server]);
+      record("./kanban-board", "mergeServerCards", [local, server]);
       return [...local, ...server];
     },
     COLUMNS: [
@@ -89,11 +89,11 @@ function loadHub(handlers = {}) {
 
   const exports = {};
   const stubs = {
-    "../../src/lib/http": http,
-    "../../src/lib/bots": bots,
-    "../../src/lib/company": company,
-    "../../src/lib/kanban": kanban,
-    "../../src/lib/kanban-board": kanbanBoard,
+    "./http": http,
+    "./bots": bots,
+    "./company": company,
+    "./kanban": kanban,
+    "./kanban-board": kanbanBoard,
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
     const stub = stubs[dependency];

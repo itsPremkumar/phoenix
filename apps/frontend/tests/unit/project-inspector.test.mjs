@@ -38,7 +38,7 @@ function loadInspector(handler) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http", "the inspector must reach the network only through lib/http");
+    assert.equal(dependency, "./http", "the inspector must reach the network only through lib/http");
     return http;
   });
   return { inspector: exports, calls };

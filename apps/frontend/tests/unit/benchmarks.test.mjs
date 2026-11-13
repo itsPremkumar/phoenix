@@ -60,8 +60,8 @@ function fixture(respond) {
       },
     }),
   };
-  const http = load(sources.http, { "../../src/lib/api-client": api });
-  return { calls, benchmarks: load(sources.benchmarks, { "../../src/lib/http": http }) };
+  const http = load(sources.http, { "./api-client": api });
+  return { calls, benchmarks: load(sources.benchmarks, { "./http": http }) };
 }
 
 test("listBenchmarkSuites reads GET /api/benchmarks/suites and maps the suites envelope", async () => {

@@ -30,11 +30,11 @@ function dataUrl(code) {
 
 // workspace-sheet.ts imports its classifiers from ./agent-ui at
 // runtime, so the sheet is loaded with that specifier rewritten to
-// the transpiled agent-ui module. `../../src/types/chat` needs no stub:
+// the transpiled agent-ui module. `../types/chat` needs no stub:
 // the sheet imports it with `import type`, which transpiles away.
 const agentUiCode = await transpile("agent-ui");
 const sheetCode = (await transpile("workspace-sheet")).replaceAll(
-  'from "../../src/lib/agent-ui"',
+  'from "./agent-ui"',
   `from "${dataUrl(agentUiCode)}"`,
 );
 const { collectWorkspaceContent } = await import(dataUrl(sheetCode));

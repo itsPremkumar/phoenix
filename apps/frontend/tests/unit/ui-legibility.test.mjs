@@ -116,7 +116,7 @@ const vitalsCode = transpile(read("../../src/components/WorkspaceVitals.tsx"), {
   .replace(/from\s+"lucide-react"/, `from "${LUCIDE}"`)
   .replace(/from\s+"@\/components\/ui"/, `from "${uiUrl}"`)
   // `@/lib/http` and `@/lib/network` came in with the strip's connectivity entry.
-  // The connectivity client is loaded for REAL — only its own `../../src/lib/http` is
+  // The connectivity client is loaded for REAL — only its own `./http` is
   // stubbed — so `connectivityView` in this suite is the function that ships
   // rather than a paraphrase. A dash-without-a-disclosure introduced by that
   // entry therefore fails the rule below exactly like every other dash here.
@@ -975,7 +975,7 @@ test("a partially-ready workspace emphasises the ratio and names the failure", (
 /* ══ 5. Legacy Team Ops company errors remain disclosed ═══════════════════ */
 
 /**
- * The shared `../../src/lib/http` stand-in. One instance, shared by every module under
+ * The shared `./http` stand-in. One instance, shared by every module under
  * test, so `setHttpHandler` is visible to all of them.
  */
 function dataStub() {

@@ -11,7 +11,7 @@ function compiled(name, rewrite = (source) => source) {
   return `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 }
 const apiUrl = compiled("../../src/lib/api-client.ts");
-const auth = await import(compiled("../../src/lib/auth-session.ts", (source) => source.replace('"../../src/lib/api-client"', JSON.stringify(apiUrl))));
+const auth = await import(compiled("../../src/lib/auth-session.ts", (source) => source.replace('"./api-client"', JSON.stringify(apiUrl))));
 const history = await import(compiled("../../src/lib/history-store.ts"));
 const measured = { authenticated: true, id: "usr_owner", kind: "session", email: "owner@fixture.test", display_name: null, roles: ["owner"] };
 

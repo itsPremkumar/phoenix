@@ -76,14 +76,14 @@ const stubHttp = (routes) => ({
   },
 });
 
-const sysmon = load("systemMonitor.ts", { "../../src/lib/http": stubHttp({}) });
-const bots = load("bots.ts", { "../../src/lib/api-client": {}, "@/types/bots": {} });
-const overview = load("overview.ts", { "../../src/lib/http": stubHttp({}) });
+const sysmon = load("systemMonitor.ts", { "./http": stubHttp({}) });
+const bots = load("bots.ts", { "./api-client": {}, "@/types/bots": {} });
+const overview = load("overview.ts", { "./http": stubHttp({}) });
 const notifications = load("notifications.ts", {
   "@/lib/http": stubHttp({}),
-  "../../src/lib/notifications-model": {},
+  "./notifications-model": {},
 });
-const external = load("external-alpha.ts", { "../../src/lib/http": stubHttp({}) });
+const external = load("external-alpha.ts", { "./http": stubHttp({}) });
 
 // ---------------------------------------------------------------------------
 // 1. systemMonitor + WorkspaceVitals: absent ram.percent is null, never 0
@@ -91,7 +91,7 @@ const external = load("external-alpha.ts", { "../../src/lib/http": stubHttp({}) 
 
 test("a vitals payload without ram.percent yields null, not 0", async () => {
   const m = load("systemMonitor.ts", {
-    "../../src/lib/http": stubHttp({ "/system/vitals": { memory: { ram: { total_mb: 8192, used_mb: 1000 } } } }),
+    "./http": stubHttp({ "/system/vitals": { memory: { ram: { total_mb: 8192, used_mb: 1000 } } } }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.ram.percent, null);
@@ -99,7 +99,7 @@ test("a vitals payload without ram.percent yields null, not 0", async () => {
 
 test("a vitals payload without swap.percent yields null, not 0", async () => {
   const m = load("systemMonitor.ts", {
-    "../../src/lib/http": stubHttp({ "/system/vitals": { memory: { swap: { total_mb: 2048 } } } }),
+    "./http": stubHttp({ "/system/vitals": { memory: { swap: { total_mb: 2048 } } } }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.swap.percent, null);
@@ -107,7 +107,7 @@ test("a vitals payload without swap.percent yields null, not 0", async () => {
 
 test("a reported 0% survives as a measurement", async () => {
   const m = load("systemMonitor.ts", {
-    "../../src/lib/http": stubHttp({ "/system/vitals": { memory: { ram: { percent: 0 } } } }),
+    "./http": stubHttp({ "/system/vitals": { memory: { ram: { percent: 0 } } } }),
   });
   const v = await m.fetchSystemVitals();
   assert.equal(v.ram.percent, 0);
@@ -167,7 +167,7 @@ test("bot renderers disclose the absence instead of an empty badge", () => {
 
 test("bots without a status are not counted as active", async () => {
   const m = load("overview.ts", {
-    "../../src/lib/http": stubHttp({
+    "./http": stubHttp({
       "/bots": { bots: [{ name: "a" }, { name: "b", status: "active" }] },
       "/projects": { projects: [] },
       "/workflows": { workflows: [] },
@@ -186,7 +186,7 @@ test("bots without a status are not counted as active", async () => {
 
 test("skills without enabled are not counted as enabled", async () => {
   const m = load("overview.ts", {
-    "../../src/lib/http": stubHttp({
+    "./http": stubHttp({
       "/bots": { bots: [] },
       "/projects": { projects: [] },
       "/workflows": { workflows: [] },
@@ -240,7 +240,7 @@ test("room renderers only badge a reported non-active state", () => {
 
 test("a missing retention_days yields null, not 0", async () => {
   const m = load("external-alpha.ts", {
-    "../../src/lib/http": stubHttp({ "/peer-network/transcripts/analytics": {} }),
+    "./http": stubHttp({ "/peer-network/transcripts/analytics": {} }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.equal(a.retention_days, null);
@@ -248,7 +248,7 @@ test("a missing retention_days yields null, not 0", async () => {
 
 test("a reported retention_days of 0 survives as a measurement", async () => {
   const m = load("external-alpha.ts", {
-    "../../src/lib/http": stubHttp({ "/peer-network/transcripts/analytics": { retention_days: 0 } }),
+    "./http": stubHttp({ "/peer-network/transcripts/analytics": { retention_days: 0 } }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.equal(a.retention_days, 0);
@@ -256,7 +256,7 @@ test("a reported retention_days of 0 survives as a measurement", async () => {
 
 test("totals without a messages key carry no messages claim", async () => {
   const m = load("external-alpha.ts", {
-    "../../src/lib/http": stubHttp({ "/peer-network/transcripts/analytics": { totals: { peers: 2 } } }),
+    "./http": stubHttp({ "/peer-network/transcripts/analytics": { totals: { peers: 2 } } }),
   });
   const a = await m.getTranscriptAnalytics();
   assert.ok(!("messages" in a.totals));

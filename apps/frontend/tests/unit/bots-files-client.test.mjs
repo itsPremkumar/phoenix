@@ -36,8 +36,8 @@ function fixture(respond, baseUrl = "/api") {
       return respond(url, init);
     },
   }) };
-  const http = load("http", { "../../src/lib/api-client": api });
-  const dependencies = { "../../src/lib/api-client": api, "../../src/lib/http": http };
+  const http = load("http", { "./api-client": api });
+  const dependencies = { "./api-client": api, "./http": http };
   return { calls, errors, http, bots: load("bots", dependencies, errors), files: load("files", dependencies), workforce: load("workforce", dependencies) };
 }
 

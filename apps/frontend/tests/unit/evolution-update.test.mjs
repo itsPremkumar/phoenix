@@ -34,7 +34,7 @@ function loadEvolution(overrides = {}) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http");
+    assert.equal(dependency, "./http");
     return http;
   });
   return { evo: exports, calls };

@@ -79,16 +79,16 @@ function client(responder) {
   new Function("exports", "require", "process", "console", compiled.get("comm"))(
     exports,
     (dependency) => {
-      if (dependency === "../../src/lib/http") return http;
-      if (dependency === "../../src/lib/inbox") {
+      if (dependency === "./http") return http;
+      if (dependency === "./inbox") {
         return { fetchRoster: async () => [], fetchInbox: async () => [], registerRosterAgent: async () => {} };
       }
-      // `../../src/lib/group-activity` is a pure derivation module with no transport of its
+      // `./group-activity` is a pure derivation module with no transport of its
       // own, so the real implementation is safe to load here. Stubbing it would
       // defeat the point of this harness: `roomActivity` is supposed to map the
       // server envelope through those exact coercions, and a stub returning
       // `undefined` would make the envelope tests pass for the wrong reason.
-      if (dependency === "../../src/lib/group-activity") {
+      if (dependency === "./group-activity") {
         return groupActivity;
       }
       throw new Error(`Unexpected dependency: ${dependency}`);

@@ -52,7 +52,7 @@ function client(responses) {
   const queue = [...responses];
   const calls = [];
   const bots = load("bots", {
-    "../../src/lib/api-client": {
+    "./api-client": {
       apiFetch: async (path, init = {}) => {
         calls.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : undefined });
         const r = queue.shift();

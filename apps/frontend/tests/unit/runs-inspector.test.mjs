@@ -94,10 +94,10 @@ const { setHttpHandler, setHttpFailure } = await loadFile("http");
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
 const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "../../src/lib/http": httpRef } }));
+const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef } }));
 const inspectorRef = emit(
   "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "../../src/lib/http": httpRef, "../../src/lib/runs": runsRef, "../../src/lib/sse-reducer": sseRef } })
+  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./sse-reducer": sseRef } })
 );
 const inspector = await loadFile("runs-inspector");
 
@@ -124,11 +124,11 @@ const toolPillRef = emit(
 // the timeline also moved into its own component so it can own its controls.
 const pickerRef = emit(
   "runs-inspector-picker",
-  compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "../../src/lib/runs-inspector": inspectorRef, "../../src/lib/runs": runsRef } })
+  compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
 );
 const timelineModuleRef = emit(
   "runs-inspector-timeline",
-  compile("../../src/lib/runs-inspector-timeline.ts", { specifiers: { "../../src/lib/runs-inspector": inspectorRef, "../../src/lib/runs": runsRef } })
+  compile("../../src/lib/runs-inspector-timeline.ts", { specifiers: { "./runs-inspector": inspectorRef, "./runs": runsRef } })
 );
 const timelineRef = emit(
   "RunInspectorTimeline",
@@ -151,7 +151,7 @@ const timelineRef = emit(
 // rest of the graph gets. Without this entry the section's `@/lib/context-window`
 // specifier reaches Node unresolved and dies as package `@/lib` before any
 // assertion runs — a harness gap, not a defect in the section.
-const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "../../src/lib/http": httpRef } }));
+const contextWindowRef = emit("context-window", compile("../../src/lib/context-window.ts", { specifiers: { "./http": httpRef } }));
 const componentRef = emit(
   "RunInspectorSection",
   compile("../../src/components/sections/RunInspectorSection.tsx", {
@@ -167,7 +167,7 @@ const componentRef = emit(
       "@/lib/context-window": contextWindowRef,
       "@/components/ui": uiRef,
       "@/components/ToolPill": toolPillRef,
-      "../../src/lib/RunInspectorTimeline": timelineRef,
+      "./RunInspectorTimeline": timelineRef,
     },
   })
 );

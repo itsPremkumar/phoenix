@@ -59,8 +59,8 @@ function fixture(respond) {
       },
     }),
   };
-  const http = load(sources.http, { "../../src/lib/api-client": api });
-  return { calls, evolution: load(sources.evolution, { "../../src/lib/http": http }) };
+  const http = load(sources.http, { "./api-client": api });
+  return { calls, evolution: load(sources.evolution, { "./http": http }) };
 }
 
 test("getEvolutionLedger reads GET /api/evolution/ledger with the default limit", async () => {

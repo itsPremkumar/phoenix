@@ -72,13 +72,13 @@ const apiClientUrl = toDataUrl(apiClientStub);
 /* ── REAL http.ts, only its api-client import swapped for the stub ───────── */
 let httpCode = transpile(read("../../src/lib/http.ts"));
 httpCode = httpCode.replace(/from\s+"\.\/api-client"/g, `from "${apiClientUrl}"`);
-assert.equal(httpCode.includes('"../../src/lib/api-client"'), false, "http.ts api-client specifier survived");
+assert.equal(httpCode.includes('"./api-client"'), false, "http.ts api-client specifier survived");
 const httpUrl = toDataUrl(httpCode);
 
 /* ── REAL channels.ts, its ./http import swapped for the real http module ── */
 let channelsCode = transpile(read("../../src/lib/channels.ts"));
 channelsCode = channelsCode.replace(/from\s+"\.\/http"/g, `from "${httpUrl}"`);
-assert.equal(channelsCode.includes('"../../src/lib/http"'), false, "channels.ts http specifier survived");
+assert.equal(channelsCode.includes('"./http"'), false, "channels.ts http specifier survived");
 const { channelStatus, listProviders, listConnections, larkStatus, saveChannelRuntimeConfig } = await import(toDataUrl(channelsCode));
 const { setResponses, recorded, ApiClientError } = await import(apiClientUrl);
 

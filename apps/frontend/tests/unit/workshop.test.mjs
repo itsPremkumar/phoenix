@@ -58,8 +58,8 @@ function fixture(respond) {
       },
     }),
   };
-  const http = load(sources.http, { "../../src/lib/api-client": api });
-  return { calls, workshop: load(sources.workshop, { "../../src/lib/http": http }) };
+  const http = load(sources.http, { "./api-client": api });
+  return { calls, workshop: load(sources.workshop, { "./http": http }) };
 }
 
 test("listWorkshopProposals reads GET /api/skills/workshop/evolution and maps the proposals envelope", async () => {

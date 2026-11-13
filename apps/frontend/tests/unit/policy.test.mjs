@@ -59,8 +59,8 @@ function fixture(respond) {
       },
     }),
   };
-  const http = load(sources.http, { "../../src/lib/api-client": api });
-  return { calls, policy: load(sources.policy, { "../../src/lib/http": http }) };
+  const http = load(sources.http, { "./api-client": api });
+  return { calls, policy: load(sources.policy, { "./http": http }) };
 }
 
 test("listPolicies reads GET /api/policy/policies and maps the policies envelope", async () => {

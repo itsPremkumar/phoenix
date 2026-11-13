@@ -31,7 +31,7 @@ function load(source, dependencies = {}) {
 const qrcode = await import("qrcode");
 const jsQR = (await import("jsqr")).default;
 const enc = load(transpile("qr-encode.ts"), { qrcode });
-const dec = load(transpile("qr-decode.ts"), { "../../src/lib/qr-encode": enc, jsqr: { default: jsQR } });
+const dec = load(transpile("qr-decode.ts"), { "./qr-encode": enc, jsqr: { default: jsQR } });
 
 // ---------------------------------------------------------------------------
 // What is pinned, and why

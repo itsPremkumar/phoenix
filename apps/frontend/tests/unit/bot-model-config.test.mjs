@@ -41,7 +41,7 @@ function fixture(respond, { baseUrl = "/api", cookie = "other=value; csrf_token=
     return respond(url, init);
   };
   const module = instantiate(compile("bot-model-config"), {
-    requireMap: { "../../src/lib/api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
+    requireMap: { "./api-client": { ...apiClient, GATEWAY_BASE: baseUrl } },
   });
   return {
     calls,

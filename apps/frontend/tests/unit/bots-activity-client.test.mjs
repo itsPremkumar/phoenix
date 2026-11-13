@@ -54,7 +54,7 @@ const BASE_ROW = {
 function rosterClient(rows) {
   const calls = [];
   const bots = load("bots", {
-    "../../src/lib/api-client": {
+    "./api-client": {
       apiFetch: async (path) => {
         calls.push(path);
         return { json: async () => ({ bots: rows }) };

@@ -73,13 +73,13 @@ const httpRef = emit("http", httpStub);
 /* ── the real modules, above the stub ──────────────────────────────────────── */
 
 const sseRef = emit("sse-reducer", compile("../../src/lib/sse-reducer.ts"));
-const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "../../src/lib/http": httpRef } }));
+const runsRef = emit("runs", compile("../../src/lib/runs.ts", { specifiers: { "./http": httpRef } }));
 const inspectorRef = emit(
   "runs-inspector",
-  compile("../../src/lib/runs-inspector.ts", { specifiers: { "../../src/lib/http": httpRef, "../../src/lib/runs": runsRef, "../../src/lib/sse-reducer": sseRef } })
+  compile("../../src/lib/runs-inspector.ts", { specifiers: { "./http": httpRef, "./runs": runsRef, "./sse-reducer": sseRef } })
 );
 const inspector = await loadFile("runs-inspector");
-emit("runs-inspector-picker", compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "../../src/lib/runs-inspector": inspectorRef } }));
+emit("runs-inspector-picker", compile("../../src/lib/runs-inspector-picker.ts", { specifiers: { "./runs-inspector": inspectorRef } }));
 const picker = await loadFile("runs-inspector-picker");
 
 /* ── run rows built from payloads this Gateway actually returns ────────────── */

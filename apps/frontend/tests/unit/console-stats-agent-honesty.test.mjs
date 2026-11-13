@@ -34,7 +34,7 @@ function loadWorkspace(source) {
     exports,
     { exports },
     (spec) => {
-      if (spec === "../../src/lib/http" || spec === "@/lib/http") {
+      if (spec === "./http" || spec === "@/lib/http") {
         return {
           // `workspace.ts` also imports `pick` from the same module, and
           // `count()` is built on it — a stub without it throws before the

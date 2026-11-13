@@ -43,8 +43,8 @@ const httpUrl = moduleUrl(`
 `);
 
 let source = readFileSync(new URL("../../src/lib/kanban.ts", import.meta.url), "utf8")
-  .replaceAll('from "../../src/lib/http"', `from "${httpUrl}"`)
-  .replaceAll('import("../../src/lib/company")', `import("${companyUrl}")`);
+  .replaceAll('from "./http"', `from "${httpUrl}"`)
+  .replaceAll('import("./company")', `import("${companyUrl}")`);
 const js = ts.transpileModule(source, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText;
@@ -52,8 +52,8 @@ const kanban = await import(moduleUrl(js));
 const company = await import(companyUrl);
 const http = await import(httpUrl);
 let boardSource = readFileSync(new URL("../../src/lib/kanban-board.ts", import.meta.url), "utf8")
-  .replaceAll('from "../../src/lib/kanban"', `from "${moduleUrl(js)}"`)
-  .replaceAll('import("../../src/lib/company")', `import("${companyUrl}")`);
+  .replaceAll('from "./kanban"', `from "${moduleUrl(js)}"`)
+  .replaceAll('import("./company")', `import("${companyUrl}")`);
 const board = await import(moduleUrl(ts.transpileModule(boardSource, {
   compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },
 }).outputText));

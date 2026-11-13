@@ -18,7 +18,7 @@
 //  * `UnwiredBadge` is server-rendered through `react-dom/server` and the
 //    assertions run against emitted markup (visible wording + the actual
 //    Tailwind class `Badge` maps each tone to) — not a source-code regex.
-//  * The client assertions load the real `integration.ts` behind a `../../src/lib/http`
+//  * The client assertions load the real `integration.ts` behind a `./http`
 //    shim, so they pin the route, the verb, and the envelope normalisation.
 //
 // Node test (node --test src/lib/*.test.mjs): transpiles the TS/TSX with the
@@ -131,7 +131,7 @@ test("a read manifest with unwired entries reports the real count in amber", () 
 
 /* ══ 3. The client contract: route, verb, envelope ══════════════════════════ */
 
-/** Transpile the real client to CJS and hand it a recording `../../src/lib/http`. */
+/** Transpile the real client to CJS and hand it a recording `./http`. */
 function loadIntegration(getImpl) {
   const calls = [];
   const exports = {};
@@ -139,7 +139,7 @@ function loadIntegration(getImpl) {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.CommonJS },
   }).outputText;
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http", `integration.ts pulled an unexpected dependency: ${dependency}`);
+    assert.equal(dependency, "./http", `integration.ts pulled an unexpected dependency: ${dependency}`);
     return {
       get: (path) => {
         calls.push({ path, method: "GET" });

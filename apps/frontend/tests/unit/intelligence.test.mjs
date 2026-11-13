@@ -43,7 +43,7 @@ function load(handler) {
     },
   };
   new Function("exports", "require", compiled)(exports, (dependency) => {
-    assert.equal(dependency, "../../src/lib/http", "the client must reach the network only through lib/http");
+    assert.equal(dependency, "./http", "the client must reach the network only through lib/http");
     return http;
   });
   return { intel: exports, calls };

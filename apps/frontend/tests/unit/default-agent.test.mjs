@@ -37,14 +37,14 @@ const transpile = (source) =>
 
 const asDataUrl = (code) => `data:text/javascript;base64,${Buffer.from(code).toString("base64")}`;
 
-// `default-agent.ts` imports `../../src/lib/branding`, and a `data:` URL has no directory
+// `default-agent.ts` imports `./branding`, and a `data:` URL has no directory
 // against which a relative specifier resolves. Rather than mock the dependency
 // — which would test a stub instead of the values the app reads — the
 // dependency is transpiled first and its own data URL is spliced into the
 // import. Everything downstream is the shipped source.
 const brandingUrl = asDataUrl(transpile(readFileSync(new URL("../../src/lib/branding.ts", import.meta.url), "utf8")));
 const defaultAgentWired = transpile(readFileSync(new URL("../../src/lib/default-agent.ts", import.meta.url), "utf8")).replace(
-  'from "../../src/lib/branding"',
+  'from "./branding"',
   `from "${brandingUrl}"`,
 );
 const { branding } = await import(brandingUrl);
