@@ -7,6 +7,7 @@ pub mod browser_stream;
 pub mod captures;
 pub mod channels;
 pub mod command_handlers;
+pub mod command_handlers_fleet;
 pub mod commands;
 pub mod cron;
 pub mod mcp_tasks;

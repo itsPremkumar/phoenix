@@ -300,12 +300,17 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
                 "Diagnose self-healing state; apply nothing.",
                 &[],
             ),
+
+        super::command_handlers_fleet::fleet_catalog().commands,
         ],
     }
 }
 
 /// Whether Phoenix dispatches this catalog entry natively.
 pub(crate) fn has_handler(command: &Command) -> bool {
+    if super::command_handlers_fleet::has_fleet_handler(command) {
+        return true;
+    }
     match command.action {
         CommandAction::Prompt => true,
         CommandAction::System => matches!(
@@ -361,6 +366,9 @@ pub(crate) fn has_handler(command: &Command) -> bool {
 /// was consumed, or `None` when the family/verb pair is not a two-token
 /// spelling and the input should stand unchanged.
 fn family_remapping(family: &str, arguments: &str) -> Option<(&'static str, String)> {
+    if let Some(remapped) = super::command_handlers_fleet::fleet_remapping(family, arguments) {
+        return Some(remapped);
+    }
     let verb = arguments
         .split_whitespace()
         .next()
@@ -481,6 +489,19 @@ pub(crate) async fn execute(
     context: Option<&Value>,
 ) -> Response {
     let owner = crate::memory_owner_for_principal(principal);
+    if super::command_handlers_fleet::has_fleet_name(&command.name) {
+        return super::command_handlers_fleet::execute_fleet(
+            state, principal, command, arguments, context,
+        )
+        .await
+        .unwrap_or_else(|| {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"status": "error", "command": command.name, "output": "fleet handler did not run", "data": {}, "autonomous_directives": []})),
+            )
+                .into_response()
+        });
+    }
     let outcome = match command.name.as_str() {
         "skill:create" => skill_create(state, arguments, context).await,
         "skill:list" => skill_list(),

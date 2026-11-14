@@ -1131,11 +1131,11 @@ impl BotRepository for SurrealBotRepository {
             created_at: Datetime::now(),
             reviewed_at: None,
         };
-        let row: BotProfileProposalRecord = self
+        let rows: Vec<BotProfileProposalRecord> = self
             .core
             .engine()
             .query_with(
-                "CREATE $id CONTENT $record;",
+                "CREATE $id CONTENT $record RETURN AFTER;",
                 vec![
                     ("id", value(record.id.clone())),
                     ("record", value(record)),
@@ -1143,6 +1143,9 @@ impl BotRepository for SurrealBotRepository {
             )
             .await
             .map_err(Self::storage_error)?;
+        let row = rows.into_iter().next().ok_or_else(|| {
+            PhoenixError::Storage("proposal create returned no record".into())
+        })?;
         Ok(Self::proposal_row(row))
     }
 
