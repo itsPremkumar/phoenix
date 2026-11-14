@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { apiUrl } from "./api-client";
 import { fetchRoster, fetchInbox, registerRosterAgent } from "./inbox";
 import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, RulePreview, TreeNode } from "./groups-tree";
 import { toRoomActivity, type RoomActivity } from "./group-activity";
@@ -721,4 +722,133 @@ export function kindTone(kind: string): "blue" | "amber" | "green" | "gray" {
   if (["decision", "task_completion", "answer"].includes(kind)) return "green";
   if (kind !== "discussion") return "blue";
   return "gray";
+}
+
+
+// ---------------------------------------------------------------------------
+// Advanced room surface: live events, polls, broadcast mode, templates.
+// ---------------------------------------------------------------------------
+
+/** One durable room poll (kv-backed server side, live via SSE). */
+export interface RoomPoll {
+  id: string;
+  room: string;
+  question: string;
+  options: string[];
+  votes: Record<string, number>;
+  created_by: string;
+  created_at: string;
+  closed: boolean;
+}
+
+export interface RoomTemplateInfo {
+  key: string;
+  name: string;
+  description: string;
+  suggested_members: string[];
+  broadcast: boolean;
+}
+
+/**
+ * Subscribe to one room's live events (same-origin SSE).
+ *
+ * Events carry `type`: message | edited | deleted | reaction | pinned |
+ * unpinned | members | typing | poll | poll_vote | poll_closed | mode |
+ * created. A `resync` event means the stream dropped frames and the caller
+ * should refetch the room. Returns the close function.
+ */
+export function subscribeRoomEvents(name: string, onEvent: (event: Record<string, unknown>) => void): () => void {
+  const source = new EventSource(apiUrl(`/groups/${encodeURIComponent(name)}/stream`));
+  source.addEventListener("room_event", (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent<string>).data);
+      onEvent(data);
+    } catch {
+      // A malformed frame is skipped, not fatal.
+    }
+  });
+  source.addEventListener("resync", () => onEvent({ type: "resync", room: name }));
+  source.onerror = () => {
+    // EventSource reconnects on its own.
+  };
+  return () => source.close();
+}
+
+/** Announce (or retract) that `botName` is typing in the room. */
+export async function setRoomTyping(name: string, botName: string, isTyping: boolean): Promise<void> {
+  await send(`/groups/${encodeURIComponent(name)}/typing`, "POST", {
+    bot_name: botName,
+    is_typing: isTyping,
+  });
+}
+
+export async function listRoomPolls(name: string): Promise<RoomPoll[]> {
+  const data = await get<unknown>(`/groups/${encodeURIComponent(name)}/polls`);
+  return asList(data, ["polls"]) as unknown as RoomPoll[];
+}
+
+export async function createRoomPoll(
+  name: string,
+  question: string,
+  options: string[],
+  createdBy?: string,
+): Promise<RoomPoll> {
+  const data = (await send<Record<string, unknown>>(`/groups/${encodeURIComponent(name)}/polls`, "POST", {
+    question,
+    options,
+    ...(createdBy ? { created_by: createdBy } : {}),
+  })) as { poll?: RoomPoll };
+  return data.poll;
+}
+
+export async function voteRoomPoll(
+  name: string,
+  pollId: string,
+  choice: number,
+  voter?: string,
+): Promise<RoomPoll | null> {
+  const data = (await send<Record<string, unknown>>(
+    `/groups/${encodeURIComponent(name)}/polls/${encodeURIComponent(pollId)}/vote`,
+    "POST",
+    { choice, ...(voter ? { voter } : {}) },
+  )) as { poll?: RoomPoll };
+  return data.poll ?? null;
+}
+
+export async function closeRoomPoll(name: string, pollId: string, actor?: string): Promise<RoomPoll | null> {
+  const data = (await send<Record<string, unknown>>(
+    `/groups/${encodeURIComponent(name)}/polls/${encodeURIComponent(pollId)}/close`,
+    "POST",
+    { ...(actor ? { actor } : {}) },
+  )) as { poll?: RoomPoll };
+  return data.poll ?? null;
+}
+
+/** Put the room into (or out of) broadcast mode: only leads may post. */
+export async function setRoomMode(name: string, mode: "broadcast" | "open"): Promise<void> {
+  await send(`/groups/${encodeURIComponent(name)}/mode`, "PUT", { mode });
+}
+
+export async function listRoomTemplates(): Promise<RoomTemplateInfo[]> {
+  const data = await get<unknown>("/groups/templates");
+  return asList(data, ["templates"]) as unknown as RoomTemplateInfo[];
+}
+
+/** Provision a room from a template: members, mode, description, wiring. */
+export async function createRoomFromTemplate(input: {
+  template: string;
+  name: string;
+  members?: string[];
+  project_id?: string;
+}): Promise<Record<string, unknown>> {
+  return send("/groups/from-template", "POST", input);
+}
+
+/** Mark one message read by the operator (durable read receipt). */
+export async function markRoomMessageRead(name: string, messageId: string): Promise<void> {
+  await send(
+    `/groups/${encodeURIComponent(name)}/messages/${encodeURIComponent(messageId)}/read`,
+    "POST",
+    {},
+  );
 }

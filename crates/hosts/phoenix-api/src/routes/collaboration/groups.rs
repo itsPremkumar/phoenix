@@ -98,6 +98,30 @@ pub fn router() -> Router<AppState> {
             "/api/groups/{name}/typing",
             get(get_typing).post(set_typing),
         )
+        // Live delivery: same-origin SSE. History stays in the tables; this
+        // stream is delivery, never the record.
+        .route(
+            "/api/groups/{name}/stream",
+            get(crate::routes::collaboration::live::room_stream),
+        )
+        // Room polls: durable votes a room can tally later.
+        .route(
+            "/api/groups/{name}/polls",
+            get(list_polls).post(create_poll),
+        )
+        .route(
+            "/api/groups/{name}/polls/{poll_id}/vote",
+            post(vote_poll),
+        )
+        .route(
+            "/api/groups/{name}/polls/{poll_id}/close",
+            post(close_poll),
+        )
+        // Broadcast mode: only the operator and lead members may post.
+        .route("/api/groups/{name}/mode", put(set_room_mode))
+        // Group templates: one call provisions a fully wired room.
+        .route("/api/groups/templates", get(list_room_templates))
+        .route("/api/groups/from-template", post(create_from_template))
         // Presence and activity.
         .route("/api/groups/{name}/presence", get(list_presence))
         .route("/api/groups/{name}/activity", get(list_activity))
@@ -781,7 +805,15 @@ async fn add_member(
         .add_group_member(&group.id, body.bot_name.trim(), body.role.as_deref())
         .await
     {
-        Ok(()) => (StatusCode::CREATED, Json(json!({"added": body.bot_name}))).into_response(),
+        Ok(()) => {
+            crate::routes::collaboration::live::publish_room_event(
+                &group.name,
+                "members",
+                &body.bot_name,
+                json!({ "added": body.bot_name }),
+            );
+            (StatusCode::CREATED, Json(json!({"added": body.bot_name}))).into_response()
+        }
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
 }
@@ -799,7 +831,15 @@ async fn remove_member(
         .remove_group_member(&group.id, &bot_name)
         .await
     {
-        Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+        Ok(true) => {
+            crate::routes::collaboration::live::publish_room_event(
+                &group.name,
+                "members",
+                "operator",
+                json!({ "removed": bot_name }),
+            );
+            (StatusCode::NO_CONTENT).into_response()
+        }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "member not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -915,6 +955,14 @@ async fn post_message(
         );
     }
     let from_bot = body.from_bot.clone().unwrap_or_else(|| "operator".into());
+    // Broadcast rooms only carry the operator's voice (and lead members'):
+    // everyone else reads and reacts. The mode rides the group's policy JSON.
+    if room_is_broadcast(&group.policy) && !room_is_broadcast_allowed(&state, &group.id, &from_bot).await {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "this room is in broadcast mode: only the operator and lead members may post",
+        );
+    }
     if let Some(to_bot) = body.to_bot.as_deref() {
         if !state
             .groups()
@@ -1018,8 +1066,21 @@ async fn post_message(
                     created_at: chrono::Utc::now().to_rfc3339(),
                 })
                 .await;
+            crate::routes::collaboration::live::publish_room_event(
+                &group.name,
+                "message",
+                &reply.from_bot,
+                json!({ "id": reply.id, "content": reply.content, "kind": reply.kind, "reply_to": reply.reply_to }),
+            );
         }
     }
+
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "message",
+        &message.from_bot,
+        json!({ "id": message.id, "content": message.content, "kind": message.kind, "reply_to": message.reply_to }),
+    );
 
     (
         StatusCode::CREATED,
@@ -1029,6 +1090,38 @@ async fn post_message(
         })),
     )
         .into_response()
+}
+
+/// Whether the group's policy JSON puts the room in broadcast mode.
+fn room_is_broadcast(policy: &str) -> bool {
+    serde_json::from_str::<Value>(policy)
+        .ok()
+        .and_then(|policy| policy.get("mode").and_then(Value::as_str).map(str::to_owned))
+        .as_deref()
+        == Some("broadcast")
+}
+
+/// Whether `who` may speak in a broadcast room: the operator, the owner, or a
+/// member carrying a lead/admin role.
+async fn room_is_broadcast_allowed(state: &AppState, group_id: &str, who: &str) -> bool {
+    if matches!(who, "operator" | "user" | "human" | "system") {
+        return true;
+    }
+    match state.groups().list_group_members(group_id).await {
+        Ok(members) => members
+            .iter()
+            .any(|member| {
+                member.bot_name == who
+                    && member
+                        .role
+                        .as_deref()
+                        .map(|role| {
+                            matches!(role, "lead" | "admin" | "operator" | "owner")
+                        })
+                        .unwrap_or(false)
+            }),
+        Err(_) => false,
+    }
 }
 
 async fn edit_message(
@@ -1058,7 +1151,15 @@ async fn edit_message(
         .await
     {
         Ok(true) => match state.groups().get_group_message(&existing.id).await {
-            Ok(Some(message)) => Json(json!({"message": message_json(&message)})).into_response(),
+            Ok(Some(message)) => {
+                crate::routes::collaboration::live::publish_room_event(
+                    &group.name,
+                    "edited",
+                    &message.from_bot,
+                    json!({ "id": message.id, "content": message.content }),
+                );
+                Json(json!({"message": message_json(&message)})).into_response()
+            }
             Ok(None) => api_error(StatusCode::NOT_FOUND, "message not found"),
             Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
         },
@@ -1078,7 +1179,15 @@ async fn delete_message(
     match state.groups().get_group_message(&message_id).await {
         Ok(Some(message)) if message.group_id == group.id => {
             match state.groups().delete_group_message(&message_id).await {
-                Ok(true) => (StatusCode::NO_CONTENT).into_response(),
+                Ok(true) => {
+                    crate::routes::collaboration::live::publish_room_event(
+                        &group.name,
+                        "deleted",
+                        "operator",
+                        json!({ "id": message_id }),
+                    );
+                    (StatusCode::NO_CONTENT).into_response()
+                }
                 Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
                 Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
             }
@@ -1110,6 +1219,12 @@ async fn add_reaction(
     {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "reaction",
+        &bot_name,
+        json!({ "id": message_id, "reaction": body.reaction.trim() }),
+    );
     (StatusCode::CREATED, Json(json!({"reacted": true}))).into_response()
 }
 
@@ -1142,7 +1257,15 @@ async fn set_pinned(state: &AppState, name: &str, message_id: &str, pinned: bool
         .update_group_message(message_id, None, Some(pinned), None)
         .await
     {
-        Ok(true) => Json(json!({"pinned": pinned})).into_response(),
+        Ok(true) => {
+            crate::routes::collaboration::live::publish_room_event(
+                &group.name,
+                if pinned { "pinned" } else { "unpinned" },
+                "operator",
+                json!({ "id": message_id }),
+            );
+            Json(json!({"pinned": pinned})).into_response()
+        }
         Ok(false) => api_error(StatusCode::NOT_FOUND, "message not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
@@ -1363,6 +1486,12 @@ async fn set_typing(
     } else {
         indicators.remove(&key);
     }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "typing",
+        bot_name,
+        json!({ "is_typing": body.is_typing }),
+    );
     Json(json!({"room": name, "bot_name": bot_name, "is_typing": body.is_typing})).into_response()
 }
 
@@ -2520,4 +2649,376 @@ fn event_json(event: &GroupEventRow) -> Value {
 
 fn api_error(status: StatusCode, message: &str) -> Response {
     (status, Json(json!({"error": message}))).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Room polls, broadcast mode, and group templates.
+//
+// Polls live in the primary datastore's key/value area
+// (`plugin.messages.polls.v1:{group_id}`) — durable votes, no second table.
+// The live hub carries vote changes to open rooms.
+// ---------------------------------------------------------------------------
+
+/// One room poll.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct RoomPoll {
+    id: String,
+    room: String,
+    question: String,
+    options: Vec<String>,
+    /// voter -> chosen option index.
+    votes: std::collections::BTreeMap<String, usize>,
+    created_by: String,
+    created_at: String,
+    closed: bool,
+}
+
+const POLLS_KEY_PREFIX: &str = "plugin.messages.polls.v1:";
+
+async fn load_polls(state: &AppState, group_id: &str) -> Result<Vec<RoomPoll>, String> {
+    match state.store.kv_get(&format!("{POLLS_KEY_PREFIX}{group_id}")).await {
+        Ok(Some(raw)) => serde_json::from_str(&raw).map_err(|error| error.to_string()),
+        Ok(None) => Ok(Vec::new()),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+async fn save_polls(state: &AppState, group_id: &str, polls: &[RoomPoll]) -> Result<(), String> {
+    let serialized = serde_json::to_string(polls).map_err(|error| error.to_string())?;
+    state
+        .store
+        .kv_set(&format!("{POLLS_KEY_PREFIX}{group_id}"), &serialized)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Debug, Deserialize)]
+struct CreatePoll {
+    question: String,
+    options: Vec<String>,
+    created_by: Option<String>,
+}
+
+async fn list_polls(State(state): State<AppState>, Path(name): Path<String>) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    match load_polls(&state, &group.id).await {
+        Ok(polls) => Json(json!({ "polls": polls, "count": polls.len() })).into_response(),
+        Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    }
+}
+
+async fn create_poll(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<CreatePoll>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let question = body.question.trim();
+    if question.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the poll needs a question");
+    }
+    let options: Vec<String> = body
+        .options
+        .iter()
+        .map(|option| option.trim().to_string())
+        .filter(|option| !option.is_empty())
+        .collect();
+    if options.len() < 2 {
+        return api_error(StatusCode::BAD_REQUEST, "a poll needs at least two options");
+    }
+    let mut polls = match load_polls(&state, &group.id).await {
+        Ok(polls) => polls,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
+    let poll = RoomPoll {
+        id: format!("poll_{}", uuid::Uuid::now_v7().simple()),
+        room: group.name.clone(),
+        question: question.to_string(),
+        options,
+        votes: Default::default(),
+        created_by: body.created_by.unwrap_or_else(|| "operator".into()),
+        created_at: chrono::Utc::now().to_rfc3339(),
+        closed: false,
+    };
+    polls.insert(0, poll.clone());
+    if polls.len() > 50 {
+        polls.truncate(50);
+    }
+    if let Err(error) = save_polls(&state, &group.id, &polls).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+    }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "poll",
+        &poll.created_by,
+        json!({ "poll_id": poll.id, "question": poll.question, "options": poll.options }),
+    );
+    (StatusCode::CREATED, Json(json!({ "poll": poll }))).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct VotePoll {
+    voter: Option<String>,
+    /// The chosen option's index.
+    choice: usize,
+}
+
+async fn vote_poll(
+    State(state): State<AppState>,
+    Path((name, poll_id)): Path<(String, String)>,
+    Json(body): Json<VotePoll>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let mut polls = match load_polls(&state, &group.id).await {
+        Ok(polls) => polls,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
+    let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
+        return api_error(StatusCode::NOT_FOUND, "poll not found");
+    };
+    if poll.closed {
+        return api_error(StatusCode::CONFLICT, "this poll is closed");
+    }
+    if body.choice >= poll.options.len() {
+        return api_error(StatusCode::BAD_REQUEST, "choice is not one of the options");
+    }
+    let voter = body.voter.unwrap_or_else(|| "operator".into());
+    poll.votes.insert(voter.clone(), body.choice);
+    if let Err(error) = save_polls(&state, &group.id, &polls).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+    }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "poll_vote",
+        &voter,
+        json!({ "poll_id": poll_id, "choice": body.choice }),
+    );
+    Json(json!({ "poll": poll })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct ClosePoll {
+    actor: Option<String>,
+}
+
+async fn close_poll(
+    State(state): State<AppState>,
+    Path((name, poll_id)): Path<(String, String)>,
+    Json(body): Json<ClosePoll>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let mut polls = match load_polls(&state, &group.id).await {
+        Ok(polls) => polls,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
+    };
+    let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
+        return api_error(StatusCode::NOT_FOUND, "poll not found");
+    };
+    poll.closed = true;
+    if let Err(error) = save_polls(&state, &group.id, &polls).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
+    }
+    let actor = body.actor.unwrap_or_else(|| "operator".into());
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "poll_closed",
+        &actor,
+        json!({ "poll_id": poll_id }),
+    );
+    Json(json!({ "poll": poll })).into_response()
+}
+
+/// Put a room into (or out of) broadcast mode. The mode rides the group's
+/// policy JSON, so the profile PATCH round-trips it unchanged.
+#[derive(Debug, Deserialize)]
+struct RoomModeRequest {
+    /// `broadcast` or `open`.
+    mode: String,
+}
+
+async fn set_room_mode(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<RoomModeRequest>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    if !matches!(body.mode.as_str(), "broadcast" | "open") {
+        return api_error(StatusCode::BAD_REQUEST, "mode must be 'broadcast' or 'open'");
+    }
+    let mut policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
+    if body.mode == "broadcast" {
+        policy["mode"] = json!("broadcast");
+    } else {
+        if let Some(object) = policy.as_object_mut() {
+            object.remove("mode");
+        }
+    }
+    let serialized = policy.to_string();
+    if let Err(error) = state
+        .groups()
+        .update_group(&group.id, None, None, Some(serialized.as_str()), None)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "mode",
+        "operator",
+        json!({ "mode": body.mode }),
+    );
+    Json(json!({ "room": group.name, "mode": body.mode })).into_response()
+}
+
+// ---------------------------------------------------------------------------
+// Group templates.
+// ---------------------------------------------------------------------------
+
+/// One template's shape. `roles` maps member name -> role for the seed roster.
+#[derive(Debug, Clone, serde::Serialize)]
+struct RoomTemplate {
+    key: &'static str,
+    name: &'static str,
+    description: &'static str,
+    /// The room's intent defaults, carried in the description prefix.
+    suggested_members: &'static [&'static str],
+    broadcast: bool,
+}
+
+const ROOM_TEMPLATES: &[RoomTemplate] = &[
+    RoomTemplate {
+        key: "ops",
+        name: "Ops room",
+        description: "Announcements and daily digests for one team. Broadcast: the operator posts, the agents read and act.",
+        suggested_members: &[],
+        broadcast: true,
+    },
+    RoomTemplate {
+        key: "incident",
+        name: "Incident bridge",
+        description: "One incident at a time. Blocked cards and escalations land here; the on-call bot claims and coordinates.",
+        suggested_members: &["coder", "reviewer"],
+        broadcast: false,
+    },
+    RoomTemplate {
+        key: "council",
+        name: "Council",
+        description: "Deliberation room: proposals, votes, and a recorded decision.",
+        suggested_members: &["planner", "reviewer", "researcher"],
+        broadcast: false,
+    },
+    RoomTemplate {
+        key: "pipeline",
+        name: "Delivery pipeline",
+        description: "coder → reviewer → QA handoffs for one project. Card moves mirror here.",
+        suggested_members: &["coder", "reviewer", "qa"],
+        broadcast: false,
+    },
+];
+
+async fn list_room_templates() -> Response {
+    Json(json!({ "templates": ROOM_TEMPLATES, "count": ROOM_TEMPLATES.len() })).into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct FromTemplateRequest {
+    template: String,
+    name: String,
+    /// Extra members beyond the template's suggested roster.
+    members: Option<Vec<String>>,
+    project_id: Option<String>,
+}
+
+async fn create_from_template(
+    State(state): State<AppState>,
+    Json(body): Json<FromTemplateRequest>,
+) -> Response {
+    let template = ROOM_TEMPLATES
+        .iter()
+        .find(|template| template.key == body.template)
+        .map(|template| (template.key, template.name, template.description, template.suggested_members, template.broadcast));
+    let Some((key, _, description, suggested, broadcast)) = template else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "unknown template; GET /api/groups/templates lists the available ones",
+        );
+    };
+    let name = body.name.trim();
+    if name.is_empty() || name.len() > 128 {
+        return api_error(StatusCode::BAD_REQUEST, "the group name must be 1-128 bytes");
+    }
+    if state
+        .groups()
+        .get_group_by_name(name)
+        .await
+        .map(|found| found.is_some())
+        .unwrap_or(false)
+    {
+        return api_error(StatusCode::CONFLICT, "a group with that name already exists");
+    }
+    let mut policy = json!({});
+    if broadcast {
+        policy["mode"] = json!("broadcast");
+    }
+    let group = GroupRow {
+        id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
+        name: name.to_string(),
+        parent_id: None,
+        project_id: body.project_id.clone(),
+        description: Some(format!("[{key}] {description}")),
+        state: "active".into(),
+        policy: policy.to_string(),
+        owner_id: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+        updated_at: None,
+        archived_at: None,
+    };
+    if let Err(error) = state.groups().insert_group(&group).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let mut added = Vec::new();
+    for bot in suggested.iter().map(|name| name.to_string()).chain(body.members.clone().unwrap_or_default()) {
+        let bot = bot.trim().to_string();
+        if bot.is_empty() || added.contains(&bot) {
+            continue;
+        }
+        if state
+            .groups()
+            .add_group_member(&group.id, &bot, None)
+            .await
+            .is_ok()
+        {
+            added.push(bot);
+        }
+    }
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "created",
+        "operator",
+        json!({ "template": key, "members": added }),
+    );
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "group": group,
+            "members": added,
+            "mode": if broadcast { "broadcast" } else { "open" },
+        })),
+    )
+        .into_response()
 }

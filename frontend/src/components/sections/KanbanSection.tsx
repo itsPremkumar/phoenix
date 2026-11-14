@@ -20,6 +20,15 @@ import {
   updatePluginCard,
   deletePluginCard,
   movePluginKanbanCard,
+  startCardWork,
+  stopCardWork,
+  logCardTime,
+  setCardDependencies,
+  setCardEstimate,
+  getBoardWip,
+  boardMetricsHistory,
+  subscribeBoardEvents,
+  type KanbanMetricsSnapshot,
 } from "@/lib/kanban";
 import { listCompanies, CompanySummary } from "@/lib/company";
 import { listProjects } from "@/lib/projects";
@@ -54,6 +63,14 @@ import {
   ChevronRight,
   Trash2,
   ExternalLink,
+  Clock,
+  Timer,
+  Layers,
+  GitBranch,
+  ListChecks,
+  Play,
+  Square,
+  RadioTower,
 } from "lucide-react";
 
 export interface BoardBot {
@@ -120,6 +137,22 @@ export function KanbanSection(props: {
   const [botFilter, setBotFilter] = useState("all");
   const [projectFilter, setProjectFilter] = useState("all");
   const [boardScope, setBoardScope] = useState("default");
+  /** Column WIP limits for the active board, when the operator set any. */
+  const [wip, setWip] = useState<Record<string, number>>({});
+  /** Live-stream state: "live" while the SSE channel is open. */
+  const [live, setLive] = useState(false);
+  /** Swimlane grouping: none | assignee | project. */
+  const [groupBy, setGroupBy] = useState<"none" | "assignee" | "project">("none");
+  /** Bulk selection (card ids) for multi-move. */
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  /** Flow history for the active board (latest last). */
+  const [flowHistory, setFlowHistory] = useState<KanbanMetricsSnapshot[]>([]);
+  /** Boards overview: card counts per known scope. */
+  const [boardCounts, setBoardCounts] = useState<Record<string, number>>({});
+  /** Minutes typed into the editor's log-time box. */
+  const [logMinutes, setLogMinutes] = useState("30");
+  /** The dependency draft in the editor (comma-separated card ids). */
+  const [depsDraft, setDepsDraft] = useState("");
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [priorityFilter, setPriorityFilter] = useState("all");
   const [editing, setEditing] = useState<Card | null>(null);
@@ -155,6 +188,14 @@ export function KanbanSection(props: {
       try {
         const server = await listPluginKanbanCards(activeScope);
         setCards(mergeServerCards(local, server));
+        // WIP limits and flow history ride the same scope; their absence is
+        // an empty board annotation, not an error banner.
+        getBoardWip(activeScope)
+          .then((limits) => setWip(limits))
+          .catch(() => setWip({}));
+        boardMetricsHistory(activeScope, 200)
+          .then((history) => setFlowHistory(history))
+          .catch(() => setFlowHistory([]));
       } catch (e) {
         setCards(local);
         // Keep the API client's status and Gateway detail visible. `errMsg`
@@ -194,6 +235,33 @@ export function KanbanSection(props: {
     return () => {
       window.removeEventListener("phoenix:workspace-refresh", onRefresh);
       window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardScope]);
+
+  // Live board events: a move, edit, or time entry anywhere on this board
+  // re-reads immediately (throttled), so two viewers never disagree for more
+  // than a moment. The 12s poll above stays as the safety net.
+  useEffect(() => {
+    let lastReload = 0;
+    let pending = false;
+    const reloadSoon = () => {
+      if (pending) return;
+      pending = true;
+      const wait = Math.max(0, 1500 - (Date.now() - lastReload));
+      window.setTimeout(() => {
+        pending = false;
+        lastReload = Date.now();
+        if (document.visibilityState === "visible" && !editing) {
+          void load(boardScope);
+        }
+      }, wait);
+    };
+    const close = subscribeBoardEvents(boardScope, reloadSoon);
+    setLive(true);
+    return () => {
+      close();
+      setLive(false);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardScope]);
@@ -241,11 +309,96 @@ export function KanbanSection(props: {
   }, [cards, search, botFilter, projectFilter, priorityFilter]);
 
   const stats = useMemo(() => boardStats(filtered), [filtered]);
+
+  const fmtDuration = (seconds: number) => {
+    if (seconds <= 0) return "0m";
+    const hours = Math.floor(seconds / 3600);
+    const minutes = Math.floor((seconds % 3600) / 60);
+    return hours > 0 ? `${hours}h ${minutes}m` : `${minutes}m`;
+  };
+
+  /** Cards older than a week without movement age on the board. */
+  const isStale = (c: Card) => {
+    const updated = Date.parse(c.updatedAt);
+    return Number.isFinite(updated) && Date.now() - updated > 7 * 24 * 3600 * 1000;
+  };
+
+  /** The swimlane a card belongs to, or null when lanes are off. */
+  const laneKeyOf = (c: Card): string | null => {
+    if (groupBy === "assignee") return c.agent || "unassigned";
+    if (groupBy === "project")
+      return c.projectName || (c.projectId ? `project ${c.projectId}` : "no project");
+    return null;
+  };
+
+  /** The lane header label for a card. */
+  const laneLabel = (c: Card): string => {
+    const key = laneKeyOf(c);
+    if (key === null) return "";
+    return groupBy === "assignee" ? `👤 ${botName(key)}` : `📁 ${key}`;
+  };
   const botLabelCollisions = useMemo(() => collidingBotLabels(props.bots), [props.bots]);
   const projectFilterLabels = useMemo(
     () => uniqueFilterLabels(projects.map((project) => ({ id: project.id, name: project.name }))),
     [projects],
   );
+
+  /**
+   * Swimlanes: within every column, cards group under a lane header so a
+   * board carrying several projects or agents stays readable. `none` is the
+   * flat board.
+   */
+  const lanes = useMemo(() => {
+    if (groupBy === "none") return null;
+    const map = new Map<string, Card[]>();
+    for (const c of filtered) {
+      const key =
+        groupBy === "assignee"
+          ? c.agent || "unassigned"
+          : c.projectName || (c.projectId ? `project ${c.projectId}` : "no project");
+      const bucket = map.get(key) ?? [];
+      bucket.push(c);
+      map.set(key, bucket);
+    }
+    return [...map.entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  }, [filtered, groupBy]);
+
+  /** Every board this operator can reach, with its live card count. */
+  const boardChips = useMemo(() => {
+    const chips = [{ id: "default", label: "Default" }];
+    for (const p of projects) {
+      chips.push({ id: `project:${p.id}`, label: projectFilterLabels.get(p.id) ?? p.name });
+    }
+    for (const c of companies) {
+      chips.push({ id: `company:${c.company_id}`, label: c.name || c.company_id });
+    }
+    return chips;
+  }, [projects, companies, projectFilterLabels]);
+
+  // Boards overview: one cheap read per known scope so the strip shows real
+  // counts. Failures leave the chip countless rather than lying with a zero.
+  useEffect(() => {
+    const scopes = boardChips.map((chip) => chip.id).filter((id) => id !== boardScope);
+    let cancelled = false;
+    void (async () => {
+      const counts: Record<string, number> = {};
+      await Promise.allSettled(
+        scopes.map(async (scope) => {
+          try {
+            const rows = await listPluginKanbanCards(scope);
+            if (!cancelled) counts[scope] = rows.length;
+          } catch {
+            // countless, not zero
+          }
+        }),
+      );
+      if (!cancelled) setBoardCounts((prev) => ({ ...prev, ...counts }));
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [boardChips.length, boardScope]);
 
   /**
    * One card move, locked for the round trip.
@@ -333,6 +486,7 @@ export function KanbanSection(props: {
           description: next.description,
           assignee: next.agent,
           priority: next.priority,
+          estimate_hours: next.estimateHours,
         });
       } catch (e) {
         setError(`Could not update card on server: ${errMsg(e)}`);
@@ -379,6 +533,92 @@ export function KanbanSection(props: {
     }
     setCards(deleteCard(card.id));
     setEditing(null);
+  };
+
+  /** Start the card's work timer (operator holds it). */
+  const startWork = async (card: Card) => {
+    try {
+      const data = await startCardWork(card.serverId ?? card.id, "human", boardScope);
+      setEditing((prev) =>
+        prev && prev.id === card.id
+          ? {
+              ...prev,
+              timeSpentSeconds: Number(data.time_spent_seconds ?? 0),
+              openSessionFor: "human",
+            }
+          : prev,
+      );
+      void load(boardScope);
+    } catch (e) {
+      setError(`Could not start the timer: ${errMsg(e)}`);
+    }
+  };
+
+  /** Stop the card's running timer and bank the measured time. */
+  const stopWork = async (card: Card) => {
+    try {
+      const data = await stopCardWork(card.serverId ?? card.id, boardScope);
+      setEditing((prev) =>
+        prev && prev.id === card.id
+          ? {
+              ...prev,
+              timeSpentSeconds: Number(data.time_spent_seconds ?? 0),
+              openSessionFor: null,
+            }
+          : prev,
+      );
+      void load(boardScope);
+    } catch (e) {
+      setError(`Could not stop the timer: ${errMsg(e)}`);
+    }
+  };
+
+  /** Bank minutes typed in the editor's log box. */
+  const logTime = async (card: Card) => {
+    const minutes = Number(logMinutes);
+    if (!Number.isFinite(minutes) || minutes <= 0) {
+      setError("Log time needs a positive number of minutes.");
+      return;
+    }
+    try {
+      const data = await logCardTime(
+        card.serverId ?? card.id,
+        Math.round(minutes * 60),
+        "human",
+        undefined,
+        boardScope,
+      );
+      setEditing((prev) =>
+        prev && prev.id === card.id
+          ? { ...prev, timeSpentSeconds: Number(data.time_spent_seconds ?? 0) }
+          : prev,
+      );
+      setLogMinutes("30");
+      void load(boardScope);
+    } catch (e) {
+      setError(`Could not log time: ${errMsg(e)}`);
+    }
+  };
+
+  /** Replace the card's dependency list from the editor draft. */
+  // Opening a card resets its dependency draft to what the server last knew.
+  useEffect(() => {
+    setDepsDraft(editing ? editing.dependencies.join(", ") : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editing?.id]);
+
+  const saveDeps = async (card: Card) => {
+    const deps = depsDraft
+      .split(",")
+      .map((part) => part.trim())
+      .filter(Boolean);
+    try {
+      await setCardDependencies(card.serverId ?? card.id, deps, boardScope);
+      setEditing((prev) => (prev && prev.id === card.id ? { ...prev, dependencies: deps } : prev));
+      void load(boardScope);
+    } catch (e) {
+      setError(`Could not set dependencies: ${errMsg(e)}`);
+    }
   };
 
   const labelOf = (s: CardStatus) =>
@@ -530,6 +770,47 @@ export function KanbanSection(props: {
             </button>
           )}
           <select
+            value={groupBy}
+            onChange={(e) => setGroupBy(e.target.value as typeof groupBy)}
+            className={`${inputCls} !w-auto`}
+            aria-label="Group cards into swimlanes"
+          >
+            <option value="none">Flat board</option>
+            <option value="assignee">Lanes: by agent</option>
+            <option value="project">Lanes: by project</option>
+          </select>
+          {selectedIds.length > 0 && (
+            <select
+              className={`${inputCls} !w-auto`}
+              aria-label="Bulk move selection"
+              value=""
+              onChange={(e) => {
+                const to = e.target.value as CardStatus;
+                if (!to) return;
+                const targets = cards.filter((c) => selectedIds.includes(c.id));
+                void (async () => {
+                  for (const card of targets) {
+                    try {
+                      // The same guarded path a single move takes; failures
+                      // surface per card and never stop the rest.
+                      await move(card, to);
+                    } catch {
+                      // keep going
+                    }
+                  }
+                  setSelectedIds([]);
+                })();
+              }}
+            >
+              <option value="">Move {selectedIds.length} card(s) to…</option>
+              {COLUMNS.map((col) => (
+                <option key={col.id} value={col.id}>
+                  {col.label}
+                </option>
+              ))}
+            </select>
+          )}
+          <select
             value={priorityFilter}
             onChange={(e) => setPriorityFilter(e.target.value)}
             className={`${inputCls} !w-auto`}
@@ -542,6 +823,29 @@ export function KanbanSection(props: {
             <option value="low">Low</option>
           </select>
         </div>
+      </div>
+
+      <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+        <span
+          className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${live ? "border-emerald-500/40 text-emerald-600" : "border-border/60 text-muted-foreground"}`}
+          title={live ? "Live board stream connected — changes appear instantly" : "Live stream offline — the board falls back to polling"}
+        >
+          <RadioTower className="size-3" /> {live ? "Live" : "Polling"}
+        </span>
+        <span className="text-muted-foreground">Boards:</span>
+        {boardChips.map((chip) => (
+          <button
+            key={chip.id}
+            type="button"
+            onClick={() => setBoardScope(chip.id)}
+            className={`rounded-full px-2 py-0.5 border transition-colors cursor-pointer ${chip.id === boardScope ? "border-primary/60 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+          >
+            {chip.label}
+            {chip.id !== boardScope && boardCounts[chip.id] !== undefined && (
+              <span className="ml-1 text-[10px] opacity-70">{boardCounts[chip.id]}</span>
+            )}
+          </button>
+        ))}
       </div>
 
       {loading ? (
@@ -601,14 +905,29 @@ export function KanbanSection(props: {
               >
                 <div className="flex items-center gap-1.5 px-1">
                   <p className="text-[11px] font-bold flex-1 min-w-0 truncate">{col.label}</p>
-                  <span className="shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                  <span
+                    className={`shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${wip[col.id] !== undefined && items.length >= wip[col.id] ? "bg-destructive/15 text-destructive" : "bg-muted text-muted-foreground"}`}
+                    title={wip[col.id] !== undefined ? `WIP limit ${wip[col.id]}` : undefined}
+                  >
                     {items.length}
+                    {wip[col.id] !== undefined ? `/${wip[col.id]}` : ""}
                   </span>
                 </div>
                 <p className="text-[10px] text-muted-foreground px-1 -mt-1">
                   {col.hint}
                 </p>
-                {items.map((c) => (
+                {items.map((c, cardIndex) => {
+                  const laneKey = laneKeyOf(c);
+                  const showLane =
+                    laneKey !== null &&
+                    (cardIndex === 0 || laneKeyOf(items[cardIndex - 1]) !== laneKey);
+                  return (
+                  <React.Fragment key={c.id}>
+                  {showLane && (
+                    <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground/80 px-1 pt-1 truncate">
+                      {laneLabel(c)}
+                    </p>
+                  )}
                   <article
                     key={c.id}
                     draggable
@@ -627,8 +946,26 @@ export function KanbanSection(props: {
                         setEditing({ ...c }),
                       )
                     }
-                    className={`rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-amber-500" : "border-border/60"}`}
+                    className={`relative rounded-xl border bg-card p-2.5 cursor-pointer hover:border-primary/50 hover:shadow transition-all ${dragId === c.id ? "opacity-40" : ""} ${c.priority === "urgent" ? "border-l-4 !border-l-destructive" : c.priority === "high" ? "border-l-4 !border-l-amber-500" : "border-border/60"} ${isStale(c) ? "opacity-80 border-dashed" : ""} ${selectedIds.includes(c.id) ? "ring-2 ring-primary/60" : ""}`}
                   >
+                    {(selectedIds.length > 0 || null) && (
+                      <button
+                        type="button"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setSelectedIds((prev) =>
+                            prev.includes(c.id) ? prev.filter((id) => id !== c.id) : [...prev, c.id],
+                          );
+                        }}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onKeyUp={(event) => event.stopPropagation()}
+                        className="absolute top-2 right-2 z-10 rounded border border-border/60 bg-card p-0.5 text-[10px] hover:bg-muted cursor-pointer"
+                        title={selectedIds.includes(c.id) ? "Remove from selection" : "Select for bulk move"}
+                        aria-label={selectedIds.includes(c.id) ? "Deselect card" : "Select card"}
+                      >
+                        {selectedIds.includes(c.id) ? "☑" : "☐"}
+                      </button>
+                    )}
                     <p className="text-xs font-semibold leading-snug">
                       {c.title || "(untitled)"}
                     </p>
@@ -639,6 +976,33 @@ export function KanbanSection(props: {
                       {c.agent && (
                         <span className="text-[10px] font-medium text-primary">
                           👤 {botName(c.agent)}
+                        </span>
+                      )}
+                      {c.openSessionFor && (
+                        <span
+                          className="inline-flex items-center gap-0.5 text-[10px] font-medium text-emerald-600"
+                          title={`A work timer is running (held by ${c.openSessionFor})`}
+                        >
+                          <Play className="size-2.5" /> {c.openSessionFor}
+                        </span>
+                      )}
+                      {c.timeSpentSeconds > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" title="Logged work">
+                          <Clock className="size-2.5" /> {fmtDuration(c.timeSpentSeconds)}
+                        </span>
+                      )}
+                      {c.dependencies.length > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] text-muted-foreground" title="Depends on these cards">
+                          <GitBranch className="size-2.5" /> {c.dependencies.length}
+                        </span>
+                      )}
+                      {c.deadline && (
+                        <span
+                          className={`inline-flex items-center gap-0.5 text-[10px] ${new Date(c.deadline).getTime() < Date.now() ? "text-destructive font-medium" : "text-muted-foreground"}`}
+                          title={new Date(c.deadline).getTime() < Date.now() ? "Past its deadline" : "Deadline"}
+                        >
+                          <CalendarClock className="size-2.5" />
+                          {new Date(c.deadline).toLocaleDateString()}
                         </span>
                       )}
                     </div>
@@ -756,7 +1120,9 @@ export function KanbanSection(props: {
                       )}
                     </div>
                   </article>
-                ))}
+                  </React.Fragment>
+                  );
+                })}
                 {items.length === 0 && (
                   <p className="text-[10px] text-muted-foreground text-center py-3">
                     Drop cards here
@@ -879,6 +1245,25 @@ export function KanbanSection(props: {
                   ))}
                 </select>
               </Field>
+              <Field label="Estimate (hours)" hint="The effort this card is expected to take.">
+                <input
+                  value={editing?.estimateHours ?? ""}
+                  onChange={(e) =>
+                    setEditing((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            estimateHours:
+                              e.target.value.trim() === "" ? null : Number(e.target.value),
+                          }
+                        : prev,
+                    )
+                  }
+                  inputMode="decimal"
+                  placeholder="e.g. 4"
+                  className={inputCls}
+                />
+              </Field>
               <Field label="Project">
                 <select
                   value={editing?.projectId ?? ""}
@@ -905,6 +1290,70 @@ export function KanbanSection(props: {
                 </select>
               </Field>
             </div>
+            {editing?.serverId && (
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-2">
+                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <Timer className="size-3" /> Work time
+                  <span className="flex-1" />
+                  <span className="font-bold text-foreground normal-case">
+                    {fmtDuration(editing.timeSpentSeconds)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  {editing.openSessionFor ? (
+                    <Btn onClick={() => void stopWork(editing)}>
+                      <Square className="size-3.5" /> Stop timer
+                    </Btn>
+                  ) : (
+                    <Btn onClick={() => void startWork(editing)}>
+                      <Play className="size-3.5" /> Start timer
+                    </Btn>
+                  )}
+                  <input
+                    value={logMinutes}
+                    onChange={(e) => setLogMinutes(e.target.value)}
+                    inputMode="numeric"
+                    aria-label="Minutes to log"
+                    className={`${inputCls} !w-24`}
+                    placeholder="30"
+                  />
+                  <Btn variant="ghost" onClick={() => void logTime(editing)}>
+                    <Clock className="size-3.5" /> Log minutes
+                  </Btn>
+                </div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input
+                    value={depsDraft || editing.dependencies.join(", ")}
+                    onChange={(e) => setDepsDraft(e.target.value)}
+                    aria-label="Depends on card ids"
+                    placeholder="Depends on card ids, comma-separated"
+                    className={`${inputCls} flex-1 min-w-48`}
+                  />
+                  <Btn variant="ghost" onClick={() => void saveDeps(editing)}>
+                    <GitBranch className="size-3.5" /> Save dependencies
+                  </Btn>
+                </div>
+              </div>
+            )}
+
+            {editing && editing.history.length > 0 && (
+              <div className="rounded-xl border border-border/60 bg-card/40 p-3 space-y-1">
+                <div className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <ListChecks className="size-3" /> Card timeline
+                </div>
+                <ol className="space-y-0.5">
+                  {[...editing.history].reverse().slice(0, 30).map((entry, index) => (
+                    <li key={index} className="text-[11px] text-muted-foreground flex gap-2">
+                      <span className="shrink-0 tabular-nums">
+                        {entry.at ? new Date(entry.at).toLocaleString() : ""}
+                      </span>
+                      <span className="min-w-0">{entry.text}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            )}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <Field
                 label="Progress (%)"

@@ -72,8 +72,6 @@ export interface Card {
   timeSpentSeconds: number;
   /** Who holds the card's open work timer, or null when none runs. */
   openSessionFor: string | null;
-  /** Card ids this card depends on (same board); none may be open to finish. */
-  dependencies: string[];
   createdAt: string;
   updatedAt: string;
   /** Server company-board card mirror (status moves sync back). */
@@ -100,7 +98,6 @@ export function emptyCard(): Card {
     agent: null,
     projectId: null,
     projectName: "",
-    dependencies: [],
     files: [],
     // Absent, not 0. A new card has had no progress reported; saying "0%"
     // would be a measurement nobody took. The editor's slider shows 0 as its

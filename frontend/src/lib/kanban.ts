@@ -264,7 +264,13 @@ export async function createPluginCard(
 
 export async function updatePluginCard(
   cardId: string,
-  patch: { title?: string; description?: string; assignee?: string | null; priority?: string | null },
+  patch: {
+    title?: string;
+    description?: string;
+    assignee?: string | null;
+    priority?: string | null;
+    estimate_hours?: number | null;
+  },
 ): Promise<void> {
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);
 }
@@ -375,8 +381,8 @@ const boardQuery = (boardId: string) =>
   boardId && boardId !== "default" ? `?board_id=${encodeURIComponent(boardId)}` : "?board_id=default";
 
 /** Open a work timer on a card. A second start closes the first timer. */
-export async function startCardWork(cardId: string, who = "human", boardId = "default"): Promise<void> {
-  await send(
+export async function startCardWork(cardId: string, who = "human", boardId = "default"): Promise<Record<string, unknown>> {
+  return send(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/start${boardQuery(boardId)}`,
     "POST",
     { who },
@@ -384,8 +390,8 @@ export async function startCardWork(cardId: string, who = "human", boardId = "de
 }
 
 /** Stop the running timer and bank its measured duration. */
-export async function stopCardWork(cardId: string, boardId = "default"): Promise<void> {
-  await send(
+export async function stopCardWork(cardId: string, boardId = "default"): Promise<Record<string, unknown>> {
+  return send(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/stop${boardQuery(boardId)}`,
     "POST",
     {},
@@ -399,11 +405,11 @@ export async function logCardTime(
   who = "human",
   note?: string,
   boardId = "default",
-): Promise<void> {
+): Promise<Record<string, unknown>> {
   if (!Number.isFinite(seconds) || seconds <= 0) {
     throw new Error("Logged time must be more than zero.");
   }
-  await send(
+  return send(
     `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/time${boardQuery(boardId)}`,
     "POST",
     { seconds: Math.round(seconds), who, ...(note ? { note } : {}) },

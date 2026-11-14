@@ -9,6 +9,7 @@ pub mod experts;
 pub mod group_coordination;
 pub mod groups;
 pub mod groups_nested;
+pub mod live;
 pub mod peers;
 pub mod subagent_batches;
 pub mod supervision;
