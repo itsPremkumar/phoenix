@@ -55,6 +55,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/companies/archetypes", get(list_archetypes))
         .route("/api/companies/preview", post(preview_blueprint))
         .route("/api/companies/{slug}/charter", patch(patch_charter))
+        .route("/api/companies/{slug}", delete(delete_company))
         .route("/api/companies/{slug}/state", post(set_state))
         .route("/api/companies/{slug}/archive", post(archive_company))
         .route("/api/companies/{slug}/overview", get(overview))
@@ -2041,6 +2042,10 @@ struct CharterPatch {
     budget_total_usd: Option<f64>,
     budget_daily_usd: Option<f64>,
     currency: Option<String>,
+    /// The company's display name, when the operator renames it.
+    name: Option<String>,
+    /// The company's description, when the operator rewrites it.
+    description: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -3593,11 +3598,61 @@ async fn patch_charter(
     if let Some(currency) = body.currency {
         doc.charter.currency = currency;
     }
+    if let Some(name) = body.name {
+        let name = name.trim();
+        if name.is_empty() {
+            return respond(fail(
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "name must not be empty",
+            ));
+        }
+        doc.name = name.to_string();
+    }
+    if let Some(description) = body.description {
+        doc.description = description;
+    }
     doc.touch();
     if let Err(error) = save_doc(&state, &doc).await {
         return respond(error);
     }
     Json(json!({ "company": company_json(&doc) })).into_response()
+}
+
+/// `DELETE /api/companies/{slug}` — remove one company document outright.
+///
+/// Archive keeps the company for history; delete is the operator's "this
+/// company should never come back". Projects, rooms, and boards the company
+/// linked to are facts of their own tables and stay.
+async fn delete_company(
+    State(state): State<AppState>,
+    Path(slug): Path<String>,
+    principal: Principal,
+) -> Response {
+    let owner = owner_of(&principal);
+    let doc = match load_company(&state, &owner, &slug).await {
+        Ok(doc) => doc,
+        Err(error) => return respond(error),
+    };
+    let repository = match state.company_os() {
+        Some(repository) => repository,
+        None => {
+            return respond(fail(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "SurrealDB Company OS repository is not configured.",
+            ))
+        }
+    };
+    match repository.delete_company_doc(&owner, &doc.company_id).await {
+        Ok(true) => Json(json!({ "deleted": true, "company_id": doc.company_id })).into_response(),
+        Ok(false) => respond(fail(
+            StatusCode::NOT_FOUND,
+            format!("company '{slug}' was already absent"),
+        )),
+        Err(error) => respond(fail(
+            StatusCode::SERVICE_UNAVAILABLE,
+            format!("The company store could not be written: {error}"),
+        )),
+    }
 }
 
 async fn set_state(

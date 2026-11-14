@@ -38,4 +38,42 @@ pub trait KanbanRepository: Send + Sync {
         let board = self.get_board(board_id).await?;
         Ok(board.metrics())
     }
+
+    /// The board's column WIP limits, when the operator set any. A store
+    /// without limits answers empty, so a test double needs no override.
+    async fn wip_limits(
+        &self,
+        _board_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        Ok(Default::default())
+    }
+
+    /// Replace the board's column WIP limits. A `None`-free map deletes
+    /// limits by omission: only the columns in the map carry limits.
+    async fn save_wip_limits(
+        &self,
+        _board_id: &str,
+        _limits: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// The board's metrics history, oldest first. A store without history
+    /// answers empty.
+    async fn metrics_history(
+        &self,
+        _board_id: &str,
+        _limit: usize,
+    ) -> Result<Vec<crate::domain::MetricsSnapshot>> {
+        Ok(Vec::new())
+    }
+
+    /// Append one metrics snapshot to the board's history.
+    async fn record_metrics_snapshot(
+        &self,
+        _board_id: &str,
+        _snapshot: &crate::domain::MetricsSnapshot,
+    ) -> Result<()> {
+        Ok(())
+    }
 }

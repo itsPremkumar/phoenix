@@ -56,3 +56,17 @@ impl BoardEvent {
         }
     }
 }
+
+
+/// One point-in-time reading of a board's column counts.
+///
+/// Snapshots are taken on every board mutation, so flow (lead time, column
+/// ageing, throughput) can be charted from history instead of guessed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricsSnapshot {
+    pub id: String,
+    pub board_id: String,
+    pub taken_at: DateTime<Utc>,
+    /// column name -> card count at that moment.
+    pub counts: std::collections::BTreeMap<String, usize>,
+}

@@ -871,6 +871,10 @@ pub trait CompanyOsRepository: Send + Sync {
         -> Result<Option<CompanyDoc>>;
     async fn list_company_ids(&self, owner_id: &str) -> Result<Vec<String>>;
     async fn save_company_doc(&self, doc: &CompanyDoc) -> Result<()>;
+    /// Remove one company document outright. Returns whether a document was
+    /// deleted. Archive keeps the company for history; delete is the
+    /// operator's "this company should never come back".
+    async fn delete_company_doc(&self, owner_id: &str, company_id: &str) -> Result<bool>;
     async fn append_company_tick(&self, owner_id: &str, tick: &TickRecord) -> Result<()>;
     async fn list_company_ticks(
         &self,

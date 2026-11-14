@@ -120,6 +120,25 @@ impl CompanyOsRepository for SurrealCompanyOsRepository {
         Ok(Some(document))
     }
 
+    async fn delete_company_doc(&self, owner_id: &str, company_id: &str) -> Result<bool> {
+        #[derive(Deserialize, SurrealValue)]
+        struct DeletedRow {
+            id: RecordId,
+        }
+        let rows: Vec<DeletedRow> = self
+            .engine
+            .query_with(
+                "DELETE FROM phoenix_company_document WHERE owner_id = $owner_id AND company_id = $company_id RETURN BEFORE;",
+                vec![
+                    ("owner_id", crate::engine::value(owner_id.to_owned())),
+                    ("company_id", crate::engine::value(company_id.to_owned())),
+                ],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
+
     async fn list_company_ids(&self, owner_id: &str) -> Result<Vec<String>> {
         #[derive(Deserialize, SurrealValue)]
         struct IdRow {

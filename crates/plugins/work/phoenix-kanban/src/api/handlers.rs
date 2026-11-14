@@ -3,9 +3,10 @@
 use axum::{
     extract::{Path, Query, State},
     http::StatusCode,
-    response::{IntoResponse, Response},
+    response::{sse::Sse, IntoResponse, Response},
     Json,
 };
+use futures_util::StreamExt;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -45,6 +46,36 @@ pub struct MoveCardRequest {
     pub status: Option<String>,
     pub bot_name: Option<String>,
     pub log_message: Option<String>,
+    pub board_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WorkStartRequest {
+    pub who: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LogTimeRequest {
+    pub who: Option<String>,
+    /// Logged duration in seconds. Sub-second work rounds up to one second.
+    pub seconds: u64,
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct DependenciesRequest {
+    pub dependencies: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct WipLimitsRequest {
+    /// column name -> limit. An omitted column drops its limit.
+    pub limits: std::collections::BTreeMap<String, usize>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct MetricsHistoryQuery {
+    pub limit: Option<usize>,
     pub board_id: Option<String>,
 }
 
@@ -206,11 +237,12 @@ pub async fn move_card(
 pub async fn update_card(
     State(state): State<KanbanApiState>,
     Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
     Json(patch): Json<CardPatch>,
 ) -> Response {
     match state
         .service
-        .update_card("default", &card_id, patch, "operator")
+        .update_card(board.board_id(), &card_id, patch, "operator")
         .await
     {
         Ok(card) => Json(card).into_response(),
@@ -264,4 +296,211 @@ pub async fn sync_cards(
         )
             .into_response(),
     }
+}
+
+/// The extra card fields the rich editor may change.
+/// The board a single-card operation addresses.
+///
+/// A card's id is globally unique, but the write goes through its board, so
+/// the caller names the scope the card lives in (`default`, `project:{id}`,
+/// `company:{id}`); the frontend sends the active board scope.
+#[derive(Debug, Deserialize)]
+pub struct BoardScope {
+    pub board_id: Option<String>,
+}
+
+impl BoardScope {
+    fn board_id(&self) -> &str {
+        self.board_id.as_deref().unwrap_or("default")
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct EstimateRequest {
+    /// The effort the card is expected to take, in hours.
+    pub estimate_hours: Option<f64>,
+}
+
+pub async fn start_work(
+    State(state): State<KanbanApiState>,
+    Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
+    Json(payload): Json<WorkStartRequest>,
+) -> Response {
+    let who = payload.who.unwrap_or_else(|| "human".to_string());
+    match state.service.start_work(board.board_id(), &card_id, &who).await {
+        Ok(card) => Json(card).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn stop_work(
+    State(state): State<KanbanApiState>,
+    Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
+) -> Response {
+    match state.service.stop_work(board.board_id(), &card_id).await {
+        Ok(card) => Json(card).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn log_time(
+    State(state): State<KanbanApiState>,
+    Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
+    Json(payload): Json<LogTimeRequest>,
+) -> Response {
+    if payload.seconds == 0 {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": "seconds must be at least 1"})),
+        )
+            .into_response();
+    }
+    let who = payload.who.unwrap_or_else(|| "human".to_string());
+    match state
+        .service
+        .log_time(board.board_id(), &card_id, &who, payload.seconds, payload.note)
+        .await
+    {
+        Ok(card) => Json(card).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn set_dependencies(
+    State(state): State<KanbanApiState>,
+    Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
+    Json(payload): Json<DependenciesRequest>,
+) -> Response {
+    match state
+        .service
+        .set_dependencies(board.board_id(), &card_id, payload.dependencies, "operator")
+        .await
+    {
+        Ok(card) => Json(card).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn set_estimate(
+    State(state): State<KanbanApiState>,
+    Path(card_id): Path<String>,
+    Query(board): Query<BoardScope>,
+    Json(payload): Json<EstimateRequest>,
+) -> Response {
+    let patch = crate::services::CardPatch {
+        estimate_hours: payload.estimate_hours,
+        ..Default::default()
+    };
+    match state
+        .service
+        .update_card(board.board_id(), &card_id, patch, "operator")
+        .await
+    {
+        Ok(card) => Json(card).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn get_wip(
+    State(state): State<KanbanApiState>,
+    Query(board): Query<BoardScope>,
+) -> Response {
+    match state.service.wip_limits("default").await {
+        Ok(limits) => Json(json!({ "limits": limits })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn put_wip(
+    State(state): State<KanbanApiState>,
+    Query(board): Query<BoardScope>,
+)    Json(payload): Json<WipLimitsRequest>,
+) -> Response {
+    match state
+        .service
+        .set_wip_limits("default", payload.limits, "operator")
+        .await
+    {
+        Ok(limits) => Json(json!({ "limits": limits })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn metrics_history(
+    State(state): State<KanbanApiState>,
+    Query(query): Query<MetricsHistoryQuery>,
+) -> Response {
+    match state
+        .service
+        .metrics_history(query.board_id.as_deref().unwrap_or("default"), query.limit.unwrap_or(200).clamp(1, 400))
+        .await
+    {
+        Ok(history) => Json(json!({ "history": history, "count": history.len() })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+/// The live board event stream.
+///
+/// Same-origin server-sent events: every move, edit, time entry, and WIP
+/// change reaches an open board the moment it happens, without polling. A
+/// subscriber that falls behind gets a `resync` hint and refetches.
+pub async fn events_stream(State(state): State<KanbanApiState>) -> Response {
+    let rx = state.service.subscribe();
+    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|result| match result {
+        Ok(event) => {
+            let data = serde_json::to_string(&event).ok()?;
+            Some(Ok::<_, std::convert::Infallible>(
+                axum::response::sse::Event::default()
+                    .event("board_event")
+                    .data(data),
+            ))
+        }
+        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+            Some(Ok::<_, std::convert::Infallible>(
+                axum::response::sse::Event::default()
+                    .event("resync")
+                    .data("lagged"),
+            ))
+        }
+    });
+    Sse::new(stream)
+        .keep_alive(axum::response::sse::KeepAlive::default())
+        .into_response()
 }

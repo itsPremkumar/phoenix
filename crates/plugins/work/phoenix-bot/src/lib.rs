@@ -70,13 +70,13 @@ impl PhoenixTool for BotFleetTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "bot_fleet_manage",
-            "Create, inspect, edit, pause/resume, archive, or delete specialist bots, check fleet health, or read a bot's inbox and event history.",
+            "Create, inspect, edit, pause/resume, archive, or delete specialist bots, get or set a bot's model configuration, check fleet health, or read a bot's inbox and event history.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "get", "create", "update", "pause", "resume", "archive", "delete", "events", "health", "capabilities", "inbox"]
+                        "enum": ["list", "get", "create", "update", "pause", "resume", "archive", "delete", "events", "health", "capabilities", "inbox", "model_get", "model_set", "model_clear"]
                     },
                     "bot_id": { "type": "string" },
                     "name": { "type": "string" },
@@ -84,6 +84,8 @@ impl PhoenixTool for BotFleetTool {
                     "display_name": { "type": "string" },
                     "soul": { "type": "string" },
                     "model": { "type": "string" },
+                    "provider": { "type": "string" },
+                    "params": { "type": "object" },
                     "department": { "type": "string" },
                     "capabilities": { "type": "array", "items": { "type": "string" } },
                     "toolsets": { "type": "array", "items": { "type": "string" } },
@@ -269,6 +271,58 @@ impl PhoenixTool for BotFleetTool {
                     .with_structured(serde_json::to_value(health).unwrap_or_default()),
                 Err(err) => ToolOutput::error(format!("Failed to get fleet health: {err}")),
             },
+            "model_get" => {
+                let Some(bot_id) = arguments["bot_id"].as_str() else {
+                    return ToolOutput::error("bot_id is required for model_get action");
+                };
+                match self.service.get_model_config(bot_id).await {
+                    Ok(Some(config)) => ToolOutput::ok(format!(
+                        "Model config for '{bot_id}': {}",
+                        config.model
+                    ))
+                    .with_structured(serde_json::to_value(config).unwrap_or_default()),
+                    Ok(None) => ToolOutput::ok(format!(
+                        "Bot '{bot_id}' has no operator model override and runs its role default"
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to get model config: {err}")),
+                }
+            }
+            "model_set" => {
+                let Some(bot_id) = arguments["bot_id"].as_str() else {
+                    return ToolOutput::error("bot_id is required for model_set action");
+                };
+                let Some(model) = arguments["model"].as_str() else {
+                    return ToolOutput::error("model is required for model_set action");
+                };
+                let config = BotModelConfig {
+                    bot_name: bot_id.to_string(),
+                    model: model.trim().to_string(),
+                    provider: arguments["provider"].as_str().map(str::to_string),
+                    params: arguments.get("params").cloned().unwrap_or(Value::Null),
+                };
+                match self.service.set_model_config(config).await {
+                    Ok(saved) => ToolOutput::ok(format!(
+                        "Set model config for '{bot_id}' to {}",
+                        saved.model
+                    ))
+                    .with_structured(serde_json::to_value(saved).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to set model config: {err}")),
+                }
+            }
+            "model_clear" => {
+                let Some(bot_id) = arguments["bot_id"].as_str() else {
+                    return ToolOutput::error("bot_id is required for model_clear action");
+                };
+                match self.service.clear_model_config(bot_id).await {
+                    Ok(true) => ToolOutput::ok(format!(
+                        "Cleared the operator model override for '{bot_id}'"
+                    )),
+                    Ok(false) => ToolOutput::ok(format!(
+                        "Bot '{bot_id}' had no operator model override"
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to clear model config: {err}")),
+                }
+            }
             "capabilities" => {
                 let Some(bot_id) = arguments["bot_id"].as_str() else {
                     return ToolOutput::error("bot_id is required for capabilities action");

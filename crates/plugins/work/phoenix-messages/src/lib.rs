@@ -86,11 +86,14 @@ impl PhoenixTool for MessagesRoomTool {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_rooms", "create_room", "delete_room", "list_messages", "post_message", "edit_message", "delete_message", "send_dm", "list_dm"]
+                        "enum": ["list_rooms", "create_room", "delete_room", "list_messages", "post_message", "edit_message", "delete_message", "react_message", "pin_message", "forward_message", "send_dm", "list_dm"]
                     },
                     "room": { "type": "string", "default": "general" },
                     "sender": { "type": "string", "default": "phoenix-agent" },
                     "recipient": { "type": "string" },
+                    "target_room": { "type": "string" },
+                    "emoji": { "type": "string" },
+                    "pinned": { "type": "boolean" },
                     "content": { "type": "string" },
                     "message_id": { "type": "string" },
                     "members": { "type": "array", "items": { "type": "string" } },
@@ -192,6 +195,72 @@ impl PhoenixTool for MessagesRoomTool {
                         ToolOutput::error(format!("Message {message_id} not found in #{room}"))
                     }
                     Err(err) => ToolOutput::error(format!("Failed to delete message: {err}")),
+                }
+            }
+            "react_message" => {
+                let Some(message_id) = arguments["message_id"].as_str() else {
+                    return ToolOutput::error("message_id is required for react_message action");
+                };
+                let Some(emoji) = arguments["emoji"].as_str() else {
+                    return ToolOutput::error("emoji is required for react_message action");
+                };
+                let sender = arguments["sender"]
+                    .as_str()
+                    .unwrap_or("phoenix-agent")
+                    .to_string();
+                match self
+                    .service
+                    .react_to_message(room, message_id, &sender, emoji)
+                    .await
+                {
+                    Ok(msg) => ToolOutput::ok(format!("Reacted to message {} in #{room}", msg.id))
+                        .with_structured(serde_json::to_value(msg).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to react to message: {err}")),
+                }
+            }
+            "pin_message" => {
+                let Some(message_id) = arguments["message_id"].as_str() else {
+                    return ToolOutput::error("message_id is required for pin_message action");
+                };
+                let pinned = arguments["pinned"].as_bool().unwrap_or(true);
+                match self.service.pin_message(room, message_id, pinned).await {
+                    Ok(msg) => ToolOutput::ok(format!(
+                        "{} message {} in #{room}",
+                        if pinned { "Pinned" } else { "Unpinned" },
+                        msg.id
+                    ))
+                    .with_structured(serde_json::to_value(msg).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to pin message: {err}")),
+                }
+            }
+            "forward_message" => {
+                let Some(message_id) = arguments["message_id"].as_str() else {
+                    return ToolOutput::error("message_id is required for forward_message action");
+                };
+                let Some(target_room) = arguments["target_room"].as_str() else {
+                    return ToolOutput::error("target_room is required for forward_message action");
+                };
+                let sender = arguments["sender"]
+                    .as_str()
+                    .unwrap_or("phoenix-agent")
+                    .to_string();
+                match self
+                    .service
+                    .forward_message(
+                        room,
+                        message_id,
+                        target_room,
+                        &sender,
+                        arguments["content"].as_str().map(str::to_string),
+                    )
+                    .await
+                {
+                    Ok(msg) => ToolOutput::ok(format!(
+                        "Forwarded message {} from #{room} to #{target_room}",
+                        msg.id
+                    ))
+                    .with_structured(serde_json::to_value(msg).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to forward message: {err}")),
                 }
             }
             "send_dm" => {

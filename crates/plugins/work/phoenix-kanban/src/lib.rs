@@ -88,7 +88,7 @@ impl PhoenixTool for KanbanServiceTool {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "create", "move", "update", "delete", "metrics"]
+                        "enum": ["list", "create", "move", "update", "delete", "metrics", "work_start", "work_stop", "time_log", "deps_set", "wip_get", "wip_set"]
                     },
                     "board_id": { "type": "string", "default": "default" },
                     "card_id": { "type": "string" },
@@ -103,7 +103,15 @@ impl PhoenixTool for KanbanServiceTool {
                         "enum": ["low", "medium", "high", "urgent"]
                     },
                     "assignee": { "type": "string" },
-                    "note": { "type": "string" }
+                    "note": { "type": "string" },
+                    "who": { "type": "string" },
+                    "seconds": { "type": "integer" },
+                    "dependencies": { "type": "array", "items": { "type": "string" } },
+                    "limits": {
+                        "type": "object",
+                        "description": "column name -> WIP limit for wip_set",
+                        "additionalProperties": { "type": "integer" }
+                    }
                 },
                 "required": ["action"]
             }),
@@ -230,6 +238,114 @@ impl PhoenixTool for KanbanServiceTool {
                     Err(err) => ToolOutput::error(format!("Failed to delete card: {err}")),
                 }
             }
+            "work_start" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for work_start action");
+                };
+                let who = arguments["who"].as_str().unwrap_or("agent");
+                match self.service.start_work(board_id, card_id, who).await {
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Work started on '{}' (total {}s logged so far)",
+                        card.title, card.time_spent_seconds
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to start work: {err}")),
+                }
+            }
+            "work_stop" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for work_stop action");
+                };
+                match self.service.stop_work(board_id, card_id).await {
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Work stopped on '{}': {} logged in total",
+                        card.title,
+                        humantime_word(card.time_spent_seconds)
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to stop work: {err}")),
+                }
+            }
+            "time_log" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for time_log action");
+                };
+                let Some(seconds) = arguments["seconds"].as_u64() else {
+                    return ToolOutput::error("seconds is required for time_log action");
+                };
+                if seconds == 0 {
+                    return ToolOutput::error("seconds must be at least 1");
+                }
+                let who = arguments["who"].as_str().unwrap_or("agent");
+                let note = arguments["note"].as_str().map(str::to_string);
+                match self
+                    .service
+                    .log_time(board_id, card_id, who, seconds, note)
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Logged {} on '{}': {} logged in total",
+                        humantime_word(seconds),
+                        card.title,
+                        humantime_word(card.time_spent_seconds)
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to log time: {err}")),
+                }
+            }
+            "deps_set" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for deps_set action");
+                };
+                let dependencies: Vec<String> = match arguments.get("dependencies") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                match self
+                    .service
+                    .set_dependencies(board_id, card_id, dependencies, "agent")
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Dependencies of '{}' set: {}",
+                        card.title,
+                        if card.dependencies.is_empty() { "none".to_string() } else { card.dependencies.join(", ") }
+                    )),
+                    Err(err) => ToolOutput::error(format!("Failed to set dependencies: {err}")),
+                }
+            }
+            "wip_get" => match self.service.wip_limits(board_id).await {
+                Ok(limits) => {
+                    if limits.is_empty() {
+                        ToolOutput::ok(format!("Board '{board_id}' has no WIP limits"))
+                    } else {
+                        ToolOutput::ok(format!("WIP limits for board '{board_id}'"))
+                            .with_structured(json!({ "limits": limits }))
+                    }
+                }
+                Err(err) => ToolOutput::error(format!("Failed to read WIP limits: {err}")),
+            },
+            "wip_set" => {
+                let Some(Value::Object(map)) = arguments.get("limits") else {
+                    return ToolOutput::error(
+                        "limits is required for wip_set (column name -> limit)",
+                    );
+                };
+                let mut limits = std::collections::BTreeMap::new();
+                for (column, value) in map {
+                    let Some(limit) = value.as_u64() else {
+                        return ToolOutput::error(format!(
+                            "WIP limit for column '{column}' must be an integer"
+                        ));
+                    };
+                    limits.insert(column.clone(), limit as usize);
+                }
+                match self.service.set_wip_limits(board_id, limits, "agent").await {
+                    Ok(limits) => ToolOutput::ok(format!("WIP limits set for board '{board_id}'"))
+                        .with_structured(json!({ "limits": limits })),
+                    Err(err) => ToolOutput::error(format!("Failed to set WIP limits: {err}")),
+                }
+            }
             other => ToolOutput::error(format!("Unsupported kanban action: {other}")),
         }
     }
@@ -268,5 +384,16 @@ impl PhoenixPlugin for KanbanPlugin {
 
     async fn health_check(&self) -> Result<(), String> {
         Ok(())
+    }
+}
+
+/// A human word for a duration in seconds.
+fn humantime_word(seconds: u64) -> String {
+    if seconds >= 3600 {
+        format!("{:.1}h", seconds as f64 / 3600.0)
+    } else if seconds >= 60 {
+        format!("{}m", seconds / 60)
+    } else {
+        format!("{seconds}s")
     }
 }

@@ -622,6 +622,50 @@ export async function setCompanyState(
   return send<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/state`, "POST", { state });
 }
 
+/**
+ * PATCH a company's charter facts (name, description, mission, autonomy tier…).
+ *
+ * Only the keys the caller sends change; the slug, archetype, and org
+ * structure stay as they are. The response is the server's own company read.
+ */
+export async function patchCompany(
+  companyId: string,
+  patch: {
+    name?: string;
+    description?: string;
+    mission?: string;
+    vision?: string;
+    autonomy_tier?: string;
+    budget_daily_usd?: number;
+  },
+): Promise<Record<string, unknown>> {
+  if (Object.keys(patch).length === 0) {
+    throw new Error("Refusing to send an empty company update.");
+  }
+  return send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}/charter`,
+    "PATCH",
+    patch,
+  );
+}
+
+/**
+ * DELETE one company outright (`DELETE /api/companies/{slug}`).
+ *
+ * Archive keeps the company for history; delete removes the document. Linked
+ * projects, rooms, and boards stay — they are facts of their own tables.
+ */
+export async function deleteCompany(companyId: string): Promise<{ deleted: boolean; company_id: string }> {
+  const d = await send<Record<string, unknown>>(
+    `/companies/${encodeURIComponent(companyId)}`,
+    "DELETE",
+  );
+  return {
+    deleted: d.deleted === true,
+    company_id: String(d.company_id ?? companyId),
+  };
+}
+
 export async function listApprovals(companyId: string, status?: string): Promise<Approval[]> {
   const q = status ? `?status=${encodeURIComponent(status)}` : "";
   const d = await get<Record<string, unknown>>(`/companies/${encodeURIComponent(companyId)}/approvals${q}`);

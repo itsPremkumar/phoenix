@@ -42,6 +42,10 @@ impl SurrealKanbanStore {
     const EVENTS_KEY: &'static str = "plugin.kanban.events.v1";
     const LEGACY_CARDS_KEY: &'static str = "plugin.kanban.cards.v1";
     const MIGRATED_KEY: &'static str = "plugin.kanban.migrated.v2";
+    const WIP_KEY_PREFIX: &'static str = "plugin.kanban.wip.v1:";
+    const METRICS_KEY_PREFIX: &'static str = "plugin.kanban.metrics.v1:";
+    /// How many metrics snapshots one board keeps.
+    const METRICS_HISTORY_CAP: usize = 400;
 
     pub fn new(store: Store) -> Self {
         let tasks = store.repositories().tasks.clone();
@@ -158,9 +162,35 @@ impl SurrealKanbanStore {
     }
 
     /// A task row, as a card.
+    /// The card's rich data (dependencies, history, attachments, work
+    /// sessions, time) as one JSON document inside the task row.
+    #[derive(serde::Deserialize)]
+    struct CardPayload {
+        #[serde(default)]
+        dependencies: Vec<String>,
+        #[serde(default)]
+        files: Vec<String>,
+        #[serde(default)]
+        tests: Option<String>,
+        #[serde(default)]
+        history: Vec<crate::domain::HistoryEntry>,
+        #[serde(default)]
+        attachments: Vec<crate::domain::CardAttachment>,
+        #[serde(default)]
+        estimate_hours: Option<f64>,
+        #[serde(default)]
+        time_spent_seconds: u64,
+        #[serde(default)]
+        work_sessions: Vec<crate::domain::WorkSession>,
+    }
+
     fn card(row: TaskRow) -> KanbanCard {
         let status = crate::domain::CardStatus::of_column(&row.column_id);
         let now = chrono::Utc::now();
+        let payload = row
+            .payload
+            .as_deref()
+            .and_then(|raw| serde_json::from_str::<CardPayload>(raw).ok());
         KanbanCard {
             id: row.id.clone(),
             title: row.title.clone(),
@@ -171,15 +201,36 @@ impl SurrealKanbanStore {
             assignee: row.owner_agent.clone(),
             project_id: row.project_id.clone(),
             project_name: row.project_name.clone(),
-            dependencies: Vec::new(),
-            files: Vec::new(),
+            dependencies: payload
+                .as_ref()
+                .map(|data| data.dependencies.clone())
+                .unwrap_or_default(),
+            files: payload
+                .as_ref()
+                .map(|data| data.files.clone())
+                .unwrap_or_default(),
             progress: row.progress,
             deadline: row.deadline.clone(),
             blocked_reason: row.blocked_reason.clone(),
             evidence: row.evidence.clone(),
-            tests: None,
-            history: Vec::new(),
-            attachments: Vec::new(),
+            tests: payload.as_ref().and_then(|data| data.tests.clone()),
+            history: payload
+                .as_ref()
+                .map(|data| data.history.clone())
+                .unwrap_or_default(),
+            attachments: payload
+                .as_ref()
+                .map(|data| data.attachments.clone())
+                .unwrap_or_default(),
+            estimate_hours: payload.as_ref().and_then(|data| data.estimate_hours),
+            time_spent_seconds: payload
+                .as_ref()
+                .map(|data| data.time_spent_seconds)
+                .unwrap_or(0),
+            work_sessions: payload
+                .as_ref()
+                .map(|data| data.work_sessions.clone())
+                .unwrap_or_default(),
             server_id: None,
             company_id: row.company_id.clone(),
             created_at: chrono::DateTime::parse_from_rfc3339(&row.created_at)
@@ -228,6 +279,19 @@ impl SurrealKanbanStore {
             evidence: card.evidence.clone(),
             deadline: card.deadline.clone(),
             progress: card.progress,
+            payload: Some(
+                serde_json::json!({
+                    "dependencies": card.dependencies,
+                    "files": card.files,
+                    "tests": card.tests,
+                    "history": card.history,
+                    "attachments": card.attachments,
+                    "estimate_hours": card.estimate_hours,
+                    "time_spent_seconds": card.time_spent_seconds,
+                    "work_sessions": card.work_sessions,
+                })
+                .to_string(),
+            ),
         }
     }
 
@@ -235,6 +299,14 @@ impl SurrealKanbanStore {
         if let Ok(serialized) = serde_json::to_string(events) {
             let _ = self.store.kv_set(Self::EVENTS_KEY, &serialized).await;
         }
+    }
+
+    fn wip_key(board_id: &str) -> String {
+        format!("{}{board_id}", Self::WIP_KEY_PREFIX)
+    }
+
+    fn metrics_key(board_id: &str) -> String {
+        format!("{}{board_id}", Self::METRICS_KEY_PREFIX)
     }
 }
 
@@ -291,6 +363,79 @@ impl KanbanRepository for SurrealKanbanStore {
 
     async fn delete_card(&self, card_id: &str) -> Result<()> {
         self.tasks.delete_task(card_id).await?;
+        Ok(())
+    }
+
+    async fn wip_limits(
+        &self,
+        board_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, usize>> {
+        let raw = self
+            .store
+            .kv_get(&Self::wip_key(board_id))
+            .await?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default())
+    }
+
+    async fn save_wip_limits(
+        &self,
+        board_id: &str,
+        limits: &std::collections::BTreeMap<String, usize>,
+    ) -> Result<()> {
+        if limits.is_empty() {
+            let _ = self.store.kv_del(&Self::wip_key(board_id)).await;
+            return Ok(());
+        }
+        let serialized = serde_json::to_string(limits).map_err(|error| {
+            phoenix_core::PhoenixError::Storage(error.to_string())
+        })?;
+        self.store
+            .kv_set(&Self::wip_key(board_id), &serialized)
+            .await?;
+        Ok(())
+    }
+
+    async fn metrics_history(
+        &self,
+        board_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::domain::MetricsSnapshot>> {
+        let raw = self
+            .store
+            .kv_get(&Self::metrics_key(board_id))
+            .await?;
+        let all: Vec<crate::domain::MetricsSnapshot> = raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        let start = all.len().saturating_sub(limit);
+        Ok(all[start..].to_vec())
+    }
+
+    async fn record_metrics_snapshot(
+        &self,
+        board_id: &str,
+        snapshot: &crate::domain::MetricsSnapshot,
+    ) -> Result<()> {
+        let raw = self
+            .store
+            .kv_get(&Self::metrics_key(board_id))
+            .await?;
+        let mut all: Vec<crate::domain::MetricsSnapshot> = raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        all.push(snapshot.clone());
+        if all.len() > Self::METRICS_HISTORY_CAP {
+            let drop = all.len() - Self::METRICS_HISTORY_CAP;
+            all.drain(0..drop);
+        }
+        let serialized = serde_json::to_string(&all).map_err(|error| {
+            phoenix_core::PhoenixError::Storage(error.to_string())
+        })?;
+        self.store
+            .kv_set(&Self::metrics_key(board_id), &serialized)
+            .await?;
         Ok(())
     }
 

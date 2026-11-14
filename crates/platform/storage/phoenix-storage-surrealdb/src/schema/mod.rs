@@ -2001,6 +2001,10 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE FIELD IF NOT EXISTS evidence ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS deadline ON TABLE task TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS progress ON TABLE task TYPE option<float>;
+    // The card's rich data (dependencies, history, attachments, work
+    // sessions) as one JSON document, so a card round-trips without the task
+    // table growing a column per presentation concern.
+    DEFINE FIELD IF NOT EXISTS payload ON TABLE task TYPE option<string>;
     "#,
     r#"
     DEFINE INDEX IF NOT EXISTS task_state ON TABLE task FIELDS state, created_at;

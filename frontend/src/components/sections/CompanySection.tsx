@@ -36,6 +36,7 @@ import {
   Plus,
   RefreshCw,
   Target,
+  Trash2,
   Users,
   XCircle,
 } from "lucide-react";
@@ -274,6 +275,10 @@ export function CompanySection(props: {
                 botsLoading={props.botsLoading}
                 botsError={props.botsError}
                 onOpenBots={props.onOpenBots}
+                onCompanyDeleted={() => {
+                  setSelectedId(null);
+                  void loadList();
+                }}
               />
             )}
           </>
@@ -324,6 +329,7 @@ function CompanyDetail({
   botsLoading,
   botsError,
   onOpenBots,
+  onCompanyDeleted,
 }: {
   companyId: string;
   panel: Panel;
@@ -337,6 +343,8 @@ function CompanyDetail({
   bots?: BotProfile[];
   botsLoading?: boolean;
   botsError?: string | null;
+  /** The company was deleted: clear the selection and reload the directory. */
+  onCompanyDeleted: () => void;
   onOpenBots?: () => void;
 }) {
   const [data, setData] = useState<Overview | null>(null);
@@ -410,7 +418,18 @@ function CompanyDetail({
         ))}
       </div>
 
-      {panel === "overview" && <OverviewPanel data={data} onReload={reload} busy={busy} setBusy={setBusy} />}
+      {panel === "overview" && (
+        <OverviewPanel
+          key={data.company.company_id}
+          data={data}
+          onReload={reload}
+          busy={busy}
+          setBusy={setBusy}
+          onDeleted={() => {
+            onCompanyDeleted();
+          }}
+        />
+      )}
       {panel === "workforce" && (
         <WorkforcePanel
           data={data}
@@ -448,33 +467,51 @@ function OverviewPanel({
   onReload,
   busy,
   setBusy,
+  onDeleted,
 }: {
   data: Overview;
   onReload: () => Promise<void>;
   busy: boolean;
   setBusy: (b: boolean) => void;
+  /** Clear the selection after the company is deleted. */
+  onDeleted: () => void;
 }) {
   const c = data.company;
   const [tier, setTier] = useState(c.charter.autonomy_tier);
   const [daily, setDaily] = useState(
     c.charter.budget_daily_usd === null ? "" : String(c.charter.budget_daily_usd),
   );
+  const [name, setName] = useState(c.name);
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [companyError, setCompanyError] = useState<string | null>(null);
 
   const save = async () => {
     setBusy(true);
+    setCompanyError(null);
     try {
       const patch: Record<string, unknown> = { autonomy_tier: tier };
       if (daily.trim() !== "") patch.budget_daily_usd = Number(daily);
+      if (name.trim() !== "" && name.trim() !== c.name) patch.name = name.trim();
       await api.setLoopPolicy(c.company_id, {});
-      await fetch(`/api/companies/${encodeURIComponent(c.company_id)}/charter`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify(patch),
-      }).then((r) => {
-        if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      });
+      await api.patchCompany(c.company_id, patch);
       await onReload();
+    } catch (e) {
+      setCompanyError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    setBusy(true);
+    setCompanyError(null);
+    try {
+      await api.deleteCompany(c.company_id);
+      setConfirmingDelete(false);
+      onDeleted();
+    } catch (e) {
+      setCompanyError(e instanceof Error ? e.message : String(e));
+      setConfirmingDelete(false);
     } finally {
       setBusy(false);
     }
@@ -518,6 +555,13 @@ function OverviewPanel({
       </div>
 
       <div className="rounded-xl border border-border/60 bg-card/40 p-3 grid gap-3 sm:grid-cols-2">
+        <Field label="Company name" hint="The display name; the slug and archetype stay as they were founded.">
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            className={inputCls}
+          />
+        </Field>
         <Field label="Autonomy tier" hint="Bounds what the loop may do without asking. T0 reads only; T4 restructures the org.">
           <select value={tier} onChange={(e) => setTier(e.target.value)} className={inputCls}>
             {["T0_observe", "T1_advise", "T2_execute_routine", "T3_self_direct", "T4_autonomous"].map((t) => (
@@ -536,11 +580,32 @@ function OverviewPanel({
             className={inputCls}
           />
         </Field>
-        <div className="sm:col-span-2">
+        <div className="sm:col-span-2 flex items-center gap-2 flex-wrap">
           <Btn onClick={save} disabled={busy}>
             {busy ? <Loader2 className="size-3.5 animate-spin" /> : <CheckCircle2 className="size-3.5" />} Save charter
           </Btn>
+          <span className="flex-1" />
+          {confirmingDelete ? (
+            <>
+              <Btn
+                variant="danger"
+                onClick={() => void remove()}
+                disabled={busy}
+                title="Delete this company document permanently"
+              >
+                <Trash2 className="size-3.5" /> Confirm delete
+              </Btn>
+              <Btn variant="ghost" onClick={() => setConfirmingDelete(false)} disabled={busy}>
+                Keep
+              </Btn>
+            </>
+          ) : (
+            <Btn variant="ghost" onClick={() => setConfirmingDelete(true)} disabled={busy}>
+              <Trash2 className="size-3.5 text-red-500" /> Delete company
+            </Btn>
+          )}
         </div>
+        {companyError && <ErrorBox message={`The company change was refused: ${companyError}`} />}
       </div>
 
       {c.objectives.length > 0 && (

@@ -1,4 +1,5 @@
 import { get, send, asList, pick } from "./http";
+import { apiUrl } from "./api-client";
 
 /**
  * The server's own card vocabulary.
@@ -90,6 +91,16 @@ export interface KanbanTask {
   /** Server `result` text, or null when the server sent none. */
   result: string | null;
   companyId?: string;
+  /** The effort the card is expected to take, in hours. */
+  estimateHours: number | null;
+  /** Total logged work, in seconds. */
+  timeSpentSeconds: number;
+  /** Whether a work timer is running right now, and for whom. */
+  openSessionFor: string | null;
+  /** Card ids this card depends on; none may be open for the card to finish. */
+  dependencies: string[];
+  /** The card's own audit trail, oldest entries first. */
+  history: Array<{ at: number | null; text: string }>;
 }
 
 function asEpoch(value: unknown): number | null {
@@ -126,7 +137,48 @@ function pluginCardToTask(raw: Record<string, unknown>, boardId?: string): Kanba
     priority: typeof raw.priority === "string" && raw.priority !== "" ? raw.priority : null,
     result: typeof raw.result === "string" && raw.result !== "" ? raw.result : null,
     companyId: boardId?.startsWith("company:") ? boardId.slice("company:".length) : undefined,
+    estimateHours:
+      typeof raw.estimate_hours === "number" && Number.isFinite(raw.estimate_hours)
+        ? raw.estimate_hours
+        : null,
+    timeSpentSeconds:
+      typeof raw.time_spent_seconds === "number" && raw.time_spent_seconds > 0
+        ? raw.time_spent_seconds
+        : 0,
+    openSessionFor: openSessionWho(raw.work_sessions),
+    dependencies: Array.isArray(raw.dependencies)
+      ? (raw.dependencies as unknown[]).map((id) => String(id)).filter((id) => id !== "")
+      : [],
+    history: Array.isArray(raw.history)
+      ? (raw.history as Array<{ at?: unknown; text?: unknown }>).map((entry) => historyEntry(entry))
+      : [],
   };
+}
+
+/** The name on a card's still-open work timer, or `null`. */
+function openSessionWho(sessions: unknown): string | null {
+  if (!Array.isArray(sessions)) return null;
+  for (const session of sessions as Array<{ ended_at?: unknown; who?: unknown }>) {
+    if (session.ended_at === null || session.ended_at === undefined) {
+      return typeof session.who === "string" ? session.who : "someone";
+    }
+  }
+  return null;
+}
+
+/** One history entry as the board renders it, or a silent drop for junk. */
+function historyEntry(entry: { at?: unknown; text?: unknown }): {
+  at: number | null;
+  text: string;
+} {
+  let at: number | null = null;
+  if (typeof entry.at === "string" && entry.at.trim()) {
+    const parsed = Date.parse(entry.at);
+    at = Number.isFinite(parsed) ? Math.floor(parsed / 1000) : null;
+  } else if (typeof entry.at === "number" && Number.isFinite(entry.at)) {
+    at = entry.at;
+  }
+  return { at, text: typeof entry.text === "string" ? entry.text : "" };
 }
 
 export async function listPluginKanbanCards(boardId = "default"): Promise<KanbanTask[]> {
@@ -154,6 +206,11 @@ export async function listKanbanTasks(): Promise<KanbanTask[]> {
       priority: item.priority ?? null,
       result: null,
       companyId,
+      estimateHours: null,
+      timeSpentSeconds: 0,
+      openSessionFor: null,
+      dependencies: [],
+      history: [],
     })));
     try {
       return [...companyTasks, ...legacyTaskRows(await get<unknown>("/company/kanban/tasks?limit=100"))];
@@ -182,6 +239,11 @@ function legacyTaskRows(data: unknown): KanbanTask[] {
     updatedAt: asEpoch(t.updated_at),
     priority: typeof t.priority === "string" && t.priority !== "" ? t.priority : null,
     result: typeof t.result === "string" && t.result !== "" ? t.result : null,
+    estimateHours: null,
+    timeSpentSeconds: 0,
+    openSessionFor: null,
+    dependencies: [],
+    history: [],
   }));
 }
 
@@ -283,4 +345,140 @@ export async function moveKanbanTask(taskId: string, status: KanbanStatus, note 
 export async function kanbanEvents(): Promise<Array<Record<string, unknown>>> {
   const d = await get<unknown>("/company/kanban/events");
   return asList(d, ["events", "data"]);
+}
+
+
+// ---------------------------------------------------------------------------
+// Advanced board surface: work sessions, WIP limits, dependencies, estimates,
+// flow history, and the live event stream.
+// ---------------------------------------------------------------------------
+
+/** One logged stretch of work on a card. */
+export interface KanbanWorkSession {
+  id: string;
+  who: string;
+  startedAt: number | null;
+  endedAt: number | null;
+  seconds: number;
+  note: string | null;
+}
+
+/** One point-in-time reading of a board's column counts. */
+export interface KanbanMetricsSnapshot {
+  id: string;
+  board_id: string;
+  taken_at: string;
+  counts: Record<string, number>;
+}
+
+const boardQuery = (boardId: string) =>
+  boardId && boardId !== "default" ? `?board_id=${encodeURIComponent(boardId)}` : "?board_id=default";
+
+/** Open a work timer on a card. A second start closes the first timer. */
+export async function startCardWork(cardId: string, who = "human", boardId = "default"): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/start${boardQuery(boardId)}`,
+    "POST",
+    { who },
+  );
+}
+
+/** Stop the running timer and bank its measured duration. */
+export async function stopCardWork(cardId: string, boardId = "default"): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/work/stop${boardQuery(boardId)}`,
+    "POST",
+    {},
+  );
+}
+
+/** Bank one manually logged stretch of work (seconds). */
+export async function logCardTime(
+  cardId: string,
+  seconds: number,
+  who = "human",
+  note?: string,
+  boardId = "default",
+): Promise<void> {
+  if (!Number.isFinite(seconds) || seconds <= 0) {
+    throw new Error("Logged time must be more than zero.");
+  }
+  await send(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/time${boardQuery(boardId)}`,
+    "POST",
+    { seconds: Math.round(seconds), who, ...(note ? { note } : {}) },
+  );
+}
+
+/** Replace a card's dependency list (card ids on the same board). */
+export async function setCardDependencies(
+  cardId: string,
+  dependencies: string[],
+  boardId = "default",
+): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/dependencies${boardQuery(boardId)}`,
+    "POST",
+    { dependencies },
+  );
+}
+
+/** Set or clear a card's effort estimate (hours). */
+export async function setCardEstimate(
+  cardId: string,
+  estimateHours: number | null,
+  boardId = "default",
+): Promise<void> {
+  await send(
+    `${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}/estimate${boardQuery(boardId)}`,
+    "POST",
+    { estimate_hours: estimateHours },
+  );
+}
+
+/** The board's column WIP limits, when any are set. */
+export async function getBoardWip(boardId = "default"): Promise<Record<string, number>> {
+  const data = await get<unknown>(`${KANBAN_PLUGIN_BASE}/wip${boardQuery(boardId)}`);
+  const limits = (data as { limits?: unknown })?.limits;
+  if (!limits || typeof limits !== "object") return {};
+  return Object.fromEntries(
+    Object.entries(limits as Record<string, unknown>)
+      .filter(([, value]) => typeof value === "number" && value > 0)
+      .map(([column, value]) => [column, Number(value)]),
+  );
+}
+
+/** Replace the board's column WIP limits. */
+export async function setBoardWip(boardId: string, limits: Record<string, number>): Promise<void> {
+  await send(`${KANBAN_PLUGIN_BASE}/wip${boardQuery(boardId)}`, "PUT", { limits });
+}
+
+/** The board's flow history, oldest first. */
+export async function boardMetricsHistory(
+  boardId = "default",
+  limit = 200,
+): Promise<KanbanMetricsSnapshot[]> {
+  const data = await get<unknown>(
+    `${KANBAN_PLUGIN_BASE}/metrics/history?board_id=${encodeURIComponent(boardId)}&limit=${limit}`,
+  );
+  return asList(data, ["history"]) as unknown as KanbanMetricsSnapshot[];
+}
+
+/**
+ * Subscribe to live board events (same-origin SSE).
+ *
+ * Every move, edit, and time entry reaches an open board the moment it
+ * happens. A `resync` event means the stream dropped frames: the caller
+ * should refetch the whole board. Returns the close function.
+ */
+export function subscribeBoardEvents(boardId: string, onEvent: () => void): () => void {
+  const source = new EventSource(
+    apiUrl(`${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`),
+  );
+  source.addEventListener("board_event", () => onEvent());
+  source.addEventListener("resync", () => onEvent());
+  source.onerror = () => {
+    // EventSource reconnects on its own; the next delivered event re-syncs.
+  };
+  return () => source.close();
 }

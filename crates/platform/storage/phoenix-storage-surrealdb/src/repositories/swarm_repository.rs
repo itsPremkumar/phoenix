@@ -703,6 +703,7 @@ impl SwarmRepository for SurrealSwarmRepository {
                 evidence: task.evidence.clone(),
                 deadline: task.deadline.clone(),
                 progress: task.progress,
+                payload: task.payload.clone(),
                 created_at: Datetime::now(),
                 updated_at: Datetime::now(),
             });

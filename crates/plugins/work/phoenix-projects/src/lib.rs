@@ -81,20 +81,27 @@ impl PhoenixTool for ProjectManageTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "project_manage",
-            "Create, inspect, edit, archive, restore, or delete projects in Phoenix Project OS.",
+            "Create, inspect, edit, archive, restore, or delete projects; staff or unstaff bots on a project; record decisions; acquire or release coordination locks; and read the project event log in Phoenix Project OS.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "get", "create", "update", "archive", "restore", "delete"]
+                        "enum": ["list", "get", "create", "update", "archive", "restore", "delete", "join", "leave", "decide", "lock_acquire", "lock_release", "events"]
                     },
                     "owner_id": { "type": "string", "default": "local" },
                     "project_id": { "type": "string" },
                     "name": { "type": "string" },
                     "instructions": { "type": "string" },
                     "company_id": { "type": "string" },
-                    "folder": { "type": "string" }
+                    "folder": { "type": "string" },
+                    "bot_name": { "type": "string" },
+                    "role": { "type": "string" },
+                    "title": { "type": "string" },
+                    "decision": { "type": "string" },
+                    "resource": { "type": "string" },
+                    "lock_id": { "type": "string" },
+                    "limit": { "type": "integer", "default": 20 }
                 },
                 "required": ["action"]
             }),
@@ -206,6 +213,109 @@ impl PhoenixTool for ProjectManageTool {
                     Ok(true) => ToolOutput::ok(format!("Deleted project '{project_id}'")),
                     Ok(false) => ToolOutput::error(format!("Project '{project_id}' not found")),
                     Err(err) => ToolOutput::error(format!("Failed to delete project: {err}")),
+                }
+            }
+            "join" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for join action");
+                };
+                let Some(bot_name) = arguments["bot_name"].as_str() else {
+                    return ToolOutput::error("bot_name is required for join action");
+                };
+                let role = arguments["role"].as_str().unwrap_or("contributor");
+                match self
+                    .service
+                    .join(owner_id, project_id, bot_name, role)
+                    .await
+                {
+                    Ok(member) => {
+                        ToolOutput::ok(format!("Bot '{bot_name}' joined '{project_id}' as {role}"))
+                            .with_structured(serde_json::to_value(member).unwrap_or_default())
+                    }
+                    Err(err) => ToolOutput::error(format!("Failed to join project: {err}")),
+                }
+            }
+            "leave" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for leave action");
+                };
+                let Some(bot_name) = arguments["bot_name"].as_str() else {
+                    return ToolOutput::error("bot_name is required for leave action");
+                };
+                match self.service.leave(project_id, bot_name).await {
+                    Ok(true) => ToolOutput::ok(format!("Bot '{bot_name}' left '{project_id}'")),
+                    Ok(false) => {
+                        ToolOutput::error(format!("Bot '{bot_name}' is not a member of '{project_id}'"))
+                    }
+                    Err(err) => ToolOutput::error(format!("Failed to leave project: {err}")),
+                }
+            }
+            "decide" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for decide action");
+                };
+                let Some(title) = arguments["title"].as_str() else {
+                    return ToolOutput::error("title is required for decide action");
+                };
+                let Some(decision) = arguments["decision"].as_str() else {
+                    return ToolOutput::error("decision is required for decide action");
+                };
+                let proposed_by = arguments["bot_name"]
+                    .as_str()
+                    .unwrap_or("agent");
+                match self
+                    .service
+                    .create_decision(project_id, title, decision, proposed_by)
+                    .await
+                {
+                    Ok(record) => ToolOutput::ok(format!("Decision recorded on '{project_id}'"))
+                        .with_structured(serde_json::to_value(record).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to record decision: {err}")),
+                }
+            }
+            "lock_acquire" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for lock_acquire action");
+                };
+                let Some(resource) = arguments["resource"].as_str() else {
+                    return ToolOutput::error("resource is required for lock_acquire action");
+                };
+                let holder = arguments["bot_name"].as_str().unwrap_or("agent");
+                match self.service.acquire_lock(project_id, resource, holder).await {
+                    Ok(lock) => ToolOutput::ok(format!("Lock acquired on '{resource}'"))
+                        .with_structured(serde_json::to_value(lock).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to acquire lock: {err}")),
+                }
+            }
+            "lock_release" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for lock_release action");
+                };
+                let Some(lock_id) = arguments["lock_id"].as_str() else {
+                    return ToolOutput::error("lock_id is required for lock_release action");
+                };
+                match self
+                    .service
+                    .release_lock(project_id, lock_id, "agent")
+                    .await
+                {
+                    Ok(true) => ToolOutput::ok(format!("Released lock {lock_id}")),
+                    Ok(false) => ToolOutput::error(format!("Lock {lock_id} not found")),
+                    Err(err) => ToolOutput::error(format!("Failed to release lock: {err}")),
+                }
+            }
+            "events" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for events action");
+                };
+                let limit = arguments["limit"].as_u64().unwrap_or(20) as usize;
+                match self.service.list_events(project_id, limit).await {
+                    Ok(events) => ToolOutput::ok(format!(
+                        "Found {} events for '{project_id}'",
+                        events.len()
+                    ))
+                    .with_structured(json!({ "project_id": project_id, "events": events })),
+                    Err(err) => ToolOutput::error(format!("Failed to list events: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported project action: {other}")),

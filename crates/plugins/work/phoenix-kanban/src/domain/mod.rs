@@ -6,6 +6,6 @@ pub mod column;
 pub mod events;
 
 pub use board::{BoardMetrics, KanbanBoard};
-pub use card::{CardAttachment, CardPriority, CardStatus, HistoryEntry, KanbanCard};
+pub use card::{CardAttachment, CardPriority, CardStatus, HistoryEntry, KanbanCard, WorkSession};
 pub use column::{default_columns, KanbanColumn};
-pub use events::BoardEvent;
+pub use events::{BoardEvent, MetricsSnapshot};

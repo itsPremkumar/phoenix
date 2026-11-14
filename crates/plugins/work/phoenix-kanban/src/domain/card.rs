@@ -156,6 +156,24 @@ pub struct HistoryEntry {
     pub text: String,
 }
 
+/// One stretch of work someone logged against a card.
+///
+/// A session the operator or a bot opened and later closed carries its
+/// measured duration; a manually logged entry carries the duration it was
+/// given. Either way the card's total time is the sum of its sessions, so a
+/// timesheet can be rebuilt from the card alone.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkSession {
+    pub id: String,
+    /// Who did the work: a bot name or `human`.
+    pub who: String,
+    pub started_at: DateTime<Utc>,
+    /// `None` while the session is still open.
+    pub ended_at: Option<DateTime<Utc>>,
+    pub seconds: u64,
+    pub note: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CardAttachment {
     pub id: String,
@@ -185,6 +203,15 @@ pub struct KanbanCard {
     pub tests: Option<String>,
     pub history: Vec<HistoryEntry>,
     pub attachments: Vec<CardAttachment>,
+    /// The effort the card is expected to take, when someone estimated it.
+    #[serde(default)]
+    pub estimate_hours: Option<f64>,
+    /// Total logged work across all sessions.
+    #[serde(default)]
+    pub time_spent_seconds: u64,
+    /// The work sessions behind the total, oldest first.
+    #[serde(default)]
+    pub work_sessions: Vec<WorkSession>,
     pub server_id: Option<String>,
     pub company_id: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -217,6 +244,9 @@ impl KanbanCard {
                 text: "Card created.".to_string(),
             }],
             attachments: Vec::new(),
+            estimate_hours: None,
+            time_spent_seconds: 0,
+            work_sessions: Vec::new(),
             server_id: None,
             company_id: None,
             created_at: now,
@@ -271,5 +301,94 @@ impl KanbanCard {
             at: self.updated_at,
             text: format!("Unblocked, moved to {}", self.status),
         });
+    }
+
+    /// Open a work session for this card.
+    ///
+    /// Any session still open is closed first — a card never accumulates two
+    /// live timers, because a second start is a forgotten stop.
+    pub fn start_work(&mut self, who: impl Into<String>) {
+        self.close_open_sessions();
+        let now = Utc::now();
+        self.work_sessions.push(WorkSession {
+            id: format!("ws-{}", uuid::Uuid::new_v4()),
+            who: who.into(),
+            started_at: now,
+            ended_at: None,
+            seconds: 0,
+            note: None,
+        });
+        self.updated_at = now;
+        self.history.push(HistoryEntry {
+            at: now,
+            text: "Work started.".to_string(),
+        });
+    }
+
+    /// Close every open session, bank its measured duration into the total.
+    ///
+    /// Returns how many sessions closed.
+    pub fn stop_work(&mut self) -> usize {
+        let closed = self.close_open_sessions();
+        if closed > 0 {
+            self.updated_at = Utc::now();
+            self.history.push(HistoryEntry {
+                at: self.updated_at,
+                text: format!("Work stopped after {closed} session(s)."),
+            });
+        }
+        closed
+    }
+
+    /// Bank a manually logged stretch of work.
+    ///
+    /// Negative and zero logs are refused upstream; here a zero is a real
+    /// "no time was spent" and still records the entry, so the session list
+    /// stays an honest log rather than a sum.
+    pub fn log_time(&mut self, who: impl Into<String>, seconds: u64, note: Option<String>) {
+        let now = Utc::now();
+        self.work_sessions.push(WorkSession {
+            id: format!("ws-{}", uuid::Uuid::new_v4()),
+            who: who.into(),
+            started_at: now
+                - chrono::Duration::seconds(seconds.min(i64::MAX as u64) as i64),
+            ended_at: Some(now),
+            seconds,
+            note,
+        });
+        self.time_spent_seconds += seconds;
+        self.updated_at = now;
+    }
+
+    /// Close every open session, banking its elapsed wall-clock time.
+    fn close_open_sessions(&mut self) -> usize {
+        let now = Utc::now();
+        let mut closed = 0usize;
+        for session in &mut self.work_sessions {
+            if session.ended_at.is_none() {
+                let seconds = now
+                    .signed_duration_since(session.started_at)
+                    .num_seconds()
+                    .max(0) as u64;
+                session.ended_at = Some(now);
+                session.seconds = seconds;
+                self.time_spent_seconds += seconds;
+                closed += 1;
+            }
+        }
+        closed
+    }
+
+    /// Whether a dependency card still blocks this one.
+    ///
+    /// A card may only reach review, testing, approval, or done when every
+    /// card it depends on is done; the caller supplies the dependency cards'
+    /// statuses.
+    pub fn blocked_by_open_dependencies(&self, dependency_done: &dyn Fn(&str) -> bool) -> Vec<String> {
+        self.dependencies
+            .iter()
+            .filter(|id| !dependency_done(id))
+            .cloned()
+            .collect()
     }
 }

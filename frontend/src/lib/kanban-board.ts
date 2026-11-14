@@ -66,6 +66,14 @@ export interface Card {
   evidence: string;
   tests: string;
   history: HistoryEntry[];
+  /** The effort the card is expected to take, in hours, or null. */
+  estimateHours: number | null;
+  /** Total logged work, in seconds. */
+  timeSpentSeconds: number;
+  /** Who holds the card's open work timer, or null when none runs. */
+  openSessionFor: string | null;
+  /** Card ids this card depends on (same board); none may be open to finish. */
+  dependencies: string[];
   createdAt: string;
   updatedAt: string;
   /** Server company-board card mirror (status moves sync back). */
@@ -103,6 +111,10 @@ export function emptyCard(): Card {
     evidence: "",
     tests: "",
     history: [{ at: now, text: "Card created." }],
+    estimateHours: null,
+    timeSpentSeconds: 0,
+    openSessionFor: null,
+    dependencies: [],
     createdAt: now,
     updatedAt: now,
     serverId: null,
@@ -251,7 +263,16 @@ function serverToCard(t: ServerTask): Card {
     progress: null,
     createdAt,
     updatedAt,
-    history: [{ at: updatedAt, text: "Mirrored from the server board." }],
+    history: t.history.length
+      ? t.history.map((entry) => ({
+          at: entry.at != null ? new Date(entry.at * 1000).toISOString() : updatedAt,
+          text: entry.text,
+        }))
+      : [{ at: updatedAt, text: "Mirrored from the server board." }],
+    estimateHours: t.estimateHours,
+    timeSpentSeconds: t.timeSpentSeconds,
+    openSessionFor: t.openSessionFor,
+    dependencies: t.dependencies,
     serverId: t.id,
     serverCompanyId: t.companyId ?? null,
   };
@@ -302,6 +323,12 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         // A local assignee the user chose wins; otherwise adopt the server's.
         agent: existing.agent ?? (t.assignee || null),
         serverCompanyId: t.companyId ?? existing.serverCompanyId ?? null,
+        // The server owns a card's logged time, timer, estimate, and
+        // dependencies the same way it owns the stage.
+        timeSpentSeconds: t.timeSpentSeconds,
+        openSessionFor: t.openSessionFor,
+        estimateHours: t.estimateHours ?? existing.estimateHours,
+        dependencies: t.dependencies.length ? t.dependencies : existing.dependencies,
         // The server's own clock, when it sent one. Never `new Date()`.
         updatedAt:
           t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : existing.updatedAt,

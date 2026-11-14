@@ -178,6 +178,9 @@ pub struct TaskRow {
     pub deadline: Option<String>,
     /// How far the card has got, 0..=1.
     pub progress: Option<f64>,
+    /// The card's rich data (dependencies, history, attachments, work
+    /// sessions) as one JSON document.
+    pub payload: Option<String>,
 }
 
 #[derive(Debug, Clone)]

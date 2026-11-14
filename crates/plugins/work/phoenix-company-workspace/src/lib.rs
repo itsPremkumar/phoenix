@@ -2540,7 +2540,7 @@ impl WorkspaceTool {
     fn spec() -> phoenix_core::ToolSpec {
         phoenix_core::ToolSpec::new(
             WORKSPACE_TOOL,
-            "Operate the multi-company workspace: list or create companies, inspect the roster, projects, board and rooms, create or move cards, post messages and run a group session. Every call is scoped to one company.",
+            "Operate the multi-company workspace: list, create, edit, or delete companies; inspect the roster, projects, board and rooms; create, move, assign, or hand off cards; find the best-matched bot for required capabilities; post messages and run a group session. Every call is scoped to one company.",
             json!({
                 "type": "object",
                 "properties": {
@@ -2549,7 +2549,7 @@ impl WorkspaceTool {
                         "enum": [
                             "list_companies", "get_workspace", "create_company", "update_company", "delete_company", "seed_demo",
                             "list_bots", "list_projects", "create_project",
-                            "get_board", "create_card", "move_card", "board_metrics",
+                            "get_board", "create_card", "move_card", "assign_card", "handoff", "best_match", "cards_for_bot", "board_metrics",
                             "list_rooms", "read_room", "post_message",
                             "start_group_session", "record_turn", "conclude_session"
                         ]
@@ -2825,6 +2825,80 @@ impl WorkspaceTool {
                         }
                         Ok(json!({"card": card}))
                     }
+                    Err(error) => Err(error),
+                }
+            }
+            "assign_card" => {
+                let (Some(company), Some(card)) =
+                    (company, arguments.get("card").and_then(Value::as_str))
+                else {
+                    return ToolOutput::error("company and card are required");
+                };
+                let Some(bot) = arguments.get("bot").and_then(Value::as_str) else {
+                    return ToolOutput::error("bot is required for assign_card");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self
+                    .workspace
+                    .assign_card(&resolved.company_id, card, bot)
+                {
+                    Ok(card) => Ok(json!({"card": card})),
+                    Err(error) => Err(error),
+                }
+            }
+            "handoff" => {
+                let (Some(company), Some(card)) =
+                    (company, arguments.get("card").and_then(Value::as_str))
+                else {
+                    return ToolOutput::error("company and card are required");
+                };
+                let Some(bot) = arguments.get("bot").and_then(Value::as_str) else {
+                    return ToolOutput::error("bot is required for handoff");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.handoff(&resolved.company_id, "agent", card, bot) {
+                    Ok(card) => Ok(json!({"card": card})),
+                    Err(error) => Err(error),
+                }
+            }
+            "best_match" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                let required: Vec<String> = match arguments.get("participants") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.best_match(&resolved.company_id, &required) {
+                    Ok(bot) => Ok(json!({"bot": bot})),
+                    Err(error) => Err(error),
+                }
+            }
+            "cards_for_bot" => {
+                let (Some(company), Some(bot)) =
+                    (company, arguments.get("bot").and_then(Value::as_str))
+                else {
+                    return ToolOutput::error("company and bot are required");
+                };
+                let resolved = match self.workspace.resolve(company).await {
+                    Ok(company) => company,
+                    Err(error) => return ToolOutput::error(error.to_string()),
+                };
+                match self.workspace.cards_for_bot(&resolved.company_id, bot) {
+                    Ok(cards) => Ok(json!({"cards": cards})),
                     Err(error) => Err(error),
                 }
             }

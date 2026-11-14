@@ -168,6 +168,7 @@ impl SurrealTaskRepository {
             evidence: task.evidence.clone(),
             deadline: task.deadline.clone(),
             progress: task.progress,
+            payload: task.payload.clone(),
         }
     }
 
@@ -682,6 +683,7 @@ impl TaskRepository for SurrealTaskRepository {
             evidence: task.evidence.clone(),
             deadline: task.deadline.clone(),
             progress: task.progress,
+            payload: task.payload.clone(),
             created_at: Self::parse_time(&task.created_at, "created_at")?,
             updated_at: task
                 .updated_at
@@ -904,6 +906,7 @@ impl TaskRepository for SurrealTaskRepository {
                 evidence: task.evidence.clone(),
                 deadline: task.deadline.clone(),
                 progress: task.progress,
+                payload: task.payload.clone(),
                 created_at: Self::parse_time(&task.created_at, "created_at")?,
                 updated_at: task
                     .updated_at

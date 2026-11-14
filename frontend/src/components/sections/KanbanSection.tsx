@@ -786,7 +786,7 @@ export function KanbanSection(props: {
                 Cancel
               </Btn>
               <span className="flex-1" />
-              {!editing.serverId && (
+              {!editing.serverCompanyId && (
                 <Btn variant="danger" onClick={() => removeEditing(editing)}>
                   <Trash2 className="size-3.5" /> Delete
                 </Btn>
