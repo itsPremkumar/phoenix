@@ -1397,11 +1397,15 @@ pub fn router_with_extras(
     // Serve the Vite production build (dist/) when it is available, so the
     // runtime can host the UI itself. Otherwise fall back to the legacy
     // redirect to a separately running frontend (dev workflow).
-    let frontend_dir = std::env::var("PHOENIX_FRONTEND_DIR")
-        .ok()
-        .map(|v| v.trim().to_string())
-        .filter(|v| !v.is_empty())
-        .unwrap_or_else(|| "frontend/dist".to_string());
+    //
+    // The default candidates cover the two layouts an operator actually has:
+    // the repository checkout (`frontend/dist` relative to the working
+    // directory) and the packaged installation (`%APPDATA%\phoenix\frontend\dist`,
+    // where the Windows installer copies the built UI). A gateway launched from
+    // `%APPDATA%\phoenix\bin` without the env var would otherwise always fall
+    // through to the redirect and point the tray at a frontend that is not
+    // running.
+    let frontend_dir = frontend_directory();
     let app = if std::path::Path::new(&frontend_dir)
         .join("index.html")
         .exists()
@@ -2150,6 +2154,46 @@ fn frontend_url() -> String {
         .map(|value| value.trim().to_string())
         .filter(|value| !value.is_empty())
         .unwrap_or_else(|| "http://127.0.0.1:3000".to_string())
+}
+
+/// Where the runtime looks for a built UI to host itself.
+///
+/// `PHOENIX_FRONTEND_DIR` wins, then the checkout-relative `frontend/dist`,
+/// then the packaged installation's copy. The first candidate that holds an
+/// `index.html` is the one the gateway serves; when none does, the caller
+/// falls back to the dev-server redirect.
+fn frontend_directory() -> String {
+    let mut candidates: Vec<String> = Vec::new();
+    if let Ok(value) = std::env::var("PHOENIX_FRONTEND_DIR") {
+        let value = value.trim().to_string();
+        if !value.is_empty() {
+            candidates.push(value);
+        }
+    }
+    candidates.push("frontend/dist".to_string());
+    if let Some(appdata) = std::env::var_os("APPDATA") {
+        candidates.push(
+            std::path::PathBuf::from(appdata)
+                .join("phoenix")
+                .join("frontend")
+                .join("dist")
+                .to_string_lossy()
+                .to_string(),
+        );
+    }
+    if let Some(home) = std::env::var_os("PHOENIX_HOME") {
+        candidates.push(
+            std::path::PathBuf::from(home)
+                .join("frontend")
+                .join("dist")
+                .to_string_lossy()
+                .to_string(),
+        );
+    }
+    candidates
+        .into_iter()
+        .find(|dir| std::path::Path::new(dir).join("index.html").exists())
+        .unwrap_or_else(|| "frontend/dist".to_string())
 }
 
 /// Add production security headers to every response.

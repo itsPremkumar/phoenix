@@ -49,7 +49,9 @@ function compile(relative, { jsx = false, specifiers = {} } = {}) {
 
 function emit(name, code) {
   writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-  return `../../src/lib/${name}.mjs`;
+  // Absolute file URL: a relative `../../src/lib/...` only resolves when the OS
+  // temp dir happens to sit two levels below `frontend/`.
+  return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
 }
 const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
 

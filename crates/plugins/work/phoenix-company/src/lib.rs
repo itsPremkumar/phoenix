@@ -49,18 +49,24 @@ impl PhoenixTool for CompanyManageTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "company_os_manage",
-            "List autonomous companies, archetypes, employees, or create a new company in Phoenix Company OS.",
+            "Create, inspect, edit, or delete autonomous companies; list archetypes; list employees; or hire a bot into a company in Phoenix Company OS.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_companies", "list_archetypes", "create_company", "list_employees"]
+                        "enum": ["list_companies", "list_archetypes", "create_company", "get_company", "update_company", "delete_company", "list_employees", "hire_employee"]
                     },
                     "company_id": { "type": "string" },
                     "name": { "type": "string" },
                     "prompt": { "type": "string" },
-                    "archetype": { "type": "string" }
+                    "description": { "type": "string" },
+                    "archetype": { "type": "string" },
+                    "autonomy_tier": { "type": "string" },
+                    "budget_daily_usd": { "type": "number" },
+                    "bot_name": { "type": "string" },
+                    "role_id": { "type": "string" },
+                    "department_id": { "type": "string" }
                 },
                 "required": ["action"]
             }),
@@ -117,6 +123,76 @@ impl PhoenixTool for CompanyManageTool {
                     Ok(employees) => ToolOutput::ok(format!("Found {} employees", employees.len()))
                         .with_structured(json!({ "employees": employees })),
                     Err(err) => ToolOutput::error(format!("Failed to list employees: {err}")),
+                }
+            }
+            "get_company" => {
+                let Some(company_id) = arguments["company_id"].as_str() else {
+                    return ToolOutput::error("company_id is required for get_company");
+                };
+                match self.service.get_company(company_id).await {
+                    Ok(co) => ToolOutput::ok(format!("Company '{}'", co.name))
+                        .with_structured(serde_json::to_value(co).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to get company: {err}")),
+                }
+            }
+            "update_company" => {
+                let Some(company_id) = arguments["company_id"].as_str() else {
+                    return ToolOutput::error("company_id is required for update_company");
+                };
+                match self
+                    .service
+                    .update_company(
+                        company_id,
+                        arguments["name"].as_str().map(str::to_string),
+                        arguments["description"].as_str().map(str::to_string),
+                        arguments["autonomy_tier"].as_str().map(str::to_string),
+                        arguments["budget_daily_usd"].as_f64(),
+                    )
+                    .await
+                {
+                    Ok(co) => ToolOutput::ok(format!("Updated company '{}'", co.name))
+                        .with_structured(serde_json::to_value(co).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to update company: {err}")),
+                }
+            }
+            "delete_company" => {
+                let Some(company_id) = arguments["company_id"].as_str() else {
+                    return ToolOutput::error("company_id is required for delete_company");
+                };
+                match self.service.delete_company(company_id).await {
+                    Ok(true) => ToolOutput::ok(format!("Deleted company '{company_id}'")),
+                    Ok(false) => {
+                        ToolOutput::error(format!("Company '{company_id}' not found"))
+                    }
+                    Err(err) => ToolOutput::error(format!("Failed to delete company: {err}")),
+                }
+            }
+            "hire_employee" => {
+                let Some(company_id) = arguments["company_id"].as_str() else {
+                    return ToolOutput::error("company_id is required for hire_employee");
+                };
+                let Some(bot_name) = arguments["bot_name"].as_str() else {
+                    return ToolOutput::error("bot_name is required for hire_employee");
+                };
+                let role_id = arguments["role_id"]
+                    .as_str()
+                    .unwrap_or("specialist")
+                    .to_string();
+                let department_id = arguments["department_id"]
+                    .as_str()
+                    .unwrap_or("operations")
+                    .to_string();
+                match self
+                    .service
+                    .hire_employee(company_id, bot_name, &role_id, &department_id)
+                    .await
+                {
+                    Ok(emp) => ToolOutput::ok(format!(
+                        "Hired bot '{bot_name}' into '{company_id}' ({})",
+                        emp.employment_id
+                    ))
+                    .with_structured(serde_json::to_value(emp).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to hire employee: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported company action: {other}")),

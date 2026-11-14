@@ -353,6 +353,18 @@ export async function fetchBotDetail(name: string): Promise<BotDetailBundle> {
   };
 }
 
+/**
+ * One read of the org-event log for one bot (`GET /api/bots/events?actor=`).
+ *
+ * The detail page polls this on its own so a running bot's log stays live
+ * without re-running the whole 14-read fan-out every tick.
+ */
+export async function fetchBotEvents(name: string): Promise<BotOrgEvents> {
+  const key = encodeURIComponent(name);
+  const res = await apiFetch(`/bots/events?actor=${key}&limit=50`);
+  return normalizeEvents((await res.json()) as Record<string, unknown>);
+}
+
 /** Map `GET /api/bots/{name}/inbox` onto a typed shape (exported for tests). */
 export function normalizeInbox(raw: Record<string, unknown>): BotInbox {
   const messages = Array.isArray(raw.messages) ? (raw.messages as BotInboxMessage[]) : [];

@@ -68,6 +68,39 @@ impl CompanyService {
         self.repository.delete_company(id_or_slug).await
     }
 
+    /// Edit a company's charter facts in place.
+    ///
+    /// Only the fields the caller supplied change; the slug, archetype, and
+    /// org structure stay as they are, because renaming a company is not the
+    /// same as re-founding it.
+    pub async fn update_company(
+        &self,
+        id_or_slug: &str,
+        name: Option<String>,
+        description: Option<String>,
+        autonomy_tier: Option<String>,
+        budget_daily_usd: Option<f64>,
+    ) -> Result<CompanySpec> {
+        let mut co = self.get_company(id_or_slug).await?;
+        if let Some(name) = name {
+            if !name.trim().is_empty() {
+                co.name = name;
+            }
+        }
+        if let Some(description) = description {
+            co.description = description;
+        }
+        if let Some(tier) = autonomy_tier {
+            co.charter.autonomy_tier = tier;
+        }
+        if let Some(daily) = budget_daily_usd {
+            co.charter.budget_daily_usd = Some(daily);
+        }
+        co.updated_at = chrono::Utc::now();
+        self.repository.save_company(&co).await?;
+        Ok(co)
+    }
+
     pub async fn list_employees(&self, company_id: &str) -> Result<Vec<Employment>> {
         self.repository.list_employees(company_id).await
     }

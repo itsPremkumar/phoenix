@@ -15,7 +15,10 @@ const requireFromHere = createRequire(import.meta.url);
 const ts = requireFromHere("typescript");
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const src = fs.readFileSync(path.join(here, "group-avatar.ts"), "utf8");
+// The derivation under test is the SHIPPED source, not a pinned copy: reading
+// `src/lib/group-avatar.ts` keeps the dependency-free rule pointed at the
+// file the app actually runs.
+const src = fs.readFileSync(path.join(here, "..", "..", "src", "lib", "group-avatar.ts"), "utf8");
 
 const compiled = ts.transpileModule(src, {
   compilerOptions: {

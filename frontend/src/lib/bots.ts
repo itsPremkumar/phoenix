@@ -387,6 +387,29 @@ export async function updateBotProfile(
 }
 
 /**
+ * DELETE one bot outright (`DELETE /api/bots/{name}`).
+ *
+ * Unlike archive, which keeps the profile for history, delete removes the
+ * profile row, its model config, and its routines. Throws with the server's
+ * reason on a non-2xx (404 unknown bot, 403 without the permission).
+ */
+export async function deleteBot(name: string): Promise<boolean> {
+  const res = await apiFetch(`/bots/${encodeURIComponent(name)}`, { method: "DELETE" });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const body = (await res.json()) as Record<string, unknown>;
+      detail = String(body.detail ?? body.error ?? detail);
+    } catch {
+      // keep the status-only reason
+    }
+    throw new Error(detail);
+  }
+  const body = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+  return body.deleted === true;
+}
+
+/**
  * The smoke route's answer (`POST /api/bots/{name}/smoke`).
  *
  * The route ran one REAL bot-scoped run and observed it to terminal. `ok`

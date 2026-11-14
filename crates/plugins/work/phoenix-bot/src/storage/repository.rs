@@ -65,6 +65,9 @@ pub trait BotProfileRepository: Send + Sync {
         reason: &str,
         actor: &str,
     ) -> Result<BotProfile, String>;
+    /// Delete a bot outright, with its model config and routines. Returns
+    /// whether a profile row was removed.
+    async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool, String>;
     /// Move a bot to another state, if the state machine allows it.
     async fn transition_bot(
         &self,

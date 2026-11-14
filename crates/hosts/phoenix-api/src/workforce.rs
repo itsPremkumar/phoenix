@@ -39,7 +39,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/bots/kill-switch",
             get(get_kill_switch).post(set_kill_switch),
         )
-        .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot))
+        .route("/api/bots/{bot_id}", get(get_bot).patch(patch_bot).delete(delete_bot))
         .route("/api/bots/{bot_id}/state", post(transition_bot))
         .route("/api/bots/{bot_id}/pause", post(pause_bot))
         .route("/api/bots/{bot_id}/resume", post(resume_bot))
@@ -1118,6 +1118,22 @@ async fn patch_bot(
 ) -> Response {
     match state.bots().patch_bot(&bot_id, patch, ACTOR).await {
         Ok(bot) => Json(json!({"data": bot_json(&bot)})).into_response(),
+        Err(error) => phoenix_error(error),
+    }
+}
+
+async fn delete_bot(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    match state.bots().delete_bot(&bot_id, ACTOR).await {
+        Ok(deleted) => {
+            if deleted {
+                Json(json!({"deleted": true, "id": bot_id})).into_response()
+            } else {
+                phoenix_error(phoenix_core::PhoenixError::NotFound {
+                    entity: "bot",
+                    id: bot_id,
+                })
+            }
+        }
         Err(error) => phoenix_error(error),
     }
 }

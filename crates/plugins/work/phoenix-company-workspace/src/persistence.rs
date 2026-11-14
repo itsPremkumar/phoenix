@@ -72,6 +72,12 @@ pub trait SnapshotStore: Send + Sync {
     async fn put(&self, key: &str, value: &str) -> Result<(), String>;
     /// Read one document.
     async fn get(&self, key: &str) -> Result<Option<String>, String>;
+    /// Remove one document. Returns whether a document was removed. A store
+    /// that cannot delete keeps the document; callers treat a kept snapshot as
+    /// a stale record a restore may still load.
+    async fn delete(&self, _key: &str) -> Result<bool, String> {
+        Ok(false)
+    }
 }
 
 /// The primary datastore adapter.
@@ -98,6 +104,13 @@ impl SnapshotStore for KvSnapshotStore {
     async fn get(&self, key: &str) -> Result<Option<String>, String> {
         self.store
             .kv_get(key)
+            .await
+            .map_err(|error| error.to_string())
+    }
+
+    async fn delete(&self, key: &str) -> Result<bool, String> {
+        self.store
+            .kv_del(key)
             .await
             .map_err(|error| error.to_string())
     }
@@ -244,6 +257,40 @@ impl CompanyWorkspace {
         if !ids.iter().any(|id| id == company_id) {
             ids.push(company_id.to_string());
             put_with_retry(&store, INDEX_KEY, &ids.join("\n"))
+                .await
+                .map_err(WorkspaceError::Storage)?;
+        }
+        Ok(())
+    }
+
+    /// Forget one company's durable snapshot and index entry.
+    ///
+    /// A deleted company must not come back on the next restart, so its
+    /// snapshot document and its index line go with it.
+    pub async fn forget_company(&self, company_id: &str) -> Result<(), WorkspaceError> {
+        let Some(store) = self.store() else {
+            return Ok(());
+        };
+        let lock = self.snapshot_write_lock();
+        let _guard = lock.lock().await;
+        let deleted = store
+            .delete(&format!("{SNAPSHOT_PREFIX}{company_id}"))
+            .await
+            .map_err(WorkspaceError::Storage)?;
+        if !deleted {
+            tracing::warn!(company = company_id, "workspace snapshot to forget was absent");
+        }
+        if let Some(raw) = store
+            .get(INDEX_KEY)
+            .await
+            .map_err(WorkspaceError::Storage)?
+        {
+            let remaining: Vec<&str> = raw
+                .lines()
+                .map(str::trim)
+                .filter(|line| !line.is_empty() && *line != company_id)
+                .collect();
+            put_with_retry(&store, INDEX_KEY, &remaining.join("\n"))
                 .await
                 .map_err(WorkspaceError::Storage)?;
         }

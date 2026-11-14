@@ -25,7 +25,10 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SRC = join(HERE, "..");
+// The markup under test is the SHIPPED component source, not a tests-local
+// mirror: read it from `src/` so the semantics assertions pin the files the
+// app actually renders.
+const SRC = join(HERE, "..", "..", "src");
 const read = (rel) => readFileSync(join(SRC, rel), "utf8");
 
 /**

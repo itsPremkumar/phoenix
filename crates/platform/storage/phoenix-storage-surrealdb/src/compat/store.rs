@@ -6172,6 +6172,10 @@ impl Store {
         self.repositories.identity.kv_set(key, value).await
     }
     #[allow(unused_variables)]
+    pub async fn kv_del(&self, key: &str) -> phoenix_core::Result<bool> {
+        self.repositories.identity.kv_del(key).await
+    }
+    #[allow(unused_variables)]
     pub async fn update_thread(
         &self,
         id: phoenix_core::ThreadId,
@@ -8372,6 +8376,9 @@ impl crate::BotRepository for Store {
     ) -> phoenix_core::Result<crate::BotRow> {
         self.repositories.bots.archive_bot(id, reason, actor).await
     }
+    async fn delete_bot(&self, id: &str, actor: &str) -> phoenix_core::Result<bool> {
+        self.repositories.bots.delete_bot(id, actor).await
+    }
     async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,
@@ -10507,6 +10514,9 @@ impl crate::IdentityRepository for Store {
     }
     async fn kv_set(&self, key: &str, value: &str) -> phoenix_core::Result<()> {
         self.repositories.identity.kv_set(key, value).await
+    }
+    async fn kv_del(&self, key: &str) -> phoenix_core::Result<bool> {
+        self.repositories.identity.kv_del(key).await
     }
     async fn claim_legacy_rows(
         &self,

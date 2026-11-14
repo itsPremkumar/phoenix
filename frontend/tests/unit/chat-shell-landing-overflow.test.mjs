@@ -45,7 +45,10 @@ import { fileURLToPath } from "node:url";
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const COMPONENTS = join(HERE, "..", "components");
+// The markup under test is the SHIPPED component source, not a tests-local
+// mirror: read it from `src/components` so the assertions pin the file the
+// app actually renders.
+const COMPONENTS = join(HERE, "..", "..", "src", "components");
 
 const landing = readFileSync(join(COMPONENTS, "chat-shell", "ChatShellLanding.tsx"), "utf8");
 const voiceControls = readFileSync(join(COMPONENTS, "VoiceControls.tsx"), "utf8");

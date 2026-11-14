@@ -28,7 +28,7 @@ import { fileURLToPath } from "node:url";
 
 const frontendRoot = path.resolve(fileURLToPath(new URL("../../src/..", import.meta.url)));
 const publicDir = path.join(frontendRoot, "public");
-const roots = ["components", "app"].map((dir) => path.join(frontendRoot, "src", dir));
+const roots = ["components", "styles"].map((dir) => path.join(frontendRoot, "src", dir));
 
 const transpile = (source) =>
   ts.transpileModule(source, {

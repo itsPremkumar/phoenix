@@ -36,8 +36,11 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const GALLERY = join(HERE, "..", "components", "bots", "BotGallery.tsx");
-const BOTS_LIB = join(HERE, "bots.ts");
+// The gallery markup and the bots client under test are the SHIPPED sources,
+// not tests-local mirrors: read them from `src/` so the honesty assertions
+// pin the files the app actually runs.
+const GALLERY = join(HERE, "..", "..", "src", "components", "bots", "BotGallery.tsx");
+const BOTS_LIB = join(HERE, "..", "..", "src", "lib", "bots.ts");
 const source = readFileSync(GALLERY, "utf8");
 const botsLib = readFileSync(BOTS_LIB, "utf8");
 

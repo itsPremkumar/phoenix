@@ -87,6 +87,11 @@ export function CompanyWorkspacePanel({
   const [tab, setTab] = useState<Tab>("overview");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Company edit/delete. Renaming writes through PUT, deleting takes a second
+  // click to confirm because a deleted company cannot come back.
+  const [editingCompany, setEditingCompany] = useState(false);
+  const [editCompanyName, setEditCompanyName] = useState("");
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const refresh = useCallback(async () => {
     setBusy(true);
@@ -168,6 +173,9 @@ export function CompanyWorkspacePanel({
       setRoom(null);
       setError(null);
       setBusy(true);
+      setEditingCompany(false);
+      setConfirmingDelete(false);
+      setEditCompanyName("");
       try {
         const [nextView, nextAnalytics, nextBoard, nextRoom] = await Promise.all([
           client.workspace(company),
@@ -215,6 +223,50 @@ export function CompanyWorkspacePanel({
       setBusy(false);
     }
   }, [blueprint, client, companyName, open, refresh, tagline]);
+
+  const renameCompany = useCallback(async () => {
+    if (!selected) return;
+    if (!editCompanyName.trim()) {
+      setError("Enter a company name.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await client.updateCompany(selected, { name: editCompanyName.trim() });
+      setEditingCompany(false);
+      await refresh();
+      // The open view still shows the old name until it is re-read.
+      try {
+        setView(await client.workspace(selected));
+      } catch {
+        // Background refresh will retry.
+      }
+      window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not rename the company.");
+    } finally {
+      setBusy(false);
+    }
+  }, [client, editCompanyName, refresh, selected]);
+
+  const removeCompany = useCallback(async () => {
+    if (!selected) return;
+    setBusy(true);
+    try {
+      await client.deleteCompany(selected);
+      setConfirmingDelete(false);
+      setSelected(null);
+      setView(null);
+      setRoom(null);
+      await refresh();
+      window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Could not delete the company.");
+      setConfirmingDelete(false);
+    } finally {
+      setBusy(false);
+    }
+  }, [client, refresh, selected]);
 
   const openRoom = useCallback(
     async (name: string) => {
@@ -458,9 +510,54 @@ export function CompanyWorkspacePanel({
   return (
     <section style={{ display: "grid", gap: 16 }}>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-        <button type="button" style={styles.tab(false)} onClick={() => { setSelected(null); setView(null); setRoom(null); setError(null); }}>
+        <button type="button" style={styles.tab(false)} onClick={() => { setSelected(null); setView(null); setRoom(null); setError(null); setEditingCompany(false); setConfirmingDelete(false); }}>
           ← All companies
         </button>
+        {selected && (
+          <span style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+            {editingCompany ? (
+              <>
+                <input
+                  value={editCompanyName}
+                  onChange={(event) => setEditCompanyName(event.target.value)}
+                  placeholder="Company name"
+                  aria-label="Company name"
+                  style={{ ...styles.tab(false), minWidth: 180, background: "inherit" }}
+                />
+                <button type="button" style={styles.tab(false)} onClick={() => void renameCompany()} disabled={busy || !editCompanyName.trim()}>
+                  Save name
+                </button>
+                <button type="button" style={styles.tab(false)} onClick={() => setEditingCompany(false)} disabled={busy}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  style={styles.tab(false)}
+                  onClick={() => { setEditCompanyName(companies.find((company) => company.slug === selected)?.name ?? view?.company.name ?? ""); setEditingCompany(true); }}
+                >
+                  Rename
+                </button>
+                {confirmingDelete ? (
+                  <>
+                    <button type="button" style={{ ...styles.tab(false), color: "#b42318" }} onClick={() => void removeCompany()} disabled={busy}>
+                      Confirm delete
+                    </button>
+                    <button type="button" style={styles.tab(false)} onClick={() => setConfirmingDelete(false)} disabled={busy}>
+                      Keep
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" style={{ ...styles.tab(false), color: "#b42318" }} onClick={() => setConfirmingDelete(true)}>
+                    Delete
+                  </button>
+                )}
+              </>
+            )}
+          </span>
+        )}
         {view && (
           <nav aria-label="Open company workspace in top navigation" style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
             <button type="button" style={styles.tab(false)} onClick={() => navigateToWorkspace("projects", "projects")}>Open Projects</button>

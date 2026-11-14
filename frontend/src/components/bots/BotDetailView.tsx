@@ -20,12 +20,14 @@
 
 import Link from "@/components/Link";
 import { useCallback, useEffect, useState } from "react";
-import { ArrowLeft, Building2, FlaskConical, PencilLine, RefreshCw } from "lucide-react";
+import { useNavigate } from "react-router-dom";
+import { ArrowLeft, Building2, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 
 import { botDisplayName, botInitials, type BotProfile } from "@/types/bots";
-import { botSmokeBadge, runBotSmoke } from "@/lib/bots";
+import { botSmokeBadge, deleteBot, runBotSmoke } from "@/lib/bots";
 import {
   fetchBotDetail,
+  fetchBotEvents,
   fetchKanbanTasks,
   kanbanTasksFor,
   workRunsForBot,
@@ -111,6 +113,13 @@ export function BotDetailView({ name }: { name: string }) {
   // outcome (re-read), not the POST body.
   const [smokeBusy, setSmokeBusy] = useState(false);
   const [smokeError, setSmokeError] = useState<string | null>(null);
+  // Deleting a bot is destructive and irreversible, so it takes a second
+  // click to confirm. After the row is gone the roster is the only place this
+  // page can lead to.
+  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const navigate = useNavigate();
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,9 +144,46 @@ export function BotDetailView({ name }: { name: string }) {
     }
   }, [name, load]);
 
+  const runDelete = useCallback(async () => {
+    setDeleteError(null);
+    setDeleteBusy(true);
+    try {
+      await deleteBot(name);
+      // Everything that caches a roster — Bot Ops, the gallery, the chat
+      // roster — refetches when this fires.
+      window.dispatchEvent(new CustomEvent("phoenix:workspace-refresh"));
+      navigate(workspaceViewUrl("bots"));
+    } catch (err) {
+      setDeleteError(errText(err));
+      setConfirmingDelete(false);
+    } finally {
+      setDeleteBusy(false);
+    }
+  }, [name, navigate]);
+
   useEffect(() => {
     void load();
   }, [load]);
+
+  // The org-event log is the bot's run history, so it is polled on its own:
+  // a live log must not depend on re-running the whole 14-read fan-out. A
+  // failed poll keeps the last good log; the next tick retries.
+  useEffect(() => {
+    const tick = () => {
+      if (typeof document === "undefined" || document.visibilityState !== "visible") return;
+      fetchBotEvents(name)
+        .then((events) =>
+          setBundle((current) =>
+            current ? { ...current, events: { state: "ok", value: events } } : current,
+          ),
+        )
+        .catch(() => {
+          // Keep the last good log.
+        });
+    };
+    const timer = window.setInterval(tick, 10_000);
+    return () => window.clearInterval(timer);
+  }, [name]);
 
   if (loading && !bundle) {
     return (
@@ -197,6 +243,37 @@ export function BotDetailView({ name }: { name: string }) {
         >
           <FlaskConical className="size-3" /> {smokeBusy ? "Probing…" : "Run smoke"}
         </button>
+        {confirmingDelete ? (
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => void runDelete()}
+              disabled={deleteBusy}
+              title="Delete this bot, its model config, and its routines permanently"
+              className="flex items-center gap-1.5 rounded-lg border border-red-600/60 bg-red-600/10 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-600/20 disabled:opacity-40"
+            >
+              <Trash2 className="size-3" /> {deleteBusy ? "Deleting…" : "Confirm delete"}
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmingDelete(false)}
+              disabled={deleteBusy}
+              className="rounded-lg border border-border/60 px-2.5 py-1.5 text-xs hover:bg-muted/40 disabled:opacity-40"
+            >
+              Keep
+            </button>
+          </span>
+        ) : (
+          <button
+            type="button"
+            onClick={() => setConfirmingDelete(true)}
+            disabled={!bot}
+            title={bot ? "Delete this bot permanently" : "The profile could not be read, so there is nothing to delete"}
+            className="flex items-center gap-1.5 rounded-lg border border-border/60 px-2.5 py-1.5 text-xs text-red-600 hover:bg-red-600/10 disabled:opacity-40"
+          >
+            <Trash2 className="size-3" /> Delete
+          </button>
+        )}
         <button
           type="button"
           onClick={() => void load()}
@@ -210,6 +287,13 @@ export function BotDetailView({ name }: { name: string }) {
         <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
           The smoke probe could not be started: <span className="font-mono">{smokeError}</span>. Nothing was recorded —
           the badge above still shows the last smoke the Gateway observed.
+        </p>
+      )}
+
+      {deleteError && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          The delete was refused: <span className="font-mono">{deleteError}</span>. The profile is
+          unchanged, and nothing was removed.
         </p>
       )}
 

@@ -81,13 +81,13 @@ impl PhoenixTool for ProjectManageTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "project_manage",
-            "List, inspect, or create projects in Phoenix Project OS.",
+            "Create, inspect, edit, archive, restore, or delete projects in Phoenix Project OS.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "get", "create"]
+                        "enum": ["list", "get", "create", "update", "archive", "restore", "delete"]
                     },
                     "owner_id": { "type": "string", "default": "local" },
                     "project_id": { "type": "string" },
@@ -149,6 +149,63 @@ impl PhoenixTool for ProjectManageTool {
                             .with_structured(serde_json::to_value(proj).unwrap_or_default())
                     }
                     Err(err) => ToolOutput::error(format!("Failed to create project: {err}")),
+                }
+            }
+            "update" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for update action");
+                };
+                let patch = ProjectPatch {
+                    name: arguments["name"].as_str().map(str::to_string),
+                    instructions: arguments["instructions"].as_str().map(str::to_string),
+                    presentation: None,
+                    company_id: arguments.get("company_id").map(|value| {
+                        value.as_str().map(str::to_string)
+                    }),
+                    folder: arguments
+                        .get("folder")
+                        .map(|value| value.as_str().map(str::to_string)),
+                };
+                match self
+                    .service
+                    .patch_project(owner_id, project_id, patch)
+                    .await
+                {
+                    Ok(proj) => {
+                        ToolOutput::ok(format!("Updated project '{}' ({})", proj.name, proj.id))
+                            .with_structured(serde_json::to_value(proj).unwrap_or_default())
+                    }
+                    Err(err) => ToolOutput::error(format!("Failed to update project: {err}")),
+                }
+            }
+            "archive" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for archive action");
+                };
+                match self.service.archive_project(owner_id, project_id).await {
+                    Ok(proj) => ToolOutput::ok(format!("Archived project '{}'", proj.name))
+                        .with_structured(serde_json::to_value(proj).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to archive project: {err}")),
+                }
+            }
+            "restore" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for restore action");
+                };
+                match self.service.restore_project(owner_id, project_id).await {
+                    Ok(proj) => ToolOutput::ok(format!("Restored project '{}'", proj.name))
+                        .with_structured(serde_json::to_value(proj).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to restore project: {err}")),
+                }
+            }
+            "delete" => {
+                let Some(project_id) = arguments["project_id"].as_str() else {
+                    return ToolOutput::error("project_id is required for delete action");
+                };
+                match self.service.delete_project(owner_id, project_id).await {
+                    Ok(true) => ToolOutput::ok(format!("Deleted project '{project_id}'")),
+                    Ok(false) => ToolOutput::error(format!("Project '{project_id}' not found")),
+                    Err(err) => ToolOutput::error(format!("Failed to delete project: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported project action: {other}")),

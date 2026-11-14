@@ -18,8 +18,8 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::{
-    AutomationRule, CompanyBundle, CompanyPolicy, CompanyWorkspace, Member, NewCard, NewProject,
-    ProvisionRequest, WorkspaceError,
+    AutomationRule, CompanyBundle, CompanyPatch, CompanyPolicy, CompanyWorkspace, Member, NewCard,
+    NewProject, ProvisionRequest, WorkspaceError,
 };
 
 /// Why an HTTP call failed.
@@ -83,7 +83,10 @@ pub fn create_router(workspace: Arc<CompanyWorkspace>) -> Router {
     Router::new()
         .route("/companies", get(list_companies).post(create_company))
         .route("/companies/seed", post(seed_companies))
-        .route("/companies/{company}", get(get_company))
+        .route(
+            "/companies/{company}",
+            get(get_company).put(update_company).delete(delete_company),
+        )
         .route("/companies/{company}/workspace", get(get_workspace))
         .route("/companies/{company}/bots", get(list_bots))
         .route(
@@ -150,6 +153,23 @@ async fn get_company(
 ) -> Result<Json<Value>, ApiError> {
     let resolved = state.workspace.resolve(&company).await?;
     Ok(Json(json!({"company": resolved})))
+}
+
+async fn update_company(
+    State(state): State<ApiState>,
+    Path(company): Path<String>,
+    Json(patch): Json<CompanyPatch>,
+) -> Result<Json<Value>, ApiError> {
+    let updated = state.workspace.update_company(&company, patch).await?;
+    Ok(Json(json!({"company": updated})))
+}
+
+async fn delete_company(
+    State(state): State<ApiState>,
+    Path(company): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    state.workspace.delete_company(&company).await?;
+    Ok(Json(json!({"deleted": true, "company": company})))
 }
 
 async fn get_workspace(

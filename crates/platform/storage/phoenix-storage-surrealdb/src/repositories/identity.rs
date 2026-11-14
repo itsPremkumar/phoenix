@@ -453,6 +453,17 @@ impl IdentityRepository for SurrealIdentityRepository {
             .map_err(Self::storage)?;
         Ok(())
     }
+    async fn kv_del(&self, key: &str) -> Result<bool> {
+        let rows = self
+            .engine
+            .query_with::<KvRecord>(
+                "DELETE FROM kv WHERE key = $key RETURN BEFORE",
+                vec![("key", value(key.to_owned()))],
+            )
+            .await
+            .map_err(Self::storage)?;
+        Ok(!rows.is_empty())
+    }
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(OwnedResource, usize)>> {
         let tables = [
             (OwnedResource::Threads, "thread"),

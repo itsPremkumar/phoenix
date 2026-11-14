@@ -90,14 +90,19 @@ async function loadChatShell() {
   for (const [name, body] of Object.entries(SIBLING_STUBS)) {
     writeFileSync(join(dir, name), body, "utf8");
   }
+  // Rewrites point at the sibling stubs through an ABSOLUTE file URL: a
+  // relative `../../src/lib/...` path only resolves when the OS temp dir
+  // happens to sit two levels below `frontend/`, which it does not on every
+  // machine (Windows: `%LOCALAPPDATA%\Temp`).
+  const stubUrl = (name) => pathToFileURL(join(dir, name)).href;
   const compiled = ts.transpileModule(chatShellSource, {
     compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 },
   }).outputText;
   const rewritten = compiled
-    .replace(/from\s*"\.\/time"/g, 'from "../../src/lib/time.mjs"')
-    .replace(/from\s*"\.\/projects"/g, 'from "../../src/lib/projects.mjs"')
-    .replace(/from\s*"\.\/threads-ext"/g, 'from "../../src/lib/threads-ext.mjs"')
-    .replace(/from\s*"\.\/default-agent"/g, 'from "../../src/lib/default-agent.mjs"');
+    .replace(/from\s*"\.\/time"/g, `from "${stubUrl("time.mjs")}"`)
+    .replace(/from\s*"\.\/projects"/g, `from "${stubUrl("projects.mjs")}"`)
+    .replace(/from\s*"\.\/threads-ext"/g, `from "${stubUrl("threads-ext.mjs")}"`)
+    .replace(/from\s*"\.\/default-agent"/g, `from "${stubUrl("default-agent.mjs")}"`);
   const file = join(dir, "chat-shell.mjs");
   writeFileSync(file, rewritten, "utf8");
   cached = await import(pathToFileURL(file).href);

@@ -80,17 +80,20 @@ impl PhoenixTool for MessagesRoomTool {
     fn spec(&self) -> ToolSpec {
         let mut spec = ToolSpec::new(
             "messages_room_manage",
-            "List group chat rooms, read recent room messages, or post a message to a room.",
+            "Create, list, or delete group chat rooms; read, post, edit, or delete room messages; and send or list direct messages between agents.",
             json!({
                 "type": "object",
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list_rooms", "list_messages", "post_message"]
+                        "enum": ["list_rooms", "create_room", "delete_room", "list_messages", "post_message", "edit_message", "delete_message", "send_dm", "list_dm"]
                     },
                     "room": { "type": "string", "default": "general" },
                     "sender": { "type": "string", "default": "phoenix-agent" },
+                    "recipient": { "type": "string" },
                     "content": { "type": "string" },
+                    "message_id": { "type": "string" },
+                    "members": { "type": "array", "items": { "type": "string" } },
                     "limit": { "type": "integer", "default": 20 }
                 },
                 "required": ["action"]
@@ -112,6 +115,25 @@ impl PhoenixTool for MessagesRoomTool {
                 Ok(rooms) => ToolOutput::ok(format!("Found {} group chat rooms", rooms.len()))
                     .with_structured(json!({ "rooms": rooms })),
                 Err(err) => ToolOutput::error(format!("Failed to list rooms: {err}")),
+            },
+            "create_room" => {
+                let members: Vec<String> = match arguments.get("members") {
+                    Some(Value::Array(items)) => items
+                        .iter()
+                        .filter_map(|item| item.as_str().map(str::to_string))
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                match self.service.create_room(room, members).await {
+                    Ok(room_obj) => ToolOutput::ok(format!("Created room #{room}"))
+                        .with_structured(serde_json::to_value(room_obj).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to create room: {err}")),
+                }
+            }
+            "delete_room" => match self.service.delete_room(room).await {
+                Ok(true) => ToolOutput::ok(format!("Deleted room #{room}")),
+                Ok(false) => ToolOutput::error(format!("Room #{room} not found")),
+                Err(err) => ToolOutput::error(format!("Failed to delete room: {err}")),
             },
             "list_messages" => match self.service.list_messages(room, limit).await {
                 Ok(msgs) => ToolOutput::ok(format!("Found {} messages in #{room}", msgs.len()))
@@ -143,6 +165,64 @@ impl PhoenixTool for MessagesRoomTool {
                     Ok(msg) => ToolOutput::ok(format!("Posted message {} to #{room}", msg.id))
                         .with_structured(serde_json::to_value(msg).unwrap_or_default()),
                     Err(err) => ToolOutput::error(format!("Failed to post message: {err}")),
+                }
+            }
+            "edit_message" => {
+                let Some(message_id) = arguments["message_id"].as_str() else {
+                    return ToolOutput::error("message_id is required for edit_message action");
+                };
+                let Some(content) = arguments["content"].as_str() else {
+                    return ToolOutput::error("content is required for edit_message action");
+                };
+                match self.service.edit_message(room, message_id, content).await {
+                    Ok(msg) => ToolOutput::ok(format!("Edited message {} in #{room}", msg.id))
+                        .with_structured(serde_json::to_value(msg).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to edit message: {err}")),
+                }
+            }
+            "delete_message" => {
+                let Some(message_id) = arguments["message_id"].as_str() else {
+                    return ToolOutput::error("message_id is required for delete_message action");
+                };
+                match self.service.delete_message(room, message_id).await {
+                    Ok(true) => {
+                        ToolOutput::ok(format!("Deleted message {message_id} from #{room}"))
+                    }
+                    Ok(false) => {
+                        ToolOutput::error(format!("Message {message_id} not found in #{room}"))
+                    }
+                    Err(err) => ToolOutput::error(format!("Failed to delete message: {err}")),
+                }
+            }
+            "send_dm" => {
+                let Some(recipient) = arguments["recipient"].as_str() else {
+                    return ToolOutput::error("recipient is required for send_dm action");
+                };
+                let Some(content) = arguments["content"].as_str() else {
+                    return ToolOutput::error("content is required for send_dm action");
+                };
+                let sender = arguments["sender"]
+                    .as_str()
+                    .unwrap_or("phoenix-agent")
+                    .to_string();
+                match self.service.post_dm(&sender, recipient, content).await {
+                    Ok(msg) => ToolOutput::ok(format!("Sent DM to {recipient}"))
+                        .with_structured(serde_json::to_value(msg).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to send DM: {err}")),
+                }
+            }
+            "list_dm" => {
+                let participant = arguments["recipient"]
+                    .as_str()
+                    .or_else(|| arguments["sender"].as_str())
+                    .unwrap_or("phoenix-agent");
+                match self.service.list_dm_threads(participant).await {
+                    Ok(threads) => ToolOutput::ok(format!(
+                        "Found {} DM threads for {participant}",
+                        threads.len()
+                    ))
+                    .with_structured(json!({ "participant": participant, "threads": threads })),
+                    Err(err) => ToolOutput::error(format!("Failed to list DM threads: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported messages action: {other}")),

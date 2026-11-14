@@ -1,4 +1,4 @@
-//! Phoenix Kanban Plugin (`phoenix.kanban`).
+//! Phoenix Kanban Plugin (`phoenix.kanban.core`).
 //!
 //! Provides task board management, card lifecycle, and progress tracking
 //! as an independent, enterprise-grade plugin crate.
@@ -29,7 +29,7 @@ pub struct KanbanPlugin {
 }
 
 impl KanbanPlugin {
-    pub const ID: &'static str = "phoenix.kanban";
+    pub const ID: &'static str = "phoenix.kanban.core";
     pub const SERVICE: &'static str = "phoenix.kanban.service";
 
     pub fn new() -> Self {
@@ -39,6 +39,7 @@ impl KanbanPlugin {
             "kanban.board".into(),
             "kanban.card.create".into(),
             "kanban.card.move".into(),
+            "kanban.card.update".into(),
             "kanban.card.list".into(),
             "kanban.card.delete".into(),
             "kanban.events".into(),
@@ -87,7 +88,7 @@ impl PhoenixTool for KanbanServiceTool {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "create", "move", "metrics"]
+                        "enum": ["list", "create", "move", "update", "delete", "metrics"]
                     },
                     "board_id": { "type": "string", "default": "default" },
                     "card_id": { "type": "string" },
@@ -185,6 +186,48 @@ impl PhoenixTool for KanbanServiceTool {
                             .with_structured(serde_json::to_value(card).unwrap_or_default())
                     }
                     Err(err) => ToolOutput::error(format!("Failed to move card: {err}")),
+                }
+            }
+            "update" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for update action");
+                };
+                let mut patch = CardPatch::default();
+                if let Some(title) = arguments["title"].as_str() {
+                    patch.title = Some(title.to_string());
+                }
+                if let Some(description) = arguments["description"].as_str() {
+                    patch.description = Some(description.to_string());
+                }
+                if let Some(status) = arguments["status"].as_str() {
+                    patch.status = Some(CardStatus::parse(status));
+                }
+                if let Some(priority) = arguments["priority"].as_str() {
+                    patch.priority = Some(CardPriority::parse(priority));
+                }
+                if let Some(assignee) = arguments["assignee"].as_str() {
+                    patch.assignee = Some(Some(assignee.to_string()));
+                }
+                if let Some(note) = arguments["note"].as_str() {
+                    patch.evidence = Some(note.to_string());
+                }
+                match self
+                    .service
+                    .update_card(board_id, card_id, patch, "agent")
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!("Updated Kanban card '{}'", card.id))
+                        .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Err(err) => ToolOutput::error(format!("Failed to update card: {err}")),
+                }
+            }
+            "delete" => {
+                let Some(card_id) = arguments["card_id"].as_str() else {
+                    return ToolOutput::error("card_id is required for delete action");
+                };
+                match self.service.delete_card(card_id, "agent").await {
+                    Ok(()) => ToolOutput::ok(format!("Deleted Kanban card '{card_id}'")),
+                    Err(err) => ToolOutput::error(format!("Failed to delete card: {err}")),
                 }
             }
             other => ToolOutput::error(format!("Unsupported kanban action: {other}")),

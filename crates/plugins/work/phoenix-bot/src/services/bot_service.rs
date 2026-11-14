@@ -132,6 +132,10 @@ impl BotService {
         self.repo.archive_bot(id, reason, actor).await
     }
 
+    pub async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool, String> {
+        self.repo.delete_bot(id, actor).await
+    }
+
     pub async fn transition_bot(
         &self,
         id: &str,

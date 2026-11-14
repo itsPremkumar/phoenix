@@ -18,7 +18,12 @@ import ts from "typescript";
 function compile(name, deps) {
   let source = readFileSync(new URL(`../../src/lib/${name}.ts`, import.meta.url), "utf8");
   for (const [spec, url] of Object.entries(deps)) {
-    source = source.replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
+    // The lib imports its siblings both ways over its history: `./spec` and
+    // the long `../../src/lib/spec` form. A data: URL module cannot resolve a
+    // relative specifier at all, so every relative spelling must be rewritten.
+    source = source
+      .replaceAll(`from "./${spec}"`, `from "${url}"`)
+      .replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
   }
   const { outputText } = ts.transpileModule(source, {
     compilerOptions: { target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext },

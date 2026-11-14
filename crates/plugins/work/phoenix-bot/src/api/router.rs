@@ -22,7 +22,10 @@ pub fn create_bot_router(service: Arc<BotService>) -> Router {
         .route("/kill-switch", get(get_kill_switch).post(set_kill_switch))
         .route(
             "/{id}",
-            get(get_bot).patch(patch_bot).post(transition_bot),
+            get(get_bot)
+                .patch(patch_bot)
+                .post(transition_bot)
+                .delete(delete_bot),
         )
         .route("/{id}/pause", post(pause_bot))
         .route("/{id}/resume", post(resume_bot))

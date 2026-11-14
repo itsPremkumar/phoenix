@@ -6,7 +6,9 @@ import ts from "typescript";
 const urls = new Map();
 function moduleUrl(relative) {
   if (urls.has(relative)) return urls.get(relative);
-  const file = new URL(relative, import.meta.url);
+  // Paths are `src/lib`-rooted ("phoenix/client.ts", "api-client.ts"), so
+  // resolve them against the app's real module root rather than the test dir.
+  const file = new URL(`../../src/lib/${relative}`, import.meta.url);
   let source = readFileSync(file, "utf8");
   source = source.replace(/from "(\.[^\"]+)"/g, (_, dependency) => {
     const resolved = new URL(`${dependency}.ts`, file);

@@ -75,7 +75,9 @@ function compile(relative, { jsx = false, specifiers = {} } = {}) {
 
 const emit = (name, code) => {
   writeFileSync(join(OUT_DIR, `${name}.mjs`), code, "utf8");
-  return `../../src/lib/${name}.mjs`;
+  // Absolute file URL: a relative `../../src/lib/...` only resolves when the OS
+  // temp dir happens to sit two levels below `frontend/`.
+  return pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href;
 };
 const loadFile = (name) => import(pathToFileURL(join(OUT_DIR, `${name}.mjs`)).href);
 
@@ -172,7 +174,7 @@ const timelineRef = emit(
  * NOT a copy of anything: each returns a plain function component that renders
  * a fixed marker element, and no assertion in this file depends on it.
  */
-emit(
+const runsSectionStubsRef = emit(
   "RunsSectionStubs",
   `
 const marker = (name) => function Stub() {
@@ -991,9 +993,9 @@ const runsSectionRef = emit(
       "@/lib/runs-inspector": inspectorRef,
       "@/components/ui": uiRef,
       // The three run-scoped surfaces, stubbed to a marker.
-      "./RunInspectorSection": "../../src/lib/RunsSectionStubs.mjs",
-      "./RunUsagePanel": "../../src/lib/RunsSectionStubs.mjs",
-      "./RunReplayControls": "../../src/lib/RunsSectionStubs.mjs",
+      "./RunInspectorSection": runsSectionStubsRef,
+      "./RunUsagePanel": runsSectionStubsRef,
+      "./RunReplayControls": runsSectionStubsRef,
     },
   })
 );

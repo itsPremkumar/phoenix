@@ -193,6 +193,23 @@ export function createWorkspaceApi(options: ApiOptions = {}) {
     }): Promise<{ company: WorkspaceCompany }> =>
       call(`${PLUGIN}/companies`, { method: "POST", body: JSON.stringify(input) }, options),
 
+    updateCompany: async (
+      company: string,
+      input: { name?: string; description?: string; autonomy_tier?: string },
+    ): Promise<{ company: WorkspaceCompany }> =>
+      call(
+        `${PLUGIN}/companies/${encode(company)}`,
+        { method: "PUT", body: JSON.stringify(input) },
+        options,
+      ),
+
+    deleteCompany: async (company: string): Promise<{ deleted: boolean; company: string }> =>
+      call(
+        `${PLUGIN}/companies/${encode(company)}`,
+        { method: "DELETE" },
+        options,
+      ),
+
     workspace: async (company: string): Promise<WorkspaceView> =>
       call(`${PLUGIN}/companies/${encode(company)}/workspace`, {}, options),
 

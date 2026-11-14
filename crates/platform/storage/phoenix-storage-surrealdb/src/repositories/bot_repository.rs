@@ -878,6 +878,48 @@ impl BotRepository for SurrealBotRepository {
             })
     }
 
+    async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool> {
+        Self::validate_text(Some(actor), "actor", 128)?;
+        if actor.trim().is_empty() {
+            return Err(PhoenixError::Invalid("actor must be non-empty".into()));
+        }
+        let current = self
+            .get_record(id)
+            .await?
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot",
+                id: id.to_string(),
+            })?;
+        // The record's own event_seq counts the delete as its last breath, so
+        // the audit trail keeps a monotonic seq for the entity even though the
+        // profile row is gone. The row's existence was just confirmed by
+        // `get_record` under this owner, so a committed transaction removed
+        // exactly that row.
+        self.core
+            .engine()
+            .execute_with(
+                "BEGIN TRANSACTION; \
+                 LET $bumped = UPDATE $id SET event_seq = (event_seq ?? 0) + 1 RETURN AFTER; \
+                 CREATE type::record('workforce_event', $event_id) CONTENT { record_id: $event_id, owner_id: $owner, entity_kind: 'bot', entity_id: $bot_id, seq: $bumped[0].event_seq, kind: 'bot.deleted', from_state: $from_state, to_state: NONE, actor: $actor, message: 'bot deleted', payload: '{}', created_at: time::now() }; \
+                 DELETE FROM bot_model_config WHERE owner_id = $owner AND bot_name = $name; \
+                 DELETE FROM bot_routine WHERE owner_id = $owner AND bot_name = $name; \
+                 DELETE FROM bot WHERE id = $id AND owner_id = $owner; \
+                 COMMIT TRANSACTION;",
+                vec![
+                    ("id", value(Self::id(id))),
+                    ("owner", value(self.owner_id.clone())),
+                    ("event_id", value(uuid::Uuid::new_v4().to_string())),
+                    ("bot_id", value(id.to_string())),
+                    ("from_state", value(current.state.clone())),
+                    ("actor", value(actor.to_string())),
+                    ("name", value(current.name.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+        Ok(true)
+    }
+
     async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,

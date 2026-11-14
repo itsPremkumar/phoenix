@@ -51,6 +51,11 @@ pub trait BotRepository: Send + Sync {
     async fn resume_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn wake_bot(&self, id: &str, actor: &str) -> Result<BotRow>;
     async fn archive_bot(&self, id: &str, reason: &str, actor: &str) -> Result<BotRow>;
+    /// Remove a bot row outright, with its model config and routines.
+    ///
+    /// Archive keeps the profile for history; delete is the operator's "this
+    /// bot should never come back". Returns whether a row was removed.
+    async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool>;
     async fn list_bot_profile_revisions(
         &self,
         bot_id: &str,

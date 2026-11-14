@@ -214,6 +214,14 @@ pub(crate) async fn archive_bot(
     }
 }
 
+pub(crate) async fn delete_bot(State(state): State<ApiState>, Path(id): Path<String>) -> Response {
+    match state.service.delete_bot(&id, "operator").await {
+        Ok(true) => Json(json!({ "deleted": true, "id": id })).into_response(),
+        Ok(false) => not_found_or_error(StatusCode::NOT_FOUND, "there is no such bot"),
+        Err(err) => not_found_or_error(StatusCode::BAD_REQUEST, &err),
+    }
+}
+
 pub(crate) async fn heartbeat_bot(
     State(state): State<ApiState>,
     Path(id): Path<String>,

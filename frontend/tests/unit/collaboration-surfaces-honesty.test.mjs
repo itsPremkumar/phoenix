@@ -80,7 +80,12 @@ const agentsStubUrl = toUrl(`
 const compileTs = (name, deps = {}) => {
   let src = read(`../../src/lib/${name}.ts`);
   for (const [spec, url] of Object.entries(deps))
-    src = src.replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
+    // The lib imports its siblings both ways over its history (`./spec` and
+    // the long `../../src/lib/spec` form), and a data: URL module cannot
+    // resolve a relative specifier at all, so rewrite every spelling.
+    src = src
+      .replaceAll(`from "./${spec}"`, `from "${url}"`)
+      .replaceAll(`from "../../src/lib/${spec}"`, `from "${url}"`);
   src = src.replaceAll('import("./company")', `import("${companyStubUrl}")`);
   return transpile(src);
 };

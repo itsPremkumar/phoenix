@@ -474,6 +474,13 @@ impl BotProfileRepository for SurrealBotStore {
         Ok(Self::to_domain_bot(row))
     }
 
+    async fn delete_bot(&self, id: &str, actor: &str) -> Result<bool, String> {
+        self.core_repo
+            .delete_bot(id, actor)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
     async fn transition_bot(
         &self,
         id: &str,

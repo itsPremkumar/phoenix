@@ -6,7 +6,8 @@ import test from "node:test";
 import ts from "typescript";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const componentDir = join(here, "../components/agent-ui");
+// Scan the SHIPPED agent-UI components, not a tests-local mirror.
+const componentDir = join(here, "../../src/components/agent-ui");
 
 function tagName(node) {
   if (!ts.isJsxOpeningElement(node) && !ts.isJsxSelfClosingElement(node)) return null;

@@ -341,6 +341,24 @@ pub struct ProvisionRequest {
     pub autonomy_tier: Option<String>,
 }
 
+/// A request to edit a company's charter facts.
+///
+/// Only the fields the caller supplied change; the slug, archetype, and org
+/// structure stay as they are, because renaming a company is not the same as
+/// re-founding it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CompanyPatch {
+    /// New display name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// New description/tagline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    /// New autonomy tier recorded on the charter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub autonomy_tier: Option<String>,
+}
+
 /// A request to create a project.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewProject {
@@ -1244,6 +1262,99 @@ impl CompanyWorkspace {
         self.save_now(&company_id).await?;
         self.register_in_index(&company_id).await?;
         Ok(company)
+    }
+
+    /// Edit a company's charter facts in place.
+    ///
+    /// The repository row, the live state, and the durable snapshot all learn
+    /// about the edit, so a restart cannot resurrect the old name.
+    pub async fn update_company(
+        &self,
+        id_or_slug: &str,
+        patch: CompanyPatch,
+    ) -> Result<CompanySpec, WorkspaceError> {
+        let mut company = self.resolve(id_or_slug).await?;
+        let company_id = company.company_id.clone();
+        if let Some(name) = patch.name.as_deref() {
+            let name = name.trim();
+            if name.is_empty() || name.chars().count() > 80 {
+                return Err(WorkspaceError::Invalid(
+                    "company name must be 1..=80 characters".into(),
+                ));
+            }
+            company.name = name.to_string();
+        }
+        if let Some(description) = patch.description {
+            company.description = description;
+        }
+        if let Some(tier) = patch.autonomy_tier {
+            company.charter.autonomy_tier = tier;
+        }
+        company.updated_at = Utc::now();
+        self.repository
+            .save_company(&company)
+            .await
+            .map_err(storage)?;
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state
+                .companies
+                .insert(company_id.clone(), company.clone());
+            state
+                .audit
+                .entry(company_id.clone())
+                .or_default()
+                .push(AuditEntry {
+                    at: Utc::now(),
+                    actor: SYSTEM.to_string(),
+                    action: "company.updated".to_string(),
+                    subject: company_id.clone(),
+                    detail: None,
+                });
+        }
+        self.save_now(&company_id).await?;
+        Ok(company)
+    }
+
+    /// Delete a company outright.
+    ///
+    /// The repository row, the live state, and the durable snapshot all go, so
+    /// a deleted company cannot come back on the next restart. Projects and
+    /// cards that were pushed to the canonical stores stay there: they are
+    /// facts of their own tables, not of this snapshot.
+    pub async fn delete_company(&self, id_or_slug: &str) -> Result<(), WorkspaceError> {
+        let company = self.resolve(id_or_slug).await?;
+        let company_id = company.company_id.clone();
+        let deleted = self
+            .repository
+            .delete_company(&company_id)
+            .await
+            .map_err(storage)?;
+        if !deleted {
+            // The slug may answer where the id did not.
+            self.repository
+                .delete_company(id_or_slug)
+                .await
+                .map_err(storage)?;
+        }
+        {
+            let mut state = self.state.lock().unwrap_or_else(|error| error.into_inner());
+            state.companies.remove(&company_id);
+            state.boards.remove(&company_id);
+            state.bots.remove(&company_id);
+            state.projects.remove(&company_id);
+            state.rooms.remove(&company_id);
+            state.sessions.retain(|_id, session| {
+                session.company_id.as_str() != company_id.as_str()
+            });
+            state.wip.remove(&company_id);
+            state.policies.remove(&company_id);
+            state.members.remove(&company_id);
+            state.automation.remove(&company_id);
+            state.audit.remove(&company_id);
+        }
+        self.forget_company(&company_id).await?;
+        Ok(())
     }
 
     /// Everything one company surface needs.
@@ -2436,7 +2547,7 @@ impl WorkspaceTool {
                     "action": {
                         "type": "string",
                         "enum": [
-                            "list_companies", "get_workspace", "create_company", "seed_demo",
+                            "list_companies", "get_workspace", "create_company", "update_company", "delete_company", "seed_demo",
                             "list_bots", "list_projects", "create_project",
                             "get_board", "create_card", "move_card", "board_metrics",
                             "list_rooms", "read_room", "post_message",
@@ -2452,6 +2563,8 @@ impl WorkspaceTool {
                     "name": {"type": "string"},
                     "title": {"type": "string"},
                     "summary": {"type": "string"},
+                    "description": {"type": "string"},
+                    "autonomy_tier": {"type": "string"},
                     "blueprint": {"type": "string"},
                     "status": {"type": "string"},
                     "priority": {"type": "string"},
@@ -2527,6 +2640,38 @@ impl WorkspaceTool {
                 };
                 match self.workspace.provision(request).await {
                     Ok(company) => Ok(json!({"company": company})),
+                    Err(error) => Err(error),
+                }
+            }
+            "update_company" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                let patch = CompanyPatch {
+                    name: arguments
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    description: arguments
+                        .get("description")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                    autonomy_tier: arguments
+                        .get("autonomy_tier")
+                        .and_then(Value::as_str)
+                        .map(str::to_string),
+                };
+                match self.workspace.update_company(company, patch).await {
+                    Ok(updated) => Ok(json!({"company": updated})),
+                    Err(error) => Err(error),
+                }
+            }
+            "delete_company" => {
+                let Some(company) = company else {
+                    return ToolOutput::error("company is required");
+                };
+                match self.workspace.delete_company(company).await {
+                    Ok(()) => Ok(json!({"deleted": true, "company": company})),
                     Err(error) => Err(error),
                 }
             }

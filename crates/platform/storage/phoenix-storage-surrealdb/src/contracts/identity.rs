@@ -112,5 +112,7 @@ pub trait IdentityRepository: Send + Sync {
     async fn revoke_personal_access_token(&self, id: TokenId, user_id: UserId) -> Result<bool>;
     async fn kv_get(&self, key: &str) -> Result<Option<String>>;
     async fn kv_set(&self, key: &str, value: &str) -> Result<()>;
+    /// Remove one key/value row. Returns whether a row was deleted.
+    async fn kv_del(&self, key: &str) -> Result<bool>;
     async fn claim_legacy_rows(&self, owner: UserId) -> Result<Vec<(crate::OwnedResource, usize)>>;
 }
