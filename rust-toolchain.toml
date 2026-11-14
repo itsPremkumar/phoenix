@@ -1,4 +1,9 @@
 [toolchain]
-channel = "stable"
-components = ["rustfmt", "clippy"]
+# TEMPORARILY gnu: the msvc switch (docs/WINDOWS_FAST_BUILD_PLAN.md) is pending
+# the VCTools workload install, which needs an interactive elevated run of
+# .tmp/vs_BuildTools.exe with `--add Microsoft.VisualStudio.Workload.VCTools
+# --includeRecommended --passive --norestart` from a local PowerShell.
+# Once VC/Tools/MSVC is populated under the BuildTools install, flip this
+# back to `stable-x86_64-pc-windows-msvc` for fast rust-lld links.
+channel = "stable-x86_64-pc-windows-gnu"
 profile = "minimal"

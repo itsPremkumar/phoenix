@@ -260,16 +260,16 @@ function serverToCard(t: ServerTask): Card {
     progress: null,
     createdAt,
     updatedAt,
-    history: t.history.length
+    history: Array.isArray(t.history) && t.history.length
       ? t.history.map((entry) => ({
           at: entry.at != null ? new Date(entry.at * 1000).toISOString() : updatedAt,
           text: entry.text,
         }))
       : [{ at: updatedAt, text: "Mirrored from the server board." }],
-    estimateHours: t.estimateHours,
-    timeSpentSeconds: t.timeSpentSeconds,
-    openSessionFor: t.openSessionFor,
-    dependencies: t.dependencies,
+    estimateHours: t.estimateHours ?? null,
+    timeSpentSeconds: t.timeSpentSeconds ?? 0,
+    openSessionFor: t.openSessionFor ?? null,
+    dependencies: Array.isArray(t.dependencies) ? t.dependencies : [],
     serverId: t.id,
     serverCompanyId: t.companyId ?? null,
   };
@@ -322,10 +322,12 @@ export function mergeServerCards(local: Card[], server: ServerTask[]): Card[] {
         serverCompanyId: t.companyId ?? existing.serverCompanyId ?? null,
         // The server owns a card's logged time, timer, estimate, and
         // dependencies the same way it owns the stage.
-        timeSpentSeconds: t.timeSpentSeconds,
-        openSessionFor: t.openSessionFor,
+        timeSpentSeconds: t.timeSpentSeconds ?? existing.timeSpentSeconds,
+        openSessionFor: t.openSessionFor ?? existing.openSessionFor,
         estimateHours: t.estimateHours ?? existing.estimateHours,
-        dependencies: t.dependencies.length ? t.dependencies : existing.dependencies,
+        dependencies: Array.isArray(t.dependencies) && t.dependencies.length
+          ? t.dependencies
+          : existing.dependencies,
         // The server's own clock, when it sent one. Never `new Date()`.
         updatedAt:
           t.updatedAt != null ? new Date(t.updatedAt * 1000).toISOString() : existing.updatedAt,

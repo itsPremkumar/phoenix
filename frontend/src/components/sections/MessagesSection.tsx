@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { RadioTower } from "lucide-react";
 import {
   listRooms,
   getRoom,
@@ -14,6 +15,20 @@ import {
   ensureRosterAgent,
   unreadCount,
   markSeen,
+  subscribeRoomEvents,
+  setRoomTyping,
+  listRoomPolls,
+  createRoomPoll,
+  voteRoomPoll,
+  closeRoomPoll,
+  setRoomMode,
+  listRoomTemplates,
+  createRoomFromTemplate,
+  markRoomMessageRead,
+  addRoomMember,
+  removeRoomMember,
+  type RoomPoll,
+  type RoomTemplateInfo,
   senderColor,
   kindTone,
   MESSAGE_KINDS,
@@ -42,6 +57,7 @@ import {
   type RoomRoster,
   type TreeNode,
 } from "@/lib/comm";
+import { updateGroupProfile } from "@/lib/groups-profile";
 import {
   breadcrumbText,
   membershipHeadline,
@@ -438,8 +454,27 @@ export function MessagesSection(props: {
   /** Dismissal state for the @ palette. */
   const [mentionDismissed, setMentionDismissed] = useState<boolean>(false);
   /* ── Message features ── */
+  /** Who is typing in the open room right now (live SSE + TTL). */
+  const [typingWho, setTypingWho] = useState<string | null>(null);
+  /** Transcript search inside the open room. */
+  const [roomSearch, setRoomSearch] = useState("");
+  /** The open room's durable polls. */
+  const [polls, setPolls] = useState<RoomPoll[]>([]);
+  const [pollsOpen, setPollsOpen] = useState(false);
+  const [pollQuestion, setPollQuestion] = useState("");
+  const [pollOptions, setPollOptions] = useState("");
+  const [pollBusy, setPollBusy] = useState(false);
+  /** Live-stream state for the open room. */
+  const [roomLive, setRoomLive] = useState(false);
+  /** The template the new-group dialog will provision from. */
+  const [createTemplate, setCreateTemplate] = useState("none");
+  const [templates, setTemplates] = useState<RoomTemplateInfo[]>([]);
   /** The message being replied to; renders as a quote strip above the composer. */
   const [replyTo, setReplyTo] = useState<ChatMsg | null>(null);
+  /** Typing indicator's auto-clear timer. */
+  const typingTimer = useRef<number | null>(null);
+  /** The composer's in-flight typing ping timer (1.2s cadence while typing). */
+  const typingPing = useRef<number | null>(null);
   /** The message open in the inline editor; only one at a time. */
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(
     null,
@@ -726,6 +761,116 @@ export function MessagesSection(props: {
     props.onOpenRoomRequestHandled?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.openRoomRequest]);
+
+  /**
+   * Live room delivery: messages, edits, reactions, membership, typing and
+   * poll changes stream in over SSE. Durable history stays in the tables —
+   * this only makes an open room reflect them the moment they happen, with
+   * the 10s poll below as the safety net. A `resync` frame re-reads the room.
+   */
+  useEffect(() => {
+    const current = sel;
+    if (!current || current.kind !== "group") {
+      setRoomLive(false);
+      return;
+    }
+    const name = current.name;
+    let lastLoad = 0;
+    const reloadRoom = () => {
+      const now = Date.now();
+      if (now - lastLoad < 1500) return;
+      lastLoad = now;
+      void openRoom(name);
+    };
+    const close = subscribeRoomEvents(name, (event) => {
+      const kind = String(event.type ?? "");
+      if (kind === "resync") {
+        reloadRoom();
+        return;
+      }
+      if (kind === "typing") {
+        const actor = String(event.actor ?? "");
+        if (actor && actor !== OPERATOR) {
+          setTypingWho(actor);
+          if (typingTimer.current) window.clearTimeout(typingTimer.current);
+          typingTimer.current = window.setTimeout(() => setTypingWho(null), 3000);
+        }
+        return;
+      }
+      if (kind === "poll" || kind === "poll_vote" || kind === "poll_closed") {
+        void listRoomPolls(name)
+          .then((rows) => setPolls(rows))
+          .catch(() => undefined);
+        return;
+      }
+      reloadRoom();
+    });
+    setRoomLive(true);
+    void listRoomPolls(name)
+      .then((rows) => setPolls(rows))
+      .catch(() => setPolls([]));
+    return () => {
+      close();
+      setRoomLive(false);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel]);
+
+  // Templates for the new-group dialog: fetched once, quietly.
+  useEffect(() => {
+    void listRoomTemplates()
+      .then((rows) => setTemplates(rows))
+      .catch(() => setTemplates([]));
+  }, []);
+
+  // Durable read receipts: while the room is open and its transcript is
+  // loaded, the newest message is marked read by the operator, so unread
+  // state survives across browsers and the agents can query it.
+  const lastMsgId =
+    sel && sel.kind === "group" ? (roomMsgs[sel.name] ?? []).at(-1)?.id : undefined;
+  useEffect(() => {
+    if (!sel || sel.kind !== "group" || !lastMsgId) return;
+    void markRoomMessageRead(sel.name, lastMsgId).catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sel, lastMsgId]);
+
+  /**
+   * Answer a structured message card (task_request / handoff / review).
+   *
+   * The verdict is itself a structured message other agents consume: the same
+   * thread, a verdict kind, and the card's id in `reply_to`, so a room's
+   * decision history is a queryable message log rather than prose.
+   */
+  const answerCard = async (card: ChatMsg, verdict: "accept" | "decline" | "approve" | "reject") => {
+    if (!sel || sel.kind !== "group") return;
+    const verdictKind =
+      card.kind === "review"
+        ? verdict === "approve"
+          ? "review_approved"
+          : "review_rejected"
+        : verdict === "accept"
+          ? "task_accepted"
+          : "task_declined";
+    const note =
+      verdict === "accept" || verdict === "approve" ? "Approved by the operator." : "Declined by the operator.";
+    try {
+      await postToRoom(sel.name, OPERATOR, note, verdictKind, card.id);
+      void openRoom(sel.name);
+    } catch (e) {
+      setError(errMsg(e));
+    }
+  };
+
+  /** Ping typing while the operator composes in a group room (1.2s cadence). */
+  const pingTyping = (text: string) => {
+    if (!sel || sel.kind !== "group") return;
+    setDraft(text);
+    if (!text.trim()) return;
+    if (typingPing.current) window.clearTimeout(typingPing.current);
+    typingPing.current = window.setTimeout(() => {
+      void setRoomTyping(sel.name, OPERATOR, true).catch(() => undefined);
+    }, 1200);
+  };
 
   /**
    * Re-read one room's live activity. Deliberately a **third** state alongside
@@ -1036,11 +1181,21 @@ export function MessagesSection(props: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [allConvs, query, roomMsgs, dms]);
 
-  const activeMsgs: ChatMsg[] = sel
+  const roomMsgList: ChatMsg[] = sel
     ? sel.kind === "group"
       ? roomMsgs[sel.name] || []
       : dms.find((d) => d.peer === sel.peer)?.messages || []
     : [];
+
+  /** Transcript search: the open conversation narrowed by the search box. */
+  const activeMsgs: ChatMsg[] = useMemo(() => {
+    const q = roomSearch.trim().toLowerCase();
+    if (!q) return roomMsgList;
+    return roomMsgList.filter((m) => {
+      return `${m.content ?? ""} ${m.sender ?? ""}`.toLowerCase().includes(q);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roomMsgList, roomSearch]);
 
   // Declared here rather than beside its refs because it reads `activeMsgs`,
   // which is the only place the open room's and the open thread's message
@@ -1677,6 +1832,20 @@ export function MessagesSection(props: {
       {showNewGroup && (
         <div className="px-3 py-2">
           <div className="rounded-xl border border-border/60 p-2.5 space-y-2 bg-card">
+            <Field label="Start from a template" hint="Ops rooms are broadcast: the operator posts, the agents act.">
+              <select
+                value={createTemplate}
+                onChange={(e) => setCreateTemplate(e.target.value)}
+                className={inputCls}
+              >
+                <option value="none">Plain group</option>
+                {templates.map((template) => (
+                  <option key={template.key} value={template.key}>
+                    {template.name}
+                  </option>
+                ))}
+              </select>
+            </Field>
             <Field label="Group name">
               <input
                 value={newGroup.name}
@@ -1700,19 +1869,28 @@ export function MessagesSection(props: {
             <Btn
               onClick={() => {
                 if (!newGroup.name.trim()) return;
-                createRoom(
-                  newGroup.name.trim(),
-                  newGroup.members
-                    .split(",")
-                    .map((m) => m.trim())
-                    .filter(Boolean),
-                )
-                  .then(() => {
-                    setNewGroup({ name: "", members: "" });
-                    setShowNewGroup(false);
-                    load();
+                const members = newGroup.members
+                  .split(",")
+                  .map((m) => m.trim())
+                  .filter(Boolean);
+                const done = () => {
+                  setNewGroup({ name: "", members: "" });
+                  setShowNewGroup(false);
+                  load();
+                };
+                if (createTemplate !== "none") {
+                  createRoomFromTemplate({
+                    template: createTemplate,
+                    name: newGroup.name.trim(),
+                    ...(members.length ? { members } : {}),
                   })
-                  .catch((e) => setError(errMsg(e)));
+                    .then(done)
+                    .catch((e) => setError(errMsg(e)));
+                } else {
+                  createRoom(newGroup.name.trim(), members)
+                    .then(done)
+                    .catch((e) => setError(errMsg(e)));
+                }
               }}
               disabled={!newGroup.name.trim()}
             >
@@ -2562,6 +2740,78 @@ export function MessagesSection(props: {
                                             </p>
                                           )}
 
+                                          {/* Structured message cards: requests,
+                                              handoffs, and reviews render as
+                                              actionable cards, not prose — the
+                                              verdict is a structured reply other
+                                              agents consume programmatically. */}
+                                          {(m.kind === "task_request" ||
+                                            m.kind === "handoff" ||
+                                            m.kind === "review") && (
+                                            <div
+                                              className={`mb-1.5 rounded-xl border p-2 space-y-1.5 ${
+                                                mine
+                                                  ? "border-white/30 bg-white/10"
+                                                  : "border-primary/40 bg-primary/5"
+                                              }`}
+                                            >
+                                              <p
+                                                className={`text-[10px] font-bold uppercase tracking-wide ${
+                                                  mine ? "text-white/80" : "text-primary"
+                                                }`}
+                                              >
+                                                {m.kind === "task_request"
+                                                  ? "🧾 Task request"
+                                                  : m.kind === "handoff"
+                                                    ? "🤝 Handoff"
+                                                    : "🔍 Review"}
+                                              </p>
+                                              <div className="flex items-center gap-1.5 flex-wrap">
+                                                {m.kind === "review" ? (
+                                                  <>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() =>
+                                                                        void answerCard(m, "approve")
+                                                      }
+                                                      className="rounded-md border border-emerald-500/50 px-2 py-0.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Approve
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "reject")}
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[10px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Reject
+                                                    </button>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "accept")}
+                                                      className="rounded-md border border-emerald-500/50 px-2 py-0.5 text-[10px] text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Accept
+                                                    </button>
+                                                    <button
+                                                      type="button"
+                                                      onClick={() => void answerCard(m, "decline")}
+                                                      className="rounded-md border border-destructive/50 px-2 py-0.5 text-[10px] text-destructive hover:bg-destructive/10 cursor-pointer"
+                                                      onKeyDown={(event) => event.stopPropagation()}
+                                                    >
+                                                      Decline
+                                                    </button>
+                                                  </>
+                                                )}
+                                              </div>
+                                            </div>
+                                          )}
+
                                           {/* A reply quotes its target. A target that is
                                             gone says so instead of rendering an empty
                                             quote box. */}
@@ -3023,6 +3273,201 @@ export function MessagesSection(props: {
                     </div>
                   )}
 
+                  {sel?.kind === "group" && (
+                    <div className="flex items-center gap-2 flex-wrap text-[11px] mb-1">
+                      <span
+                        className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 border ${roomLive ? "border-emerald-500/40 text-emerald-600" : "border-border/60 text-muted-foreground"}`}
+                        title={roomLive ? "Live stream connected — the room updates instantly" : "Live stream offline — the room falls back to polling"}
+                      >
+                        <RadioTower className="size-3" /> {roomLive ? "Live" : "Polling"}
+                      </span>
+                      {typingWho && (
+                        <span className="text-muted-foreground italic">
+                          {typingWho} is typing…
+                        </span>
+                      )}
+                      <span className="flex-1" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPollsOpen((prev) => !prev);
+                          if (!pollsOpen && sel) {
+                            void listRoomPolls(sel.name)
+                              .then((rows) => setPolls(rows))
+                              .catch(() => undefined);
+                          }
+                        }}
+                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
+                      >
+                        Polls {polls.length > 0 ? `(${polls.length})` : ""}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!sel) return;
+                          void setRoomMode(sel.name, "broadcast")
+                            .then(() => setError(null))
+                            .catch((e) => setError(errMsg(e)));
+                        }}
+                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
+                        title="Only the operator and lead members may post in a broadcast room"
+                      >
+                        Broadcast
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!sel) return;
+                          void setRoomMode(sel.name, "open")
+                            .then(() => setError(null))
+                            .catch((e) => setError(errMsg(e)));
+                        }}
+                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
+                        title="Everyone in the room may post"
+                      >
+                        Open
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!sel) return;
+                          const rows = roomMsgs[sel.name] ?? [];
+                          const blob = new Blob([JSON.stringify(rows, null, 2)], {
+                            type: "application/json",
+                          });
+                          const url = URL.createObjectURL(blob);
+                          const anchor = document.createElement("a");
+                          anchor.href = url;
+                          anchor.download = `${sel.name}-transcript.json`;
+                          anchor.click();
+                          URL.revokeObjectURL(url);
+                        }}
+                        className="rounded-full border border-border/60 px-2 py-0.5 hover:bg-muted/40 cursor-pointer"
+                        title="Download the room's transcript as JSON"
+                      >
+                        Export
+                      </button>
+                    </div>
+                  )}
+                  {sel?.kind === "group" && pollsOpen && (
+                    <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-2 mb-2">
+                      {polls.length === 0 && (
+                        <p className="text-[11px] text-muted-foreground">
+                          No polls yet — ask the room a question with two or more options.
+                        </p>
+                      )}
+                      {polls.map((poll) => {
+                        const counts = poll.options.map(
+                          (_, index) =>
+                            Object.values(poll.votes).filter((choice) => choice === index).length,
+                        );
+                        return (
+                          <div key={poll.id} className="rounded-lg border border-border/50 p-2 space-y-1">
+                            <p className="text-xs font-semibold flex items-center gap-2">
+                              {poll.question}
+                              {poll.closed && <Badge tone="gray">closed</Badge>}
+                            </p>
+                            {poll.options.map((option, index) => (
+                              <button
+                                key={index}
+                                type="button"
+                                disabled={poll.closed || pollBusy}
+                                onClick={() => {
+                                  if (!sel) return;
+                                  setPollBusy(true);
+                                  void voteRoomPoll(sel.name, poll.id, index, OPERATOR)
+                                    .then((updated) => {
+                                      if (updated) {
+                                        setPolls((prev) =>
+                                          prev.map((row) => (row.id === updated.id ? updated : row)),
+                                        );
+                                      }
+                                    })
+                                    .catch((e) => setError(errMsg(e)))
+                                    .finally(() => setPollBusy(false));
+                                }}
+                                className={`w-full text-left text-[11px] rounded-md border px-2 py-1 hover:bg-muted/40 disabled:opacity-50 cursor-pointer ${poll.votes[OPERATOR] === index ? "border-primary/60" : "border-border/50"}`}
+                              >
+                                {option}
+                                <span className="ml-1 text-muted-foreground">
+                                  {counts[index]} vote{counts[index] === 1 ? "" : "s"}
+                                </span>
+                              </button>
+                            ))}
+                            <div className="flex items-center gap-2">
+                              <span className="text-[10px] text-muted-foreground">
+                                {Object.keys(poll.votes).length} voted · by {poll.created_by}
+                              </span>
+                              <span className="flex-1" />
+                              {!poll.closed && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (!sel) return;
+                                    void closeRoomPoll(sel.name, poll.id, OPERATOR)
+                                      .then((updated) => {
+                                        if (updated) {
+                                          setPolls((prev) =>
+                                            prev.map((row) => (row.id === updated.id ? updated : row)),
+                                          );
+                                        }
+                                      })
+                                      .catch((e) => setError(errMsg(e)));
+                                  }}
+                                  className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                                >
+                                  Close poll
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      <div className="flex items-center gap-1.5 flex-wrap pt-1 border-t border-border/50">
+                        <input
+                          value={pollQuestion}
+                          onChange={(e) => setPollQuestion(e.target.value)}
+                          placeholder="Ask the room…"
+                          aria-label="Poll question"
+                          className={`${inputCls} flex-1 min-w-40`}
+                        />
+                        <input
+                          value={pollOptions}
+                          onChange={(e) => setPollOptions(e.target.value)}
+                          placeholder="Option A, Option B, Option C"
+                          aria-label="Poll options, comma-separated"
+                          className={`${inputCls} flex-1 min-w-48`}
+                        />
+                        <Btn
+                          variant="ghost"
+                          disabled={pollBusy || !pollQuestion.trim()}
+                          onClick={() => {
+                            if (!sel) return;
+                            const options = pollOptions
+                              .split(",")
+                              .map((part) => part.trim())
+                              .filter(Boolean);
+                            if (options.length < 2) {
+                              setError("A poll needs at least two options.");
+                              return;
+                            }
+                            setPollBusy(true);
+                            void createRoomPoll(sel.name, pollQuestion.trim(), options, OPERATOR)
+                              .then((created) => {
+                                setPolls((prev) => [created, ...prev]);
+                                setPollQuestion("");
+                                setPollOptions("");
+                              })
+                              .catch((e) => setError(errMsg(e)))
+                              .finally(() => setPollBusy(false));
+                          }}
+                        >
+                          Ask
+                        </Btn>
+                      </div>
+                    </div>
+                  )}
+
                   {/* The composer reads as ONE raised field: the kind picker,
                       the input and send inside a single focus-ring card, so
                       the keyboard focus state is the whole control rather
@@ -3184,6 +3629,19 @@ export function MessagesSection(props: {
             sel={sel}
             avatars={avatarByName}
             onOpenProjectDetails={props.onOpenProjectDetails}
+            onAddMember={async (bot) => {
+              if (!sel || sel.kind !== "group") return;
+              const roomName = sel.name;
+              await addRoomMember(roomName, bot);
+              void loadMembers(roomName);
+            }}
+            onRemoveMember={async (bot) => {
+              if (!sel || sel.kind !== "group") return;
+              const roomName = sel.name;
+              await removeRoomMember(roomName, bot);
+              void loadMembers(roomName);
+              void load(true);
+            }}
             members={activeMembers}
             presence={activePresence}
             presenceError={activeMembersError}
@@ -3428,6 +3886,10 @@ function DetailsPane(props: {
   onAddSubgroup: (name: string) => void;
   onRefreshRoster: () => Promise<void>;
   onExclude: (bot: string, excluded: boolean) => Promise<void>;
+  /** Add one bot to this room (live to every open room via the stream). */
+  onAddMember: (bot: string) => Promise<void>;
+  /** Remove one bot from this room outright. */
+  onRemoveMember: (bot: string) => Promise<void>;
   onRefreshTree: () => void;
   /** The whole forest, so this pane can list the groups nested under itself. */
   tree: TreeNode[];
@@ -3460,6 +3922,10 @@ function DetailsPane(props: {
   /** True while the verdict is being written to the room, so it cannot double-post. */
   postingVerdict: boolean;
 }) {
+  /** The bot currently picked in the add-member select. */
+  const [addMemberDraft, setAddMemberDraft] = useState("");
+  /** The room every identity/membership action addresses, or null for a DM. */
+  const roomName = props.sel.kind === "group" ? props.sel.name : null;
   const [objective, setObjective] = useState("");
   const [runs, setRuns] = useState<Array<Record<string, unknown>>>([]);
   const [runsError, setRunsError] = useState<string | null>(null);
@@ -3645,25 +4111,112 @@ function DetailsPane(props: {
           ) : (
             <div className="space-y-1">
               {props.presence.map((entry) => (
-                <MemberRow
-                  key={entry.name}
-                  name={entry.name}
-                  avatars={props.avatars}
-                  displayName={entry.displayName}
-                  role={entry.role}
-                  state={entry.state}
-                  dotClass={dot(entry.state)}
-                  detail={stateLabel(entry)}
-                  title={
-                    entry.source === "unresolved"
-                      ? `${entry.name}: no registry or attendance record`
-                      : `${entry.name} — ${stateLabel(entry)} (reported by ${entry.source.replace(/\+/g, " + ")})`
-                  }
-                  muted={false}
-                />
+                <div key={entry.name} className="flex items-center gap-1">
+                  <MemberRow
+                    name={entry.name}
+                    avatars={props.avatars}
+                    displayName={entry.displayName}
+                    role={entry.role}
+                    state={entry.state}
+                    dotClass={dot(entry.state)}
+                    detail={stateLabel(entry)}
+                    title={
+                      entry.source === "unresolved"
+                        ? `${entry.name}: no registry or attendance record`
+                        : `${entry.name} — ${stateLabel(entry)} (reported by ${entry.source.replace(/\+/g, " + ")})`
+                    }
+                    muted={false}
+                  />
+                  <span className="flex-1" />
+                  {roomName && (
+                  <button
+                    type="button"
+                    onClick={() => void props.onRemoveMember(entry.name)}
+                    className="rounded p-0.5 text-[10px] text-muted-foreground hover:text-destructive cursor-pointer"
+                    title={`Remove ${entry.name} from this room`}
+                    aria-label={`Remove ${entry.name} from this room`}
+                  >
+                    ✕
+                  </button>
+                  )}
+                </div>
               ))}
             </div>
           )}
+
+          {/* Add a bot to the room. The picker lists registry bots that are
+              not members yet; adding one is live to every open room via the
+              stream. */}
+          {props.botNames.length > 0 && (
+            <div className="flex items-center gap-1.5 pt-1">
+              <select
+                value={addMemberDraft}
+                onChange={(e) => setAddMemberDraft(e.target.value)}
+                aria-label="Bot to add to this room"
+                className={`${inputCls} !w-auto flex-1 min-w-0 text-[11px]`}
+              >
+                <option value="">Add a bot…</option>
+                {props.botNames
+                  .filter((name) => !props.members.includes(name))
+                  .map((name) => (
+                    <option key={name} value={name}>
+                      {name}
+                    </option>
+                  ))}
+              </select>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!roomName) return;
+                  void props.onAddMember(addMemberDraft)
+                    .then(() => setAddMemberDraft(""))
+                    .catch((e: unknown) => props.onError(e instanceof Error ? e.message : String(e)));
+                }}
+                disabled={!addMemberDraft || !roomName}
+                className="rounded-md border border-border/60 px-2 py-1 text-[10px] hover:bg-muted/40 cursor-pointer disabled:opacity-40"
+              >
+                Add
+              </button>
+            </div>
+          )}
+
+          {/* Room identity: emoji/color avatar presets that write the room's
+              own profile, so the room reads as a place, not a filename. */}
+          <div className="flex items-center gap-1.5 flex-wrap pt-2 border-t border-border/50">
+            <span className="text-[10px] text-muted-foreground">Room icon:</span>
+            {["🚀", "🛠️", "🧠", "📣", "🔥", "🌱"].map((emoji) => (
+              <button
+                key={emoji}
+                type="button"
+                onClick={() => {
+                  if (!roomName) return;
+                  void updateGroupProfile(roomName, { avatar_url: emoji })
+                    .then(() => props.onRefresh())
+                    .catch((e: unknown) => props.onError(e instanceof Error ? e.message : String(e)));
+                }}
+                className="rounded-md border border-border/50 px-1.5 py-0.5 text-xs hover:bg-muted/40 cursor-pointer"
+                title={`Set the room icon to ${emoji}`}
+              >
+                {emoji}
+              </button>
+            ))}
+            {["#35cd71", "#00a0f4", "#e542a3", "#ff8c00"].map((color) => (
+              <button
+                key={color}
+                type="button"
+                onClick={() => {
+                  if (!roomName) return;
+                  void updateGroupProfile(roomName, { avatar_color: color })
+                    .then(() => props.onRefresh())
+                    .catch((e: unknown) => props.onError(e instanceof Error ? e.message : String(e)));
+                }}
+                className="size-4 rounded-full border border-border/50 cursor-pointer"
+                style={{ backgroundColor: color }}
+                title={`Set the room color to ${color}`}
+                aria-label={`Set the room color to ${color}`}
+              />
+            ))}
+          </div>
 
           {/* Inherited members: present here, owned by a parent. Never rendered
               in the direct list, because they were not added to this group. */}

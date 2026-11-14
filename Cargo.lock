@@ -8827,6 +8827,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "futures-util",
  "phoenix-core",
  "phoenix-plugin-sdk",
  "phoenix-plugins",
@@ -8836,6 +8837,7 @@ dependencies = [
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
+ "tokio-stream",
  "tracing",
  "uuid",
 ]

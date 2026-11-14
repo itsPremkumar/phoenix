@@ -1,5 +1,13 @@
 import { get, send, asList, pick } from "./http";
-import { apiUrl } from "./api-client";
+
+/**
+ * The same-origin API prefix the SSE streams open against.
+ *
+ * Deliberately a literal, not an `api-client` import: the unit suites compile
+ * this module against an `./http` stub, and the runtime base is the origin
+ * that serves the app (Vite proxy in dev, the Gateway in production).
+ */
+const ROOM_SSE_BASE = "/api";
 import { fetchRoster, fetchInbox, registerRosterAgent } from "./inbox";
 import type { Breadcrumb, MembershipRule, RoomRoster, RoomScope, RoomState, RulePreview, TreeNode } from "./groups-tree";
 import { toRoomActivity, type RoomActivity } from "./group-activity";
@@ -758,7 +766,7 @@ export interface RoomTemplateInfo {
  * should refetch the room. Returns the close function.
  */
 export function subscribeRoomEvents(name: string, onEvent: (event: Record<string, unknown>) => void): () => void {
-  const source = new EventSource(apiUrl(`/groups/${encodeURIComponent(name)}/stream`));
+  const source = new EventSource(`${ROOM_SSE_BASE}/groups/${encodeURIComponent(name)}/stream`);
   source.addEventListener("room_event", (event) => {
     try {
       const data = JSON.parse((event as MessageEvent<string>).data);
@@ -798,7 +806,7 @@ export async function createRoomPoll(
     options,
     ...(createdBy ? { created_by: createdBy } : {}),
   })) as { poll?: RoomPoll };
-  return data.poll;
+  return data.poll as RoomPoll;
 }
 
 export async function voteRoomPoll(

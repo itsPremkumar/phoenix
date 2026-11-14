@@ -1,5 +1,10 @@
 import { get, send, asList, pick } from "./http";
-import { apiUrl } from "./api-client";
+
+/**
+ * The same-origin API prefix the SSE stream opens against. A literal, so the
+ * unit suites' `./http` stub contract stays intact (same rationale as comm.ts).
+ */
+const KANBAN_SSE_BASE = "/api";
 
 /**
  * The server's own card vocabulary.
@@ -479,7 +484,7 @@ export async function boardMetricsHistory(
  */
 export function subscribeBoardEvents(boardId: string, onEvent: () => void): () => void {
   const source = new EventSource(
-    apiUrl(`${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`),
+    `${KANBAN_SSE_BASE}${KANBAN_PLUGIN_BASE}/events/stream?board_id=${encodeURIComponent(boardId)}`,
   );
   source.addEventListener("board_event", () => onEvent());
   source.addEventListener("resync", () => onEvent());
