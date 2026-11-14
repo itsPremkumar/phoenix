@@ -4,10 +4,12 @@
 
 pub mod api;
 pub mod domain;
+pub mod files_tool;
 pub mod services;
 pub mod storage;
 
 pub use api::create_projects_router;
+pub use files_tool::{ProjectFilesTool, PROJECT_FILES_TOOL};
 pub use domain::*;
 pub use services::*;
 pub use storage::*;
@@ -23,6 +25,10 @@ use std::sync::Arc;
 pub struct ProjectsPlugin {
     manifest: PluginManifest,
     service: Option<Arc<ProjectService>>,
+    /// The host's allowed workspace roots; the project files tool is jailed
+    /// to them. Empty means the tool refuses file work until roots exist.
+    file_roots: Vec<std::path::PathBuf>,
+    file_read_only: bool,
 }
 
 impl ProjectsPlugin {
@@ -53,7 +59,24 @@ impl ProjectsPlugin {
         Self {
             manifest,
             service: None,
+            file_roots: Vec::new(),
+            file_read_only: false,
         }
+    }
+
+    /// Give the project files tool its allowed workspace roots.
+    ///
+    /// Called by the host with `[security] workspace_roots`; the tool refuses
+    /// file work until at least one root is configured.
+    pub fn with_file_roots(mut self, roots: Vec<std::path::PathBuf>) -> Self {
+        self.file_roots = roots;
+        self
+    }
+
+    /// Mirror the host's read_only posture for file writes.
+    pub fn with_file_read_only(mut self, read_only: bool) -> Self {
+        self.file_read_only = read_only;
+        self
     }
 
     pub fn with_service(mut self, service: Arc<ProjectService>) -> Self {
@@ -335,6 +358,12 @@ impl PhoenixPlugin for ProjectsPlugin {
             let _ = context.register_tool(Arc::new(ProjectManageTool {
                 service: Arc::clone(service),
             }));
+            let _ = context.register_tool(Arc::new(ProjectFilesTool::new(
+                Arc::clone(service),
+                self.file_roots.clone(),
+                "local",
+                self.file_read_only,
+            )));
             // The project board's HTTP surface is plugin-owned and required; a host that
             // cannot mount it fails this activation instead of hiding the surface.
             context

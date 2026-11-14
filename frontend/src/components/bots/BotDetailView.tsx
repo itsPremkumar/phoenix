@@ -40,6 +40,7 @@ import { kanbanStatusLabel, type KanbanTask } from "@/lib/kanban";
 import { projectViewUrl, companyViewUrl, workspaceViewUrl, type WorkspaceView } from "@/lib/workspace-view";
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
+import { BotEvolutionPanel } from "./BotEvolutionPanel";
 import { CapabilityScopePanel } from "./CapabilityScopePanel";
 import { Modal } from "@/components/ui";
 import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
@@ -858,6 +859,10 @@ export function BotDetailView({ name }: { name: string }) {
         <Section title="Routines" state={bundle?.routines ?? { state: "loading" }}>
           {(routines) => <BotRoutinesPanel name={name} routines={routines} onChanged={load} />}
         </Section>
+
+      <Section title="Evolution" state={{ state: "ok", value: true }}>
+        {() => <BotEvolutionPanel name={name} onChanged={load} />}
+      </Section>
 
         {/* ---- Org position ---- */}
         <Section

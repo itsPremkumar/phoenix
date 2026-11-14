@@ -6986,16 +6986,17 @@ impl Store {
             .list_bot_profile_revisions(bot_id, limit)
             .await
     }
-    #[allow(unused_variables)]
     pub async fn list_bot_profile_proposals(
         &self,
         bot_id: &str,
         state: Option<&str>,
         limit: usize,
     ) -> phoenix_core::Result<Vec<crate::workforce::BotProfileProposalRow>> {
-        unavailable("list_bot_profile_proposals")
+        self.repositories
+            .bots
+            .list_bot_profile_proposals(bot_id, state, limit)
+            .await
     }
-    #[allow(unused_variables)]
     pub async fn create_bot_profile_proposal(
         &self,
         bot_id: &str,
@@ -7005,9 +7006,18 @@ impl Store {
         evidence: Option<&str>,
         proposer: &str,
     ) -> phoenix_core::Result<crate::workforce::BotProfileProposalRow> {
-        unavailable("create_bot_profile_proposal")
+        self.repositories
+            .bots
+            .create_bot_profile_proposal(
+                bot_id,
+                base_version,
+                proposed_soul,
+                rationale,
+                evidence,
+                proposer,
+            )
+            .await
     }
-    #[allow(unused_variables)]
     pub async fn review_bot_profile_proposal(
         &self,
         bot_id: &str,
@@ -7016,9 +7026,11 @@ impl Store {
         reviewer: &str,
         review_note: Option<&str>,
     ) -> phoenix_core::Result<crate::workforce::BotProfileProposalRow> {
-        unavailable("review_bot_profile_proposal")
+        self.repositories
+            .bots
+            .review_bot_profile_proposal(bot_id, proposal_id, approve, reviewer, review_note)
+            .await
     }
-    #[allow(unused_variables)]
     pub async fn rollback_bot_profile(
         &self,
         bot_id: &str,
@@ -7029,7 +7041,10 @@ impl Store {
         crate::workforce::BotRow,
         crate::workforce::BotProfileRevisionRow,
     )> {
-        unavailable("rollback_bot_profile")
+        self.repositories
+            .bots
+            .rollback_bot_profile(bot_id, target_revision, actor, reason)
+            .await
     }
     #[allow(unused_variables)]
     pub async fn create_bot(
@@ -8280,6 +8295,56 @@ impl crate::BotConfigRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::BotRepository for Store {
+    async fn create_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        base_version: i64,
+        proposed_soul: Option<&str>,
+        rationale: &str,
+        evidence: Option<&str>,
+        proposer: &str,
+    ) -> phoenix_core::Result<crate::BotProfileProposalRow> {
+        self.repositories
+            .bots
+            .create_bot_profile_proposal(bot_id, base_version, proposed_soul, rationale, evidence, proposer)
+            .await
+    }
+    async fn list_bot_profile_proposals(
+        &self,
+        bot_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> phoenix_core::Result<Vec<crate::BotProfileProposalRow>> {
+        self.repositories
+            .bots
+            .list_bot_profile_proposals(bot_id, state, limit)
+            .await
+    }
+    async fn review_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        proposal_id: &str,
+        approve: bool,
+        reviewer: &str,
+        review_note: Option<&str>,
+    ) -> phoenix_core::Result<crate::BotProfileProposalRow> {
+        self.repositories
+            .bots
+            .review_bot_profile_proposal(bot_id, proposal_id, approve, reviewer, review_note)
+            .await
+    }
+    async fn rollback_bot_profile(
+        &self,
+        bot_id: &str,
+        target_revision: i64,
+        actor: &str,
+        reason: &str,
+    ) -> phoenix_core::Result<(crate::BotRow, crate::BotProfileRevisionRow)> {
+        self.repositories
+            .bots
+            .rollback_bot_profile(bot_id, target_revision, actor, reason)
+            .await
+    }
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn BotRepository> {
         self.repositories.bots.scoped_to(owner_id)
     }

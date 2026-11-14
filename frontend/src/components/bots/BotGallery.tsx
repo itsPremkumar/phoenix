@@ -25,6 +25,7 @@ import {
   type PauseState,
   type WorkingStatus,
 } from "@/lib/bot-working-status";
+import { fetchBotRoster, type BotRosterRow } from "@/lib/bots";
 import {
   activeFilterCount,
   activeFilterLabels,
@@ -123,6 +124,32 @@ export function BotGallery({
   // writes through the transactional forge (`POST /api/bots`) rather than an
   // optimistic local add: the list afterwards is the server's roster, re-read.
   const [createOpen, setCreateOpen] = useState(false);
+  /* ── Roster 2.0: filing, hiding, and live previews ── */
+  /** Latest inbox message per bot, from the fleet roster read. */
+  const [previews, setPreviews] = useState<
+    Record<string, { from: string; snippet: string; at: string } | undefined>
+  >({});
+  /** Bots hidden from the roster (eye toggle), persisted locally. */
+  const [hiddenBots, setHiddenBots] = useState<string[]>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem("alpha.bots.hidden") ?? "[]") as string[];
+    } catch {
+      return [];
+    }
+  });
+  /** bot name -> user-made section; persisted locally, like Hermes's filing. */
+  const [sections, setSections] = useState<Record<string, string>>(() => {
+    try {
+      return JSON.parse(window.localStorage.getItem("alpha.bots.sections") ?? "{}") as Record<
+        string,
+        string
+      >;
+    } catch {
+      return {};
+    }
+  });
+  const [sectionFilter, setSectionFilter] = useState<string>("all");
+  const [showHidden, setShowHidden] = useState(false);
 
   /* ---------------------------------------------------------------- health */
 
@@ -259,6 +286,50 @@ export function BotGallery({
     [bots, filters, statusOf],
   );
 
+  // Roster previews ride their own cheap fleet read; a failed read leaves the
+  // cards preview-less rather than lying with an empty snippet.
+  useEffect(() => {
+    void fetchBotRoster()
+      .then((rows: BotRosterRow[]) => {
+        const next: Record<string, { from: string; snippet: string; at: string } | undefined> = {};
+        for (const row of rows) next[row.name] = row.last_message;
+        setPreviews(next);
+      })
+      .catch(() => undefined);
+  }, [bots.length]);
+
+  useEffect(() => {
+    window.localStorage.setItem("alpha.bots.hidden", JSON.stringify(hiddenBots));
+  }, [hiddenBots]);
+  useEffect(() => {
+    window.localStorage.setItem("alpha.bots.sections", JSON.stringify(sections));
+  }, [sections]);
+
+  const sectionNames = useMemo(
+    () => [...new Set(Object.values(sections))].sort((a, b) => a.localeCompare(b)),
+    [sections],
+  );
+
+  /** The roster the operator sees: hidden bots stay hidden until shown. */
+  const visible = useMemo(() => {
+    const hidden = new Set(showHidden ? [] : hiddenBots);
+    return filtered.filter((bot) => !hidden.has(bot.name));
+  }, [filtered, hiddenBots, showHidden]);
+
+  /** Grouped filing: cards render under their section header when filed. */
+  const visibleSections = useMemo(() => {
+    const unfiled = visible.filter((bot) => !sections[bot.name]);
+    const filed = new Map<string, typeof visible>();
+    for (const bot of visible) {
+      const section = sections[bot.name];
+      if (!section) continue;
+      const bucket = filed.get(section) ?? [];
+      bucket.push(bot);
+      filed.set(section, bucket);
+    }
+    return { unfiled, filed };
+  }, [visible, sections]);
+
   /**
    * Which display labels collide in the FULL roster, not the filtered one.
    *
@@ -301,8 +372,40 @@ export function BotGallery({
           >
             <RotateCcw className="size-3.5" /> Refresh
           </button>
+          {hiddenBots.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowHidden((prev) => !prev)}
+              className="inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-1.5 rounded-lg border border-border/60 text-muted-foreground hover:bg-muted"
+              title={showHidden ? "Hide the hidden bots again" : "Show bots you have hidden"}
+            >
+              👁 {showHidden ? "Hiding off" : `Hidden (${hiddenBots.length})`}
+            </button>
+          )}
         </div>
       </div>
+      {sectionNames.length > 0 && (
+        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
+          <span className="text-muted-foreground">Sections:</span>
+          <button
+            type="button"
+            onClick={() => setSectionFilter("all")}
+            className={`rounded-full px-2 py-0.5 border cursor-pointer ${sectionFilter === "all" ? "border-primary/60 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+          >
+            All
+          </button>
+          {sectionNames.map((section) => (
+            <button
+              key={section}
+              type="button"
+              onClick={() => setSectionFilter(section)}
+              className={`rounded-full px-2 py-0.5 border cursor-pointer ${sectionFilter === section ? "border-primary/60 text-primary" : "border-border/60 text-muted-foreground hover:text-foreground"}`}
+            >
+              {section}
+            </button>
+          ))}
+        </div>
+      )}
 
       {/* The fleet strip must not render while the roster is still in flight.
           `computeFleetHealth([])` returns total/active/paused of 0, so gating
@@ -613,23 +716,95 @@ export function BotGallery({
       ) : (
         <>
           <p className="text-[11px] text-muted-foreground">
-            Showing {filtered.length} of {bots.length} bots
+            Showing {visible.length} of {bots.length} bots
             {filters.department !== "all" ? ` in ${filters.department}` : ""}
             {filterSummary ? ` · ${filterSummary}` : ""}
+            {sectionFilter !== "all" ? ` · section: ${sectionFilter}` : ""}
           </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 pb-6">
-            {filtered.map((bot) => (
-              <BotProfileCard
-                key={bot.name}
-                bot={bot}
-                isActive={bot.name === activeBotName}
-                onSelect={onSelect}
-                onChat={onChat}
-                rosterLabel={botRosterLabel(bot, collidingLabels)}
-                working={workingByBot.get(bot.name)}
-              />
+          {(sectionFilter === "all"
+            ? [{ section: null as string | null, bots: visibleSections.unfiled }]
+            : []
+          )
+            .concat(
+              [...visibleSections.filed.entries()]
+                .filter(([section]) => sectionFilter === "all" || sectionFilter === section)
+                .map(([section, botsInSection]) => ({ section, bots: botsInSection })),
+            )
+            .filter((group) => group.bots.length > 0)
+            .map((group) => (
+              <div key={group.section ?? "unfiled"} className="space-y-2 pb-4">
+                {group.section && (
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    📁 {group.section} · {group.bots.length}
+                  </p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                  {group.bots.map((bot) => {
+                    const hidden = hiddenBots.includes(bot.name);
+                    const preview = previews[bot.name];
+                    return (
+                      <div key={bot.name} className={hidden ? "opacity-50" : undefined}>
+                        <BotProfileCard
+                          bot={bot}
+                          isActive={bot.name === activeBotName}
+                          onSelect={onSelect}
+                          onChat={onChat}
+                          rosterLabel={botRosterLabel(bot, collidingLabels)}
+                          working={workingByBot.get(bot.name)}
+                        />
+                        <div className="flex items-center gap-1.5 flex-wrap mt-1 px-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setHiddenBots((prev) =>
+                                prev.includes(bot.name)
+                                  ? prev.filter((name) => name !== bot.name)
+                                  : [...prev, bot.name],
+                              )
+                            }
+                            className="text-[10px] text-muted-foreground hover:text-foreground cursor-pointer"
+                            title={hidden ? "Show this bot in the roster" : "Hide this bot from the roster"}
+                          >
+                            👁 {hidden ? "hidden" : "hide"}
+                          </button>
+                          <select
+                            value={sections[bot.name] ?? ""}
+                            onChange={(e) =>
+                              setSections((prev) => {
+                                const next = { ...prev };
+                                if (e.target.value) next[bot.name] = e.target.value;
+                                else delete next[bot.name];
+                                return next;
+                              })
+                            }
+                            aria-label={`Section for ${bot.name}`}
+                            className="text-[10px] rounded border border-border/50 bg-transparent px-1 py-0.5 text-muted-foreground cursor-pointer"
+                          >
+                            <option value="">No section</option>
+                            {sectionNames.map((section) => (
+                              <option key={section} value={section}>
+                                {section}
+                              </option>
+                            ))}
+                            {sectionNames.every((section) => section !== "New section") && (
+                              <option value="New section">+ New section</option>
+                            )}
+                          </select>
+                          {preview && (
+                            <span
+                              className="ml-auto text-[10px] text-muted-foreground truncate max-w-40"
+                              title={preview.snippet}
+                            >
+                              💬 {preview.from}: {preview.snippet}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
             ))}
-          </div>
         </>
       )}
 

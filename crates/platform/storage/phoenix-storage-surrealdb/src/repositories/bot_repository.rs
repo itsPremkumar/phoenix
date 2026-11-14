@@ -29,6 +29,24 @@ struct WorkforceEventRecord {
 }
 
 #[derive(Debug, Clone, SurrealValue)]
+struct BotProfileProposalRecord {
+    id: RecordId,
+    record_id: String,
+    owner_id: String,
+    bot_id: String,
+    base_version: i64,
+    proposed_soul: Option<String>,
+    rationale: String,
+    evidence: Option<String>,
+    proposer: String,
+    state: String,
+    reviewer: Option<String>,
+    review_note: Option<String>,
+    created_at: Datetime,
+    reviewed_at: Option<Datetime>,
+}
+
+#[derive(Debug, Clone, SurrealValue)]
 struct ProfileRevisionRecord {
     id: RecordId,
     record_id: String,
@@ -226,6 +244,23 @@ impl SurrealBotRepository {
             message: event.message,
             payload: event.payload,
             created_at: event.created_at.to_string(),
+        }
+    }
+
+    fn proposal_row(record: BotProfileProposalRecord) -> BotProfileProposalRow {
+        crate::workforce::BotProfileProposalRow {
+            id: record.record_id,
+            bot_id: record.bot_id,
+            base_version: record.base_version,
+            proposed_soul: record.proposed_soul,
+            rationale: record.rationale,
+            evidence: record.evidence,
+            proposer: record.proposer,
+            state: record.state,
+            reviewer: record.reviewer,
+            review_note: record.review_note,
+            created_at: record.created_at.to_string(),
+            reviewed_at: record.reviewed_at.map(|time| time.to_string()),
         }
     }
 
@@ -1061,6 +1096,192 @@ impl BotRepository for SurrealBotRepository {
             reason: record.reason,
             changed_at: Some(record.changed_at.to_string()),
         })
+    }
+
+    // ------------------------------------------------- the evolution pipeline
+
+    async fn create_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        base_version: i64,
+        proposed_soul: Option<&str>,
+        rationale: &str,
+        evidence: Option<&str>,
+        proposer: &str,
+    ) -> Result<BotProfileProposalRow> {
+        Self::validate_text(Some(rationale), "rationale", 32 * 1024)?;
+        Self::validate_text(Some(proposer), "proposer", 128)?;
+        if proposed_soul.is_some() {
+            Self::validate_text(proposed_soul, "proposed_soul", 256 * 1024)?;
+        }
+        let record_id = RecordId::new("bot_profile_proposal", uuid::Uuid::new_v4().to_string());
+        let record = BotProfileProposalRecord {
+            id: record_id.clone(),
+            record_id: Self::key(&record_id),
+            owner_id: self.owner_id.clone(),
+            bot_id: bot_id.to_string(),
+            base_version,
+            proposed_soul: proposed_soul.map(str::to_string),
+            rationale: rationale.to_string(),
+            evidence: evidence.map(str::to_string),
+            proposer: proposer.to_string(),
+            state: "pending".into(),
+            reviewer: None,
+            review_note: None,
+            created_at: Datetime::now(),
+            reviewed_at: None,
+        };
+        let row: BotProfileProposalRecord = self
+            .core
+            .engine()
+            .query("CREATE $id CONTENT $record;")
+            .bind(("id", value(record.id.clone())))
+            .bind(("record", value(record)))
+            .await
+            .map_err(Self::storage_error)?
+            .check()
+            .map_err(Self::storage_error)?
+            .take(0)
+            .map_err(Self::storage_error)?;
+        Ok(Self::proposal_row(row))
+    }
+
+    async fn list_bot_profile_proposals(
+        &self,
+        bot_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotProfileProposalRow>> {
+        let sql = match state {
+            Some(state_filter) => {
+                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot AND state = $state ORDER BY created_at DESC LIMIT $limit;"
+            }
+            None => {
+                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot ORDER BY created_at DESC LIMIT $limit;"
+            }
+        };
+        let mut query = self.core.engine().query_with(
+            sql,
+            vec![
+                ("owner", value(self.owner_id.clone())),
+                ("bot", value(bot_id.to_string())),
+                ("limit", value(limit.clamp(1, 500) as i64)),
+            ],
+        );
+        if state.is_some() {
+            query = query.bind(("state", value(state.unwrap().to_string())));
+        }
+        let rows: Vec<BotProfileProposalRecord> = query
+            .await
+            .map_err(Self::storage_error)?
+            .check()
+            .map_err(Self::storage_error)?
+            .take(0)
+            .map_err(Self::storage_error)?;
+        Ok(rows.into_iter().map(Self::proposal_row).collect())
+    }
+
+    async fn review_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        proposal_id: &str,
+        approve: bool,
+        reviewer: &str,
+        review_note: Option<&str>,
+    ) -> Result<BotProfileProposalRow> {
+        Self::validate_text(Some(reviewer), "reviewer", 128)?;
+        let proposals = self
+            .list_bot_profile_proposals(bot_id, None, 500)
+            .await?;
+        let proposal = proposals
+            .into_iter()
+            .find(|proposal| proposal.id == proposal_id)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot_profile_proposal",
+                id: proposal_id.to_string(),
+            })?;
+        if proposal.state != "pending" {
+            return Err(PhoenixError::Conflict(format!(
+                "proposal '{proposal_id}' was already reviewed ({})",
+                proposal.state
+            )));
+        }
+        let now = Datetime::now();
+        self.core
+            .engine()
+            .execute_with(
+                "UPDATE type::record('bot_profile_proposal', $rid) SET state = $state, reviewer = $reviewer, review_note = $note, reviewed_at = time::now() WHERE owner_id = $owner;",
+                vec![
+                    ("rid", value(proposal_id.to_string())),
+                    (
+                        "state",
+                        value(if approve { "approved" } else { "rejected" }.to_string()),
+                    ),
+                    ("reviewer", value(reviewer.to_string())),
+                    ("note", value(review_note.map(str::to_string))),
+                    ("owner", value(self.owner_id.clone())),
+                ],
+            )
+            .await
+            .map_err(Self::storage_error)?;
+
+        // Approval APPLIES the proposed soul through the normal patch path, so
+        // the change journals a soul revision exactly like an operator edit.
+        if approve {
+            if let Some(soul) = proposal.proposed_soul.as_deref() {
+                self.patch_bot(
+                    bot_id,
+                    crate::BotPatch {
+                        soul: Some(soul.to_string()),
+                        ..Default::default()
+                    },
+                    reviewer,
+                )
+                .await?;
+            }
+        }
+
+        let reviewed_at = now.to_string();
+        Ok(BotProfileProposalRow {
+            state: if approve { "approved".into() } else { "rejected".into() },
+            reviewer: Some(reviewer.to_string()),
+            review_note: review_note.map(str::to_string),
+            reviewed_at: Some(reviewed_at),
+            ..proposal
+        })
+    }
+
+    async fn rollback_bot_profile(
+        &self,
+        bot_id: &str,
+        target_revision: i64,
+        actor: &str,
+        reason: &str,
+    ) -> Result<(BotRow, BotProfileRevisionRow)> {
+        let revisions = self.list_bot_profile_revisions(bot_id, 500).await?;
+        let revision = revisions
+            .into_iter()
+            .find(|revision| revision.revision == target_revision)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "bot_profile_revision",
+                id: target_revision.to_string(),
+            })?;
+        let soul = revision.soul.clone().ok_or_else(|| {
+            PhoenixError::Invalid(format!(
+                "revision {target_revision} carries no soul to restore"
+            ))
+        })?;
+        let bot = self
+            .patch_bot(
+                bot_id,
+                crate::BotPatch {
+                    soul: Some(soul),
+                    ..Default::default()
+                },
+                actor,
+            )
+            .await?;
+        Ok((bot, revision))
     }
 }
 

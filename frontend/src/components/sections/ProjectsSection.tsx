@@ -1,6 +1,8 @@
 "use client";
 
 import React, { useEffect, useMemo, useState } from "react";
+import { FolderPicker } from "./FolderPicker";
+import { listWorkspaceDir } from "@/lib/workspace-fs";
 import { DEFAULT_AGENT_NAME } from "@/lib/default-agent";
 import {
   listProjects,
@@ -171,6 +173,12 @@ export function ProjectsSection(props: {
   const [templateId, setTemplateId] = useState("blank");
   const [draftInstructions, setDraftInstructions] = useState("");
   const [draftFolder, setDraftFolder] = useState("");
+  /** The folder picker dialog, and which field it is choosing for. */
+  const [folderPickerFor, setFolderPickerFor] = useState<"create" | "edit" | null>(null);
+  /** Files of the expanded project's bound folder. */
+  const [filesFor, setFilesFor] = useState<string | null>(null);
+  const [projectFiles, setProjectFiles] = useState<Array<{ name: string; kind: string }>>([]);
+  const [filesError, setFilesError] = useState<string | null>(null);
   const [draftCompanyId, setDraftCompanyId] = useState("");
   const [draftBots, setDraftBots] = useState<string[]>([]);
   const [touchedDraft, setTouchedDraft] = useState(false);
@@ -748,14 +756,30 @@ export function ProjectsSection(props: {
             </Field>
 
             <div className="grid sm:grid-cols-2 gap-2">
-              <Field label="Project folder" hint="Optional local directory for project files.">
-                <input
-                  value={draftFolder}
-                  onChange={(e) => setDraftFolder(e.target.value)}
-                  placeholder="C:\work\my-project"
-                  className={inputCls}
-                  aria-label="Project folder"
-                />
+              <Field label="Project folder" hint="Optional local directory for project files. Browse picks one inside your allowed workspace roots.">
+                <div className="flex gap-2">
+                  <input
+                    value={draftFolder}
+                    onChange={(e) => setDraftFolder(e.target.value)}
+                    placeholder="C:\work\my-project"
+                    className={inputCls}
+                    aria-label="Project folder"
+                  />
+                  <Btn variant="ghost" onClick={() => setFolderPickerFor("create")}>
+                    Browse…
+                  </Btn>
+                </div>
+                {folderPickerFor === "create" && (
+                  <FolderPicker
+                    open
+                    startPath={draftFolder || null}
+                    onClose={() => setFolderPickerFor(null)}
+                    onPick={(path) => {
+                      setDraftFolder(path);
+                      setFolderPickerFor(null);
+                    }}
+                  />
+                )}
               </Field>
               <Field label="Company ID" hint="Optional company scope this project belongs to.">
                 <input
@@ -1412,14 +1436,30 @@ export function ProjectsSection(props: {
                           <textarea value={editing.instructions} onChange={(e) => setEditing({ ...editing, instructions: e.target.value })} rows={3} className={inputCls} />
                         </Field>
                         <div className="grid sm:grid-cols-2 gap-2">
-                          <Field label="Project folder" hint="Optional local directory.">
-                            <input
-                              value={editMeta.folder}
-                              onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
-                              className={inputCls}
-                              placeholder="C:\work\my-project"
-                              aria-label="Project folder"
-                            />
+                          <Field label="Project folder" hint="Optional local directory. Browse picks one inside your allowed workspace roots.">
+                            <div className="flex gap-2">
+                              <input
+                                value={editMeta.folder}
+                                onChange={(e) => setEditMeta({ ...editMeta, folder: e.target.value })}
+                                className={inputCls}
+                                placeholder="C:\work\my-project"
+                                aria-label="Project folder"
+                              />
+                              <Btn variant="ghost" onClick={() => setFolderPickerFor("edit")}>
+                                Browse…
+                              </Btn>
+                            </div>
+                            {folderPickerFor === "edit" && (
+                              <FolderPicker
+                                open
+                                startPath={editMeta.folder || null}
+                                onClose={() => setFolderPickerFor(null)}
+                                onPick={(path) => {
+                                  setEditMeta({ ...editMeta, folder: path });
+                                  setFolderPickerFor(null);
+                                }}
+                              />
+                            )}
                           </Field>
                           <Field label="Company ID" hint="Optional company scope.">
                             <input
@@ -1580,10 +1620,53 @@ export function ProjectsSection(props: {
                         <Archive className="size-3.5" /> Archive
                       </Btn>
                     )}
+                    {p.folder && (
+                      <Btn
+                        variant="ghost"
+                        onClick={() => {
+                          if (filesFor === p.id) {
+                            setFilesFor(null);
+                            return;
+                          }
+                          setFilesFor(p.id);
+                          setFilesError(null);
+                          listWorkspaceDir(p.folder ?? undefined)
+                            .then((result) => setProjectFiles(result.entries))
+                            .catch((e) => setFilesError(e instanceof Error ? e.message : String(e)));
+                        }}
+                      >
+                        📂 Files{filesFor === p.id ? " (open)" : ""}
+                      </Btn>
+                    )}
                     <Btn variant="danger" onClick={() => window.confirm(`Delete project "${p.name}"? Chats inside are kept.`) && act(() => deleteProject(p.id), "Deleted.")}>
                       <Trash2 className="size-3.5" /> Delete
                     </Btn>
                   </div>
+                  {filesFor === p.id && (
+                    <div className="rounded-xl border border-border/60 bg-card/40 p-2.5 space-y-1">
+                      <p className="text-[11px] text-muted-foreground break-all">
+                        {p.folder}
+                      </p>
+                      {filesError && (
+                        <p className="text-[11px] text-destructive" role="alert">
+                          {filesError}
+                        </p>
+                      )}
+                      {projectFiles.length === 0 && !filesError && (
+                        <p className="text-[11px] text-muted-foreground">
+                          The folder is empty — the agent's work products will appear here.
+                        </p>
+                      )}
+                      <ul className="space-y-0.5">
+                        {projectFiles.map((entry) => (
+                          <li key={entry.name} className="text-[11px] flex items-center gap-2">
+                            <span aria-hidden="true">{entry.kind === "dir" ? "📁" : "📄"}</span>
+                            <span className="truncate">{entry.name}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

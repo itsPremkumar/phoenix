@@ -177,6 +177,28 @@ export async function fetchBot(name: string): Promise<BotProfile | null> {
  * Rejects on failure: `[]` must mean the server listed no templates, not that
  * the read failed (frontend/src/AGENTS.md → Client honesty rules).
  */
+export interface BotRosterRow {
+  id: string;
+  name: string;
+  display_name: string | null;
+  role: string;
+  department: string;
+  state: string;
+  last_heartbeat_at: string | null;
+  last_message?: { from: string; snippet: string; at: string } | null;
+  unread: number;
+}
+
+/**
+ * The fleet as a roster: one cheap read with each bot's latest inbox message
+ * and unread count — the data behind roster previews and badges.
+ */
+export async function fetchBotRoster(): Promise<BotRosterRow[]> {
+  const res = await apiFetch(`/bots/roster`);
+  const data = (await res.json()) as { bots?: BotRosterRow[] };
+  return Array.isArray(data.bots) ? data.bots : [];
+}
+
 export async function fetchBotTemplates(): Promise<BotTemplate[]> {
   const res = await apiFetch(`/bots/templates`);
   const data = await res.json();

@@ -275,6 +275,7 @@ export async function updatePluginCard(
     assignee?: string | null;
     priority?: string | null;
     estimate_hours?: number | null;
+    evidence?: string;
   },
 ): Promise<void> {
   await send(`${KANBAN_PLUGIN_BASE}/cards/${encodeURIComponent(cardId)}`, "PATCH", patch);

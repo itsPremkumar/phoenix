@@ -80,6 +80,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
+        .route("/api/bots/roster", get(bot_roster))
         .route("/api/bots/organization-chart", get(bot_organization_chart))
         .route("/api/bots/generate-org", post(bot_generate_org))
         .route(
@@ -1019,6 +1020,14 @@ async fn bot_escalate(
     Json(json!({"bot_id": bot_id, "escalated": true, "reason": reason})).into_response()
 }
 
+/// The evolution engine: draft a soul revision proposal from what the bot has
+/// actually been doing.
+///
+/// The draft is deterministic — measured facts, not invented ones — and it
+/// proposes, never applies: the active profile is unchanged until an operator
+/// reviews the proposal through the profile-review route. A caller that
+/// already holds a model-drafted soul supplies it in `soul`; the engine then
+/// attaches the measured evidence rather than inventing text.
 async fn bot_evolve(
     State(state): State<AppState>,
     Path(bot_id): Path<String>,
@@ -1027,15 +1036,130 @@ async fn bot_evolve(
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
-    // Evolution proposes a new soul; it does not change the active one.
-    let proposal = body.get("soul").and_then(Value::as_str).unwrap_or("");
-    if proposal.trim().is_empty() {
-        return api_error(StatusCode::BAD_REQUEST, "the proposed soul is required");
+
+    // ── the measured basis ────────────────────────────────────────────────
+    let usage = state
+        .store
+        .bot_usage_totals(&bot.id)
+        .await
+        .unwrap_or_default();
+    let events = state
+        .store
+        .bot_events(&bot.id, 50)
+        .await
+        .unwrap_or_default();
+    let unread = state
+        .store
+        .bot_inbox_unread_count(&bot.id)
+        .await
+        .unwrap_or(0);
+
+    let pauses = events
+        .iter()
+        .filter(|event| event.kind.contains("pause") || event.kind.contains("suspend"))
+        .count();
+    let resumes = events
+        .iter()
+        .filter(|event| event.kind.contains("resume") || event.kind.contains("wake"))
+        .count();
+    let errors = events
+        .iter()
+        .filter(|event| {
+            event
+                .kind
+                .contains("error") || event
+                .kind
+                .contains("fail")
+        })
+        .count();
+
+    let mut focus: Vec<String> = Vec::new();
+    if errors > 0 {
+        focus.push(format!(
+            "{errors} error/fail event(s) in recent history — tighten the failure-handling guidance"
+        ));
     }
+    if pauses > resumes && pauses > 0 {
+        focus.push(format!(
+            "the bot was paused {pauses} time(s) but resumed {resumes} — clarify when it should hold rather than stop"
+        ));
+    }
+    if unread > 0 {
+        focus.push(format!(
+            "{unread} unread inbox message(s) — sharpen triage rules so nothing waits"
+        ));
+    }
+    if usage.runs == 0 {
+        focus.push("no runs recorded yet — the first evolution lands after the bot has worked".into());
+    }
+
+    // ── the draft ─────────────────────────────────────────────────────────
+    let mut evidence = json!({
+        "runs": usage.runs,
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "cost_micros": usage.cost_micros,
+        "unread_inbox": unread,
+        "recent_event_kinds": events.iter().take(20).map(|event| event.kind.clone()).collect::<Vec<_>>(),
+    });
+    let proposed_soul = match body.get("soul").and_then(Value::as_str).map(str::to_string) {
+        Some(drafted) if !drafted.trim().is_empty() => drafted,
+        _ => {
+            let soul = bot.soul.clone().unwrap_or_default();
+            let mut evolved = soul.trim().is_empty().then(|| "## Evolution notes".to_string()).unwrap_or_else(|| format!("
+
+## Evolution notes (auto-draft, {} runs measured)
+", usage.runs));
+            for item in &focus {
+                evolved.push_str(&format!("- {item}
+"));
+            }
+            if focus.is_empty() {
+                evolved.push_str("- No adverse signals detected. Hold the current soul and measure again after the next work window.
+");
+            }
+            format!("{}
+{}", soul.trim(), evolved)
+        }
+    };
+    if let Some(suggested) = body.get("suggested_skills").and_then(Value::as_array) {
+        evidence["suggested_skills"] = json!(suggested);
+    }
+
+    let rationale = format!(
+        "Auto-drafted evolution from measured fleet data: {} run(s), {} error/fail event(s), pause/resume {}/{}, {} unread inbox message(s). Focus: {}",
+        usage.runs,
+        errors,
+        pauses,
+        resumes,
+        unread,
+        if focus.is_empty() { "hold and measure".into() } else { focus.join("; ") }
+    );
+    let evidence_text = serde_json::to_string(&evidence).ok();
+
+    let proposal = state
+        .store
+        .create_bot_profile_proposal(
+            &bot.id,
+            bot.version,
+            Some(proposed_soul.trim()),
+            &rationale,
+            evidence_text.as_deref(),
+            "evolution-engine",
+        )
+        .await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+
     Json(json!({
         "bot_id": bot.id,
-        "proposed": true,
-        "soul_length": proposal.len(),
+        "proposal": proposal,
+        "basis": {
+            "runs": usage.runs,
+            "errors": errors,
+            "pauses": pauses,
+            "resumes": resumes,
+            "unread_inbox": unread,
+        },
         "note": "the active profile is unchanged until an operator reviews the proposal",
     }))
     .into_response()
@@ -1324,6 +1448,51 @@ pub struct BotEventsFilterQuery {
     pub event_type: Option<String>,
     #[serde(default)]
     pub target: Option<String>,
+}
+
+/// `GET /api/bots/roster` — the fleet as a roster: one row per bot with its
+/// latest inbox message and unread count, so a client renders previews,
+/// timestamps and badges without N+1 reads from every screen.
+async fn bot_roster(State(state): State<AppState>) -> Response {
+    let bots = state
+        .store
+        .list_bots(None, None, 1000)
+        .await
+        .unwrap_or_default();
+    let mut rows = Vec::with_capacity(bots.len());
+    for bot in &bots {
+        let last = state
+            .store
+            .bot_inbox(&bot.id, false, 1)
+            .await
+            .unwrap_or_default()
+            .into_iter()
+            .next()
+            .map(|message| {
+                json!({
+                    "from": message.from_bot,
+                    "snippet": message.content.chars().take(160).collect::<String>(),
+                    "at": message.created_at,
+                })
+            });
+        let unread = state
+            .store
+            .bot_inbox_unread_count(&bot.id)
+            .await
+            .unwrap_or(0);
+        rows.push(json!({
+            "id": bot.id,
+            "name": bot.name,
+            "display_name": bot.display_name,
+            "role": bot.role,
+            "department": bot.department,
+            "state": bot.state,
+            "last_heartbeat_at": bot.last_heartbeat_at,
+            "last_message": last,
+            "unread": unread,
+        }));
+    }
+    Json(json!({ "bots": rows, "count": rows.len() })).into_response()
 }
 
 async fn bot_events(

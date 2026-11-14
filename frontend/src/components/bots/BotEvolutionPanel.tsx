@@ -1,0 +1,273 @@
+"use client";
+
+/**
+ * Bot Evolution panel — the self-improvement ledger.
+ *
+ * One place where the bot's growth is visible and governed: propose an
+ * evolution (the engine drafts from measured performance, events and inbox),
+ * review pending soul proposals (approve applies the soul through the normal
+ * journaled path; reject records the decision), and read the soul revision
+ * timeline. A bot never rewrites its own soul without an operator decision
+ * here.
+ */
+
+import { useCallback, useEffect, useState } from "react";
+
+import { Btn, inputCls } from "@/components/ui";
+import { apiFetch } from "@/lib/api-client";
+
+interface Proposal {
+  id: string;
+  bot_id: string;
+  base_version: number;
+  proposed_soul: string | null;
+  rationale: string;
+  evidence: string | null;
+  proposer: string;
+  state: string;
+  reviewer: string | null;
+  review_note: string | null;
+  created_at: string;
+  reviewed_at: string | null;
+}
+
+interface Revision {
+  revision: number;
+  soul: string | null;
+  source: string;
+  author: string;
+  note: string | null;
+  created_at: string;
+}
+
+interface SuggestedSkill {
+  name: string;
+  steps?: string[];
+}
+
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err));
+
+async function jsonGet<T>(path: string): Promise<T> {
+  const res = await apiFetch(path);
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return (await res.json()) as T;
+}
+
+async function jsonPost<T>(path: string, body: unknown): Promise<T> {
+  const res = await apiFetch(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body ?? {}),
+  });
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`;
+    try {
+      const parsed = (await res.json()) as Record<string, unknown>;
+      detail = String(parsed.detail ?? parsed.error ?? detail);
+    } catch {
+      // keep the status-only reason
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as T;
+}
+
+function parseEvidence(evidence: string | null): {
+  runs?: number;
+  errors?: number;
+  suggested_skills?: SuggestedSkill[];
+} {
+  if (!evidence) return {};
+  try {
+    return JSON.parse(evidence) as {
+      runs?: number;
+      errors?: number;
+      suggested_skills?: SuggestedSkill[];
+    };
+  } catch {
+    return {};
+  }
+}
+
+export function BotEvolutionPanel({ name, onChanged }: { name: string; onChanged?: () => void }) {
+  const [proposals, setProposals] = useState<Proposal[]>([]);
+  const [revisions, setRevisions] = useState<Revision[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [reviewNote, setReviewNote] = useState<Record<string, string>>({});
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    const enc = encodeURIComponent(name);
+    const [proposalsRes, revisionsRes] = await Promise.allSettled([
+      jsonGet<{ data?: Proposal[] }>(`/bots/${enc}/profile/proposals?limit=50`),
+      jsonGet<{ data?: Revision[] }>(`/bots/${enc}/profile/revisions?limit=50`),
+    ]);
+    setProposals(
+      proposalsRes.status === "fulfilled"
+        ? (proposalsRes.value.data ?? [])
+        : [],
+    );
+    setRevisions(
+      revisionsRes.status === "fulfilled" ? (revisionsRes.value.data ?? []) : [],
+    );
+    if (proposalsRes.status === "rejected" && revisionsRes.status === "rejected") {
+      setError(errText(proposalsRes.reason));
+    }
+    setLoading(false);
+  }, [name]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const propose = useCallback(async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await jsonPost(`/bots/${encodeURIComponent(name)}/evolve`, {});
+      await load();
+      onChanged?.();
+    } catch (err) {
+      setError(errText(err));
+    } finally {
+      setBusy(false);
+    }
+  }, [name, load, onChanged]);
+
+  const review = useCallback(
+    async (proposalId: string, approve: boolean) => {
+      setBusy(true);
+      setError(null);
+      try {
+        await jsonPost(
+          `/bots/${encodeURIComponent(name)}/profile/proposals/${encodeURIComponent(proposalId)}/review`,
+          { approve, ...(reviewNote[proposalId] ? { note: reviewNote[proposalId] } : {}) },
+        );
+        await load();
+        onChanged?.();
+      } catch (err) {
+        setError(errText(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    [name, load, onChanged, reviewNote],
+  );
+
+  const pending = proposals.filter((proposal) => proposal.state === "pending");
+  const decided = proposals.filter((proposal) => proposal.state !== "pending");
+
+  return (
+    <section className="space-y-2">
+      <div className="flex items-center gap-2 flex-wrap">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+          Evolution ledger
+        </h3>
+        <span className="flex-1" />
+        <Btn onClick={() => void propose()} disabled={busy}>
+          {busy ? "Drafting…" : "Propose evolution"}
+        </Btn>
+      </div>
+      <p className="text-[11px] text-muted-foreground">
+        The engine drafts a soul revision from the bot&apos;s measured runs,
+        events and inbox. Approval applies it as a journaled soul revision — a
+        bot never rewrites its own soul without a decision here.
+      </p>
+
+      {error && (
+        <p className="rounded-lg border border-destructive/40 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+          {error}
+        </p>
+      )}
+      {loading && <p className="text-[11px] text-muted-foreground">Reading the ledger…</p>}
+
+      {!loading && pending.length === 0 && decided.length === 0 && revisions.length === 0 && (
+        <p className="text-[11px] text-muted-foreground">
+          No proposals yet — propose the first evolution after the bot has some
+          work behind it.
+        </p>
+      )}
+
+      {pending.map((proposal) => {
+        const evidence = parseEvidence(proposal.evidence);
+        return (
+          <div key={proposal.id} className="rounded-xl border border-primary/40 bg-primary/5 p-2.5 space-y-1.5">
+            <p className="text-[11px] font-semibold">
+              Pending soul proposal · by {proposal.proposer} · base v{proposal.base_version}
+            </p>
+            <p className="text-[11px] text-muted-foreground">{proposal.rationale}</p>
+            {typeof evidence.runs === "number" && (
+              <p className="text-[10px] text-muted-foreground">
+                measured: {evidence.runs} run(s)
+                {typeof evidence.errors === "number" ? ` · ${evidence.errors} error/fail event(s)` : ""}
+              </p>
+            )}
+            {evidence.suggested_skills && evidence.suggested_skills.length > 0 && (
+              <p className="text-[10px] text-muted-foreground">
+                suggested skills:{" "}
+                {evidence.suggested_skills.map((skill) => skill.name).join(", ")}
+              </p>
+            )}
+            <details className="text-[11px]">
+              <summary className="cursor-pointer text-muted-foreground">proposed soul</summary>
+              <pre className="mt-1 whitespace-pre-wrap break-words rounded bg-muted/40 p-2 max-h-40 overflow-y-auto">
+                {proposal.proposed_soul ?? "(none — approval applies no soul change)"}
+              </pre>
+            </details>
+            <input
+              value={reviewNote[proposal.id] ?? ""}
+              onChange={(e) =>
+                setReviewNote((prev) => ({ ...prev, [proposal.id]: e.target.value }))
+              }
+              placeholder="Review note (optional)"
+              className={`${inputCls} text-[11px]`}
+              aria-label="Review note"
+            />
+            <div className="flex items-center gap-2">
+              <Btn onClick={() => void review(proposal.id, true)} disabled={busy}>
+                Approve &amp; apply
+              </Btn>
+              <Btn variant="ghost" onClick={() => void review(proposal.id, false)} disabled={busy}>
+                Reject
+              </Btn>
+            </div>
+          </div>
+        );
+      })}
+
+      {decided.map((proposal) => (
+        <div key={proposal.id} className="rounded-xl border border-border/60 p-2 space-y-0.5">
+          <p className="text-[11px] font-semibold">
+            {proposal.state === "approved" ? "✅ Approved" : "❌ Rejected"} · by{" "}
+            {proposal.proposer}
+            {proposal.reviewer ? ` · reviewed by ${proposal.reviewer}` : ""}
+          </p>
+          <p className="text-[11px] text-muted-foreground line-clamp-2">{proposal.rationale}</p>
+        </div>
+      ))}
+
+      {revisions.length > 0 && (
+        <div className="rounded-xl border border-border/60 bg-card/40 p-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            Soul revision timeline
+          </p>
+          <ol className="mt-1 space-y-0.5">
+            {[...revisions].reverse().map((revision) => (
+              <li key={revision.revision} className="text-[11px] flex gap-2">
+                <span className="font-mono shrink-0">v{revision.revision}</span>
+                <span className="text-muted-foreground">
+                  {revision.source} by {revision.author}
+                  {revision.note ? ` — ${revision.note}` : ""}
+                  {` · ${new Date(revision.created_at).toLocaleString()}`}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      )}
+    </section>
+  );
+}

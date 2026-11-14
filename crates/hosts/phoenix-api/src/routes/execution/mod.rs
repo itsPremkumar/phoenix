@@ -13,6 +13,7 @@ pub mod projects;
 pub mod repo_map;
 pub mod repo_twin;
 pub mod workflows;
+pub mod workspace_fs;
 pub mod world;
 
 use crate::AppState;
@@ -26,6 +27,7 @@ pub fn router() -> Router<AppState> {
         .merge(projects::router())
         .merge(project_instructions::router())
         .merge(repo_map::router())
+        .merge(workspace_fs::router())
         .merge(repo_twin::router())
         .merge(hashline::router())
         .merge(engines::router())

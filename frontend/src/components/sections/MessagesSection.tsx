@@ -57,6 +57,7 @@ import {
   type RoomRoster,
   type TreeNode,
 } from "@/lib/comm";
+import { createPluginCard, updatePluginCard } from "@/lib/kanban";
 import { updateGroupProfile } from "@/lib/groups-profile";
 import {
   breadcrumbText,
@@ -3077,6 +3078,44 @@ export function MessagesSection(props: {
                                                       {m.sender}
                                                     </span>
                                                   </BubbleAction>
+                                                  {sel?.kind === "group" && (
+                                                    <BubbleAction
+                                                      title="Make this a kanban card — the message becomes the card's description and evidence"
+                                                      onClick={() => {
+                                                        if (!sel || sel.kind !== "group") return;
+                                                        const roomName = sel.name;
+                                                        const cardMsg = m;
+                                                        void createPluginCard("default", {
+                                                          title:
+                                                            cardMsg.content.slice(0, 80) ||
+                                                            `From #${roomName}`,
+                                                          description: cardMsg.content,
+                                                          status: "todo",
+                                                          assignee: null,
+                                                        })
+                                                          .then((created) =>
+                                                            updatePluginCard(created.id, {
+                                                              evidence: `#${roomName} · by ${cardMsg.sender} · ${cardMsg.id}`,
+                                                            }),
+                                                          )
+                                                          .then(() => setError(null))
+                                                          .catch((e) =>
+                                                            setError(errMsg(e)),
+                                                          );
+                                                      }}
+                                                    >
+                                                      <span
+                                                        className="size-3 leading-none"
+                                                        aria-hidden="true"
+                                                      >
+                                                        🗂
+                                                      </span>
+                                                      <span className="sr-only">
+                                                        Make kanban card from message
+                                                        from {m.sender}
+                                                      </span>
+                                                    </BubbleAction>
+                                                  )}
                                                   <BubbleAction
                                                     title="Delete"
                                                     danger

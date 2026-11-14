@@ -1030,7 +1030,13 @@ async fn post_message(
         }
     }
 
-    if message.from_bot == "operator" || message.from_bot == "user" {
+    // Silence tokens: a message that carries [SILENT] or NO_REPLY asks the
+    // room's automation to stay quiet — no auto-acknowledgement turn. Agents
+    // use these to log without triggering a round of replies.
+    let silence_requested = ["[SILENT]", "NO_REPLY"]
+        .iter()
+        .any(|token| content.to_uppercase().contains(token));
+    if !silence_requested && (message.from_bot == "operator" || message.from_bot == "user") {
         for bot_target in &next_speakers {
             let reply_content = format!(
                 "@{} Acknowledged. Inspecting group context in #{} and standing by.",

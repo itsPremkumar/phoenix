@@ -1,9 +1,9 @@
 //! Owner-scoped bot and swarm lifecycle, workforce events, and dispatch contracts.
 
 use crate::{
-    BotPatch, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow, SwarmBudget,
-    SwarmMemberRow, SwarmPlanRevisionRow, SwarmRow, SwarmStrategy, SwarmTaskHandoffRow,
-    SwarmTaskRow, WorkforceEventRow,
+    BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRow, BotUsageTotals, KillSwitchRow,
+    SwarmBudget, SwarmMemberRow, SwarmPlanRevisionRow, SwarmRow, SwarmStrategy,
+    SwarmTaskHandoffRow, SwarmTaskRow, WorkforceEventRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{Budget, GoalId, Result, SwarmState};

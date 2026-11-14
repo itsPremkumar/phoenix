@@ -2188,6 +2188,24 @@ pub const CORE_SCHEMA: &[&str] = &[
     DEFINE INDEX IF NOT EXISTS bot_profile_revision_history ON TABLE bot_profile_revision FIELDS owner_id, bot_id, created_at;
     "#,
     r#"
+    DEFINE TABLE IF NOT EXISTS bot_profile_proposal SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS record_id ON TABLE bot_profile_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS owner_id ON TABLE bot_profile_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS bot_id ON TABLE bot_profile_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS base_version ON TABLE bot_profile_proposal TYPE number;
+    DEFINE FIELD IF NOT EXISTS proposed_soul ON TABLE bot_profile_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS rationale ON TABLE bot_profile_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS evidence ON TABLE bot_profile_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS proposer ON TABLE bot_profile_proposal TYPE string;
+    DEFINE FIELD IF NOT EXISTS state ON TABLE bot_profile_proposal TYPE string DEFAULT 'pending';
+    DEFINE FIELD IF NOT EXISTS reviewer ON TABLE bot_profile_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS review_note ON TABLE bot_profile_proposal TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE bot_profile_proposal TYPE datetime;
+    DEFINE FIELD IF NOT EXISTS reviewed_at ON TABLE bot_profile_proposal TYPE option<datetime>;
+    DEFINE INDEX IF NOT EXISTS bot_profile_proposal_bot ON TABLE bot_profile_proposal FIELDS owner_id, bot_id, created_at;
+    DEFINE INDEX IF NOT EXISTS bot_profile_proposal_state ON TABLE bot_profile_proposal FIELDS owner_id, state;
+    "#,
+    r#"
     DEFINE TABLE IF NOT EXISTS workforce_event SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
     DEFINE FIELD IF NOT EXISTS record_id ON TABLE workforce_event TYPE string;
     DEFINE FIELD IF NOT EXISTS owner_id ON TABLE workforce_event TYPE string;

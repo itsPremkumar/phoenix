@@ -309,8 +309,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let bot_plugin = Arc::new(phoenix_bot::PhoenixBotPlugin::new(bot_service.clone()));
     let kanban_plugin =
         Arc::new(phoenix_kanban::KanbanPlugin::new().with_service(kanban_service.clone()));
-    let projects_plugin =
-        Arc::new(phoenix_projects::ProjectsPlugin::new().with_service(projects_service.clone()));
+    let projects_plugin = Arc::new(
+        phoenix_projects::ProjectsPlugin::new()
+            .with_service(projects_service.clone())
+            .with_file_roots(config.security.workspace_roots.clone())
+            .with_file_read_only(config.security.read_only),
+    );
     let messages_plugin =
         Arc::new(phoenix_messages::MessagesPlugin::new().with_service(messages_service.clone()));
     let company_plugin =
