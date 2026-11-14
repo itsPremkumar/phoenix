@@ -42,6 +42,7 @@ import { projectViewUrl, companyViewUrl, workspaceViewUrl, type WorkspaceView } 
 import { BotModelConfigPanel } from "./BotModelConfigPanel";
 import { BotRoutinesPanel } from "./BotRoutinesPanel";
 import { BotEvolutionPanel } from "./BotEvolutionPanel";
+import { BotScreenPanel } from "./BotScreenPanel";
 import { CapabilityScopePanel } from "./CapabilityScopePanel";
 import { Modal } from "@/components/ui";
 import { BotDetailPanel } from "@/components/chat-shell/BotDetailPanel";
@@ -998,6 +999,9 @@ export function BotDetailView({ name }: { name: string }) {
 
       {/* ---- Model configuration (its own read, its own failure state) ---- */}
       <BotModelConfigPanel name={name} botModel={bot?.model ?? null} />
+
+      {/* ---- Per-bot visual screen & human takeover ---- */}
+      <BotScreenPanel name={name} />
 
       <p className="flex items-center gap-1.5 pt-2 text-[11px] text-muted-foreground">
         <Building2 className="size-3" />

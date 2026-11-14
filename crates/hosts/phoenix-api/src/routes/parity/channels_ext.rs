@@ -292,6 +292,11 @@ pub fn router() -> Router<AppState> {
         .route("/api/channels/{channel}/redeem", post(redeem_binding))
         .route("/api/channels/{channel}/activate", post(activate_channel))
         .route("/api/channels/{channel}/restart", post(restart_channel))
+        .route(
+            "/api/channels/{channel}/bind-bot",
+            get(get_channel_bot_binding).post(bind_channel_bot),
+        )
+        .route("/api/channels/{channel}/sync-commands", post(sync_channel_commands))
         .route("/api/channels/connections", get(list_connections))
         .route(
             "/api/channels/connections/{connection_id}",
@@ -1236,4 +1241,210 @@ async fn disconnect_channel(
         }
         Err(response) => response,
     }
+}
+
+/// Canonical per-channel bot binding + IM slash-command permission policy.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+pub(crate) struct ChannelBotBinding {
+    pub channel: String,
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    #[serde(default)]
+    pub default_thread_id: Option<String>,
+    #[serde(default)]
+    pub admin_principals: Vec<String>,
+    #[serde(default)]
+    pub user_allowed_commands: Vec<String>,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+pub(crate) fn default_user_allowed_commands() -> Vec<String> {
+    vec![
+        "help".into(),
+        "bots".into(),
+        "status".into(),
+        "say".into(),
+        "board".into(),
+        "rooms".into(),
+    ]
+}
+
+async fn get_channel_bot_binding(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(channel): Path<String>,
+) -> Response {
+    if let Err(response) = ledger_for(&state, &principal) {
+        return response;
+    }
+    let key = format!("channel.bot_binding.v1:{channel}");
+    let binding: Option<ChannelBotBinding> = state
+        .store
+        .kv_get(&key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    ok(json!({
+        "channel": channel,
+        "binding": binding,
+    }))
+}
+
+async fn bind_channel_bot(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(channel): Path<String>,
+    Json(body): Json<Value>,
+) -> Response {
+    let ledger = match ledger_for(&state, &principal) {
+        Ok(ledger) => ledger,
+        Err(response) => return response,
+    };
+    let bot_id = body
+        .get("bot_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some(ref bid) = bot_id {
+        if state.bots().get_bot(bid).await.ok().flatten().is_none() {
+            return not_found(format!("bot `{bid}`"));
+        }
+    }
+    let default_thread_id = body
+        .get("default_thread_id")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let admin_principals: Vec<String> = body
+        .get("admin_principals")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let user_allowed_commands: Vec<String> = body
+        .get("user_allowed_commands")
+        .and_then(Value::as_array)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_else(default_user_allowed_commands);
+
+    let binding = ChannelBotBinding {
+        channel: channel.clone(),
+        bot_id: bot_id.clone(),
+        default_thread_id,
+        admin_principals,
+        user_allowed_commands,
+        updated_at: crate::routes::iso_now(),
+    };
+    let key = format!("channel.bot_binding.v1:{channel}");
+    if let Err(error) = state
+        .store
+        .kv_set(&key, &serde_json::to_string(&binding).unwrap_or_default())
+        .await
+    {
+        return map_error(error);
+    }
+    if let Some(ref bid) = bot_id {
+        let bot_channels_key = format!("bot.channels.v1:{bid}");
+        let mut channels: Vec<String> = state
+            .store
+            .kv_get(&bot_channels_key)
+            .await
+            .ok()
+            .flatten()
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default();
+        if !channels.iter().any(|c| c == &channel) {
+            channels.push(channel.clone());
+            let _ = state
+                .store
+                .kv_set(&bot_channels_key, &serde_json::to_string(&channels).unwrap_or_default())
+                .await;
+        }
+    }
+    let _ = journal(
+        &ledger,
+        CONNECTION,
+        &channel,
+        "channel_bot_bound",
+        json!({ "channel": channel, "bot_id": bot_id }),
+    )
+    .await;
+    ok(json!({ "channel": channel, "binding": binding }))
+}
+
+/// Build platform-ready native slash-command menu entries from Phoenix's
+/// canonical server catalog (`CommandCatalog`).
+pub(crate) fn build_channel_slash_menu(
+    allowed_filter: Option<&[String]>,
+) -> Vec<Value> {
+    let catalog = phoenix_memory::brain::CommandCatalog::builtin()
+        .merge(crate::routes::command_handlers::alpha_system_catalog());
+    catalog
+        .commands
+        .iter()
+        .filter(|cmd| !cmd.review_gate)
+        .filter(|cmd| {
+            allowed_filter.is_none_or(|allowed| {
+                allowed.iter().any(|name| name.eq_ignore_ascii_case(&cmd.name))
+            })
+        })
+        .take(100)
+        .map(|cmd| {
+            let im_command = cmd.name.replace([':', '-'], "_").to_ascii_lowercase();
+            let desc: String = cmd.description.chars().take(256).collect();
+            json!({
+                "command": im_command,
+                "canonical_name": cmd.name,
+                "description": if desc.is_empty() { "Phoenix command".to_string() } else { desc },
+            })
+        })
+        .collect()
+}
+
+async fn sync_channel_commands(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(channel): Path<String>,
+) -> Response {
+    if let Err(response) = ledger_for(&state, &principal) {
+        return response;
+    }
+    let key = format!("channel.bot_binding.v1:{channel}");
+    let binding: Option<ChannelBotBinding> = state
+        .store
+        .kv_get(&key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok());
+    let user_menu = build_channel_slash_menu(
+        binding
+            .as_ref()
+            .map(|b| b.user_allowed_commands.as_slice()),
+    );
+    let admin_menu = build_channel_slash_menu(None);
+    ok(json!({
+        "channel": channel,
+        "user_menu": user_menu,
+        "admin_menu": admin_menu,
+        "user_count": user_menu.len(),
+        "admin_count": admin_menu.len(),
+    }))
 }

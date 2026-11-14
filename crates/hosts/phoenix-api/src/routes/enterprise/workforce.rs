@@ -76,6 +76,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/{bot_id}/handoff", post(bot_handoff))
         .route("/api/bots/{bot_id}/chat", get(bot_chat))
         .route("/api/bots/{bot_id}/dm-schema", get(bot_dm_schema))
+        .route("/api/bots/{bot_id}/screen", get(bot_screen_status))
+        .route("/api/bots/{bot_id}/screen/takeover", post(bot_screen_takeover))
+        .route("/api/bots/{bot_id}/screen/handback", post(bot_screen_handback))
+        .route("/api/bots/{bot_id}/skills/distill", post(bot_skill_distill))
         // Organisation-wide views.
         .route("/api/bots/departments", get(bot_departments))
         .route("/api/bots/events", get(bot_events))
@@ -1037,6 +1041,46 @@ async fn run_bot_routine(
         "scheduler",
         json!({ "routine": routine.name, "message_id": delivered.id }),
     );
+    // Push routine notification to any IM channels bound to this bot.
+    let bound_channels: Vec<String> = state
+        .store
+        .kv_get(&format!("bot.channels.v1:{}", bot.id))
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    if !bound_channels.is_empty() {
+        let manager = state.channels.read().await;
+        for channel_id in &bound_channels {
+            let binding_key = format!("channel.bot_binding.v1:{channel_id}");
+            if let Ok(Some(raw)) = state.store.kv_get(&binding_key).await {
+                if let Ok(binding) =
+                    serde_json::from_str::<crate::routes::parity::channels_ext::ChannelBotBinding>(&raw)
+                {
+                    if let Some(chat_id) = binding.default_thread_id.as_deref() {
+                        let target = phoenix_channels::ChannelTarget::new(
+                            channel_id.clone(),
+                            chat_id.to_string(),
+                        );
+                        let _ = manager
+                            .enqueue(
+                                &target,
+                                &phoenix_channels::OutboundMessage::Text {
+                                    text: format!(
+                                        "[{}] Routine '{}' ran at {}",
+                                        bot.name, routine.name, ran_at
+                                    ),
+                                },
+                                Some(&format!("routine:{}:{}", bot.id, delivered.id)),
+                            )
+                            .await;
+                    }
+                }
+            }
+        }
+        let _ = manager.flush_outbox().await;
+    }
     Json(json!({
         "delivered": delivered.id,
         "bot": bot.name,
@@ -4269,4 +4313,278 @@ fn subagent_json(subagent: &ManagedSubagentRow) -> Value {
 /// complete one.
 fn bot_json(bot: &phoenix_storage_surrealdb::BotRow) -> Value {
     phoenix_bot::bot_json(bot)
+}
+
+// ── Per-Bot Visual Screen & Human Takeover (Hermes Bot Screens parity) ──────
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
+struct BotScreenState {
+    #[serde(default)]
+    takeover_active: bool,
+    #[serde(default)]
+    takeover_by: Option<String>,
+    #[serde(default)]
+    takeover_at: Option<String>,
+    #[serde(default)]
+    active_thread_id: Option<String>,
+}
+
+async fn resolve_bot_by_id_or_name(state: &AppState, bot_id: &str) -> Option<phoenix_storage_surrealdb::BotRow> {
+    if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
+        return Some(bot);
+    }
+    state
+        .store
+        .list_bots(None, None, 500)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .find(|b| b.name == bot_id)
+}
+
+async fn bot_screen_status(State(state): State<AppState>, Path(bot_id): Path<String>) -> Response {
+    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let screen_key = format!("bot.screen.v1:{}", bot.id);
+    let mut screen: BotScreenState = state
+        .store
+        .kv_get(&screen_key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    if screen.active_thread_id.is_none() {
+        let meta: Value = serde_json::from_str(&bot.metadata).unwrap_or(Value::Null);
+        screen.active_thread_id = meta
+            .get("active_thread_id")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+    }
+    let stream_url = screen
+        .active_thread_id
+        .as_deref()
+        .map(|tid| format!("/api/threads/{tid}/browser/stream"));
+    Json(json!({
+        "bot_id": bot.id,
+        "bot_name": bot.name,
+        "bot_state": bot.state,
+        "takeover_active": screen.takeover_active,
+        "takeover_by": screen.takeover_by,
+        "takeover_at": screen.takeover_at,
+        "active_thread_id": screen.active_thread_id,
+        "stream_url": stream_url,
+    }))
+    .into_response()
+}
+
+async fn bot_screen_takeover(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(bot_id): Path<String>,
+) -> Response {
+    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let screen_key = format!("bot.screen.v1:{}", bot.id);
+    let mut screen: BotScreenState = state
+        .store
+        .kv_get(&screen_key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    screen.takeover_active = true;
+    screen.takeover_by = Some(principal.id.clone());
+    screen.takeover_at = Some(chrono::Utc::now().to_rfc3339());
+    if let Err(error) = state
+        .store
+        .kv_set(&screen_key, &serde_json::to_string(&screen).unwrap_or_default())
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let paused = state
+        .bots()
+        .pause_bot(&bot.id, "human screen takeover", "operator")
+        .await
+        .ok();
+    crate::routes::collaboration::live::publish_room_event(
+        &bot.name,
+        "screen_takeover",
+        "operator",
+        json!({ "bot_id": bot.id, "takeover_active": true }),
+    );
+    Json(json!({
+        "bot_id": bot.id,
+        "bot_name": bot.name,
+        "takeover_active": true,
+        "takeover_at": screen.takeover_at,
+        "bot_state": paused.map(|b| b.state).unwrap_or_else(|| bot.state),
+    }))
+    .into_response()
+}
+
+async fn bot_screen_handback(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let screen_key = format!("bot.screen.v1:{}", bot.id);
+    let mut screen: BotScreenState = state
+        .store
+        .kv_get(&screen_key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    screen.takeover_active = false;
+    if let Err(error) = state
+        .store
+        .kv_set(&screen_key, &serde_json::to_string(&screen).unwrap_or_default())
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let resumed = state.bots().resume_bot(&bot.id, "operator").await.ok();
+    crate::routes::collaboration::live::publish_room_event(
+        &bot.name,
+        "screen_handback",
+        "operator",
+        json!({ "bot_id": bot.id, "takeover_active": false }),
+    );
+    Json(json!({
+        "bot_id": bot.id,
+        "bot_name": bot.name,
+        "takeover_active": false,
+        "bot_state": resumed.map(|b| b.state).unwrap_or_else(|| bot.state),
+    }))
+    .into_response()
+}
+
+// ── Closed-Loop Procedural Skill Authoring ───────────────────────────────────
+
+#[derive(Debug, Deserialize)]
+struct DistillSkillRequest {
+    skill_name: String,
+    description: String,
+    #[serde(default)]
+    steps: Vec<String>,
+    #[serde(default)]
+    evidence: Option<String>,
+}
+
+/// Build a valid `SKILL.md` draft from a completed multi-step run.
+pub(crate) fn format_distilled_skill_md(
+    skill_name: &str,
+    description: &str,
+    steps: &[String],
+    evidence: Option<&str>,
+) -> String {
+    let clean_desc = description.replace(['\r', '\n'], " ").replace("---", "-");
+    let mut out = format!(
+        "---\nname: {skill_name}\ndescription: {clean_desc}\n---\n\n# {skill_name}\n\n{clean_desc}\n\n## Procedure\n"
+    );
+    if steps.is_empty() {
+        out.push_str("1. Execute the documented workflow and verify outputs.\n");
+    } else {
+        for (idx, step) in steps.iter().enumerate() {
+            out.push_str(&format!("{}. {}\n", idx + 1, step.trim()));
+        }
+    }
+    if let Some(ev) = evidence.filter(|e| !e.trim().is_empty()) {
+        out.push_str(&format!("\n## Evidence\n{}\n", ev.trim()));
+    }
+    out
+}
+
+async fn bot_skill_distill(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<DistillSkillRequest>,
+) -> Response {
+    let Some(bot) = resolve_bot_by_id_or_name(&state, &bot_id).await else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let name = body.skill_name.trim().to_ascii_lowercase();
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "skill_name must be 1-64 lowercase alphanumeric or hyphen characters",
+        );
+    }
+    if body.description.trim().is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "description is required");
+    }
+    let content = format_distilled_skill_md(
+        &name,
+        body.description.trim(),
+        &body.steps,
+        body.evidence.as_deref(),
+    );
+    let proposal_id = format!("skprop_{}", uuid::Uuid::now_v7().simple());
+    let proposal = json!({
+        "id": proposal_id,
+        "bot_id": bot.id,
+        "bot_name": bot.name,
+        "skill_name": name,
+        "description": body.description.trim(),
+        "content": content,
+        "state": "pending_review",
+        "created_at": chrono::Utc::now().to_rfc3339(),
+    });
+    let key = "skill.proposals.distilled.v1";
+    let mut proposals: Vec<Value> = state
+        .store
+        .kv_get(key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    proposals.insert(0, proposal.clone());
+    if let Err(error) = state
+        .store
+        .kv_set(key, &serde_json::to_string(&proposals).unwrap_or_default())
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    (
+        StatusCode::CREATED,
+        Json(json!({
+            "proposal": proposal,
+            "requires_review": true,
+        })),
+    )
+        .into_response()
+}
+
+#[cfg(test)]
+mod hermes_parity_tests {
+    use super::*;
+
+    #[test]
+    fn distilled_skill_markdown_has_valid_frontmatter_and_steps() {
+        let md = format_distilled_skill_md(
+            "triage-prs",
+            "Triage open pull requests",
+            &["Fetch open PRs".into(), "Label by risk".into()],
+            Some("run-123 passed"),
+        );
+        assert!(md.starts_with("---\nname: triage-prs\ndescription: Triage open pull requests\n---\n"));
+        assert!(md.contains("1. Fetch open PRs"));
+        assert!(md.contains("2. Label by risk"));
+        assert!(md.contains("run-123 passed"));
+    }
 }
