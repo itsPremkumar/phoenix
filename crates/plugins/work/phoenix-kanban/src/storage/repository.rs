@@ -76,4 +76,22 @@ pub trait KanbanRepository: Send + Sync {
     ) -> Result<()> {
         Ok(())
     }
+
+    /// The board's recurring card definitions. A store without them answers
+    /// empty, so a test double needs no override.
+    async fn list_recurring(
+        &self,
+        _board_id: &str,
+    ) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        Ok(Vec::new())
+    }
+
+    /// Replace the board's recurring definitions with this list.
+    async fn save_recurring(
+        &self,
+        _board_id: &str,
+        _defs: &[crate::domain::RecurringCardDef],
+    ) -> Result<()> {
+        Ok(())
+    }
 }

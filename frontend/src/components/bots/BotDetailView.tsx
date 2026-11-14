@@ -23,7 +23,8 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { ArrowLeft, Building2, FlaskConical, PencilLine, RefreshCw, Trash2 } from "lucide-react";
 
-import { botDisplayName, botInitials, type BotProfile } from "@/types/bots";
+import { botDisplayName, type BotProfile } from "@/types/bots";
+import { botFaceDataUrl } from "@/lib/bot-face";
 import { botSmokeBadge, deleteBot, runBotSmoke } from "@/lib/bots";
 import {
   fetchBotDetail,
@@ -203,7 +204,15 @@ export function BotDetailView({ name }: { name: string }) {
       {/* ---- Header ---- */}
       <header className="flex items-start gap-4">
         <div className="flex size-16 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-600 to-blue-600 text-xl font-bold text-white">
-          {bot ? botInitials(bot) : "?"}
+          {bot ? (
+            <img
+              src={botFaceDataUrl(bot.name)}
+              alt=""
+              className="size-16 rounded-2xl"
+            />
+          ) : (
+            "?"
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-2">

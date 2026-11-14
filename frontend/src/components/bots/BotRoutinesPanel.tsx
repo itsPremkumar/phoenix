@@ -13,6 +13,7 @@ import {
   type BotRoutines,
 } from "@/lib/bot-routines";
 import { errMsg } from "@/lib/http";
+import { apiFetch } from "@/lib/api-client";
 import { pauseTask, resumeTask } from "@/lib/scheduled";
 import { Notice, VerbatimBadge } from "./detail-primitives";
 
@@ -54,6 +55,39 @@ export function BotRoutinesPanel({
   }));
   const [busy, setBusy] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The routine whose "run now" delivery just went out (row highlight). */
+  const [ranNow, setRanNow] = useState<string | null>(null);
+  const [runError, setRunError] = useState<string | null>(null);
+
+  /** Fire the routine NOW: the steps land in the bot's inbox from the
+      scheduler, and the bot's next turn processes them like any other work. */
+  const runNow = async (routineName: string) => {
+    const key = `run:${routineName}`;
+    setBusy(key);
+    setRunError(null);
+    try {
+      const res = await apiFetch(
+        `/bots/${encodeURIComponent(name)}/routines/${encodeURIComponent(routineName)}/run`,
+        { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" },
+      );
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const parsed = (await res.json()) as Record<string, unknown>;
+          detail = String(parsed.error ?? parsed.detail ?? detail);
+        } catch {
+          // keep the status-only reason
+        }
+        throw new Error(detail);
+      }
+      setRanNow(routineName);
+      await onChanged();
+    } catch (err) {
+      setRunError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(null);
+    }
+  };
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -348,6 +382,7 @@ export function BotRoutinesPanel({
                             </button>
                           </>
                         ) : (
+                          <>
                           <button
                             type="button"
                             disabled={busy !== null}
@@ -357,6 +392,23 @@ export function BotRoutinesPanel({
                           >
                             <Trash2 className="size-3" /> Delete
                           </button>
+                          <button
+                            type="button"
+                            disabled={busy !== null}
+                            onClick={() => void runNow(routine.name)}
+                            title="Deliver the routine's steps into the bot's inbox now — its next turn processes them"
+                            className="flex items-center gap-1 rounded-md border border-primary/40 px-1.5 py-0.5 text-[11px] text-primary hover:bg-primary/10 disabled:opacity-50"
+                          >
+                            {busy === `run:${routine.name}` ? (
+                              <Loader2 className="size-3 animate-spin" />
+                            ) : ranNow === routine.name ? (
+                              "✓ delivered"
+                            ) : (
+                              <Play className="size-3" />
+                            )}
+                            {ranNow === routine.name ? "Delivered" : "Run now"}
+                          </button>
+                          </>
                         )}
                       </div>
                     </td>
@@ -365,6 +417,11 @@ export function BotRoutinesPanel({
               })}
             </tbody>
           </table>
+      {runError && (
+        <Notice tone="warn">
+          The routine run was refused: {runError}
+        </Notice>
+      )}
         </div>
       )}
 

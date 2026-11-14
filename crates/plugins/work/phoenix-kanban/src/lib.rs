@@ -88,7 +88,7 @@ impl PhoenixTool for KanbanServiceTool {
                 "properties": {
                     "action": {
                         "type": "string",
-                        "enum": ["list", "create", "move", "update", "delete", "metrics", "work_start", "work_stop", "time_log", "deps_set", "wip_get", "wip_set"]
+                        "enum": ["list", "create", "move", "update", "delete", "metrics", "work_start", "work_stop", "time_log", "deps_set", "wip_get", "wip_set", "recurring_set", "recurring_list", "recurring_instantiate"]
                     },
                     "board_id": { "type": "string", "default": "default" },
                     "card_id": { "type": "string" },
@@ -325,6 +325,89 @@ impl PhoenixTool for KanbanServiceTool {
                 }
                 Err(err) => ToolOutput::error(format!("Failed to read WIP limits: {err}")),
             },
+            "recurring_set" => {
+                let Some(title) = arguments["title"].as_str() else {
+                    return ToolOutput::error("title is required for recurring_set");
+                };
+                let trigger = arguments.get("trigger").cloned().unwrap_or(json!({"every_seconds": 86400}));
+                let def = crate::domain::RecurringCardDef {
+                    id: format!("rec-{}", uuid::Uuid::new_v4()),
+                    board_id: board_id.to_string(),
+                    title: title.trim().to_string(),
+                    description: arguments["description"].as_str().map(str::to_string),
+                    status: arguments["status"].as_str().unwrap_or("todo").to_string(),
+                    priority: arguments["priority"].as_str().map(str::to_string),
+                    assignee: arguments["assignee"].as_str().map(str::to_string),
+                    trigger,
+                    last_instantiated: None,
+                    created_by: actor.clone(),
+                };
+                let mut defs = self.service.recurring_definitions(board_id).await.unwrap_or_default();
+                defs.push(def.clone());
+                if defs.len() > 100 {
+                    defs.truncate(100);
+                }
+                match self
+                    .service
+                    .set_recurring_definitions(board_id, defs, &actor)
+                    .await
+                {
+                    Ok(_) => ToolOutput::ok(format!(
+                        "Recurring card '{}' set on board '{board_id}'",
+                        def.title
+                    ))
+                    .with_structured(json!({ "definition": def })),
+                    Err(err) => {
+                        ToolOutput::error(format!("Failed to set recurring card: {err}"))
+                    }
+                }
+            }
+            "recurring_list" => {
+                match self.service.recurring_definitions(board_id).await {
+                    Ok(defs) => {
+                        let now = chrono::Utc::now();
+                        let rows: Vec<Value> = defs
+                            .iter()
+                            .map(|def| {
+                                let (due, reason) =
+                                    crate::services::KanbanService::recurring_is_due(def, now);
+                                let mut value =
+                                    serde_json::to_value(def).unwrap_or(Value::Null);
+                                value["due"] = json!(due);
+                                value["due_reason"] = json!(reason);
+                                value
+                            })
+                            .collect();
+                        ToolOutput::ok(format!(
+                            "Found {} recurring card definition(s) on board '{board_id}'",
+                            rows.len()
+                        ))
+                        .with_structured(json!({ "recurring": rows }))
+                    }
+                    Err(err) => {
+                        ToolOutput::error(format!("Failed to list recurring cards: {err}"))
+                    }
+                }
+            }
+            "recurring_instantiate" => {
+                let Some(def_id) = arguments["def_id"].as_str() else {
+                    return ToolOutput::error("def_id is required for recurring_instantiate");
+                };
+                match self
+                    .service
+                    .instantiate_recurring(board_id, def_id, &actor)
+                    .await
+                {
+                    Ok(card) => ToolOutput::ok(format!(
+                        "Instantiated recurring card '{}' ({})",
+                        card.title, card.id
+                    ))
+                    .with_structured(serde_json::to_value(card).unwrap_or_default()),
+                    Err(err) => {
+                        ToolOutput::error(format!("Failed to instantiate: {err}"))
+                    }
+                }
+            }
             "wip_set" => {
                 let Some(Value::Object(map)) = arguments.get("limits") else {
                     return ToolOutput::error(

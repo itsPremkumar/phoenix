@@ -81,6 +81,15 @@ pub fn router() -> Router<AppState> {
         .route("/api/bots/events", get(bot_events))
         .route("/api/bots/health/overview", get(bot_health_overview))
         .route("/api/bots/roster", get(bot_roster))
+        .route(
+            "/api/bots/{bot_id}/routines/due",
+            get(bot_routines_due),
+        )
+        .route(
+            "/api/bots/{bot_id}/routines/{routine_name}/run",
+            post(run_bot_routine),
+        )
+        .route("/api/bots/roster", get(bot_roster))
         .route("/api/bots/organization-chart", get(bot_organization_chart))
         .route("/api/bots/generate-org", post(bot_generate_org))
         .route(
@@ -880,6 +889,161 @@ async fn delete_bot_routine(
         Ok(false) => api_error(StatusCode::NOT_FOUND, "routine not found"),
         Err(error) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
     }
+}
+
+/// Whether a routine's trigger says it is due now.
+///
+/// Interval triggers (`{"every_seconds": N}`) are due when
+/// `last change + N <= now`. Daily cron triggers are due when they have not
+/// run today. Anything unparseable is reported as not-due with the reason, so
+/// a malformed trigger is visible instead of silently never firing.
+fn routine_is_due(routine: &BotRoutineRow, now: chrono::DateTime<chrono::Utc>) -> (bool, String) {
+    let trigger: Value = serde_json::from_str(&routine.trigger).unwrap_or(Value::Null);
+    let kind = trigger
+        .get("schedule_type")
+        .and_then(Value::as_str)
+        .unwrap_or("interval");
+    let last = routine
+        .updated_at
+        .clone()
+        .unwrap_or_else(|| routine.created_at.clone());
+    let last_stamp = chrono::DateTime::parse_from_rfc3339(&last)
+        .map(|stamp| stamp.with_timezone(&chrono::Utc))
+        .unwrap_or(now);
+    match kind {
+        "interval" => {
+            let seconds = trigger
+                .get("every_seconds")
+                .or_else(|| trigger.get("interval_seconds"))
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            if seconds == 0 {
+                return (false, "interval trigger has no every_seconds".into());
+            }
+            (
+                now.timestamp() - last_stamp.timestamp() >= seconds as i64,
+                format!("every {seconds}s, last run {last}"),
+            )
+        }
+        "cron" | "daily" => {
+            let last_day = last_stamp.format("%Y-%m-%d").to_string();
+            let today = now.format("%Y-%m-%d").to_string();
+            (
+                last_day != today,
+                format!("daily trigger, last run {last}"),
+            )
+        }
+        other => (false, format!("unknown trigger kind '{other}'")),
+    }
+}
+
+/// `GET /api/bots/{bot}/routines/due` — the routines whose triggers say they
+/// should fire now, with the reason each is (or is not) due.
+async fn bot_routines_due(
+    State(state): State<AppState>,
+    Path(bot_id): Path<String>,
+) -> Response {
+    let routines = state
+        .bot_config()
+        .list_routines(&bot_id)
+        .await
+        .unwrap_or_default();
+    let now = chrono::Utc::now();
+    let rows: Vec<Value> = routines
+        .iter()
+        .map(|routine| {
+            let (due, reason) = routine_is_due(routine, now);
+            let mut value = routine_json(routine);
+            value["due"] = json!(due);
+            value["due_reason"] = json!(reason);
+            value
+        })
+        .collect();
+    let due_count = rows
+        .iter()
+        .filter(|row| row["due"] == json!(true))
+        .count();
+    Json(json!({
+        "bot": bot_id,
+        "routines": rows,
+        "due_count": due_count,
+        "count": rows.len(),
+    }))
+    .into_response()
+}
+
+/// `POST /api/bots/{bot}/routines/{name}/run` — fire a routine NOW.
+///
+/// The routine's steps are delivered into the bot's inbox as a structured
+/// `routine` message from the scheduler — the same inbox every other message
+/// uses — and the run counter is recorded. No new execution path, no approval
+/// bypass: the bot's next turn processes it like any other work item.
+async fn run_bot_routine(
+    State(state): State<AppState>,
+    Path((bot_id, routine_name)): Path<(String, String)>,
+) -> Response {
+    let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
+        return api_error(StatusCode::NOT_FOUND, "bot not found");
+    };
+    let routine = state
+        .bot_config()
+        .list_routines(&bot.name)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .find(|routine| routine.name == routine_name)
+        .ok_or_else(|| {
+            api_error(
+                StatusCode::NOT_FOUND,
+                format!("routine '{routine_name}' not found for this bot"),
+            )
+        })?;
+    if routine.state != "active" {
+        return api_error(
+            StatusCode::CONFLICT,
+            format!("routine '{routine_name}' is {} and cannot run", routine.state),
+        );
+    }
+    let steps: Value = serde_json::from_str(&routine.steps).unwrap_or(json!([]));
+    let delivered = state
+        .store
+        .send_agent_message(
+            None,
+            Some(format!("routine:{}", routine.name).as_str()),
+            "scheduler",
+            Some(bot.name.as_str()),
+            Some("routine"),
+            &format!(
+                "Routine '{}' is due. Steps: {}",
+                routine.name,
+                serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
+            ),
+            Some(&json!({ "routine": routine.name, "steps": steps }).to_string()),
+            None,
+        )
+        .await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+    let ran_at = chrono::Utc::now().to_rfc3339();
+    if let Err(error) = state
+        .bot_config()
+        .mark_routine_run(&bot.name, &routine.name, &ran_at)
+        .await
+    {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    crate::routes::collaboration::live::publish_room_event(
+        &bot.name,
+        "routine",
+        "scheduler",
+        json!({ "routine": routine.name, "message_id": delivered.id }),
+    );
+    Json(json!({
+        "delivered": delivered.id,
+        "bot": bot.name,
+        "routine": routine.name,
+        "ran_at": ran_at,
+    }))
+    .into_response()
 }
 
 /// The bot's state: whether it is running, paused, or finished.

@@ -25,6 +25,7 @@ import {
   listRoomTemplates,
   createRoomFromTemplate,
   markRoomMessageRead,
+  escalateRoom,
   addRoomMember,
   removeRoomMember,
   type RoomPoll,
@@ -59,6 +60,7 @@ import {
 } from "@/lib/comm";
 import { createPluginCard, updatePluginCard } from "@/lib/kanban";
 import { updateGroupProfile } from "@/lib/groups-profile";
+import { botFaceDataUrl } from "@/lib/bot-face";
 import {
   breadcrumbText,
   membershipHeadline,
@@ -592,6 +594,11 @@ export function MessagesSection(props: {
     roster.forEach((r) => {
       const a = r.avatar ? String(r.avatar) : "";
       if (a && !map[r.name]) map[r.name] = a;
+    });
+    // Every bot gets a deterministic generated face as the last fallback, so
+    // a roster never renders bare initials where a face could be (B3).
+    Object.keys(botAvatars ?? {}).forEach((name) => {
+      if (!map[name]) map[name] = botFaceDataUrl(name);
     });
     return map;
   }, [botAvatars, roster]);
@@ -3352,6 +3359,21 @@ export function MessagesSection(props: {
                         title="Only the operator and lead members may post in a broadcast room"
                       >
                         Broadcast
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!sel) return;
+                          const subject = window.prompt("Escalation subject — what needs the operator?");
+                          if (!subject || !subject.trim()) return;
+                          void escalateRoom(sel.name, subject.trim(), OPERATOR)
+                            .then(() => setError(null))
+                            .catch((e) => setError(errMsg(e)));
+                        }}
+                        className="rounded-full border border-amber-500/50 px-2 py-0.5 text-amber-600 hover:bg-amber-500/10 cursor-pointer"
+                        title="Post a structured escalation — the operator's needs-you surface"
+                      >
+                        ⛔ Escalate
                       </button>
                       <button
                         type="button"

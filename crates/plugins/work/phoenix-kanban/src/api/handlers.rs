@@ -146,12 +146,40 @@ pub async fn list_cards(
         .list_cards(board_id, status_filter, assignee_filter)
         .await
     {
-        Ok(cards) => Json(json!({
-            "cards": cards,
-            "tasks": cards, // Compatibility with legacy frontend
-            "count": cards.len()
-        }))
-        .into_response(),
+        Ok(cards) => {
+            let now = chrono::Utc::now();
+            // SLA signals, computed server-side so automations and the UI read
+            // the same facts: a card past its deadline is overdue; a card
+            // untouched for 7+ days is stale. Not-done only — a finished card
+            // is never overdue.
+            let cards: Vec<Value> = cards
+                .iter()
+                .map(|card| {
+                    let mut value = serde_json::to_value(card).unwrap_or(Value::Null);
+                    let not_done = card.status.as_str() != "done";
+                    let overdue = not_done
+                        && card
+                            .deadline
+                            .as_deref()
+                            .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
+                            .map(|deadline| deadline.with_timezone(&now) < *now)
+                            .unwrap_or(false);
+                    let stale = not_done
+                        && now.signed_duration_since(card.updated_at).num_days() >= 7;
+                    if let Some(object) = value.as_object_mut() {
+                        object.insert("overdue".into(), json!(overdue));
+                        object.insert("stale".into(), json!(stale));
+                    }
+                    value
+                })
+                .collect();
+            Json(json!({
+                "cards": cards,
+                "tasks": cards, // Compatibility with legacy frontend
+                "count": cards.len()
+            }))
+            .into_response()
+        }
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": err.to_string()})),
@@ -503,4 +531,175 @@ pub async fn events_stream(State(state): State<KanbanApiState>) -> Response {
     Sse::new(stream)
         .keep_alive(axum::response::sse::KeepAlive::default())
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+pub struct RecurringBoardQuery {
+    pub board_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct CreateRecurringRequest {
+    pub board_id: Option<String>,
+    pub title: String,
+    pub description: Option<String>,
+    pub status: Option<String>,
+    pub priority: Option<String>,
+    pub assignee: Option<String>,
+    pub trigger: Value,
+}
+
+fn board_of(query: &BoardScope) -> String {
+    query.board_id.as_deref().unwrap_or("default").to_string()
+}
+
+pub async fn list_recurring(
+    State(state): State<KanbanApiState>,
+    Query(query): Query<RecurringBoardQuery>,
+) -> Response {
+    let board = board_of(&query);
+    match state.service.recurring_definitions(&board).await {
+        Ok(defs) => Json(json!({ "recurring": defs, "count": defs.len() })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn create_recurring(
+    State(state): State<KanbanApiState>,
+    Query(query): Query<BoardScope>,
+    Json(mut def): Json<crate::domain::RecurringCardDef>,
+) -> Response {
+    let board = board_of(&query);
+    if def.title.trim().is_empty() {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({"error": "the recurring card needs a title"})),
+        )
+            .into_response();
+    }
+    def.board_id = board.clone();
+    def.id = format!("rec-{}", uuid::Uuid::new_v4());
+    if def.created_by.is_empty() {
+        def.created_by = "operator".into();
+    }
+    let mut defs = match state.service.recurring_definitions(&board).await {
+        Ok(defs) => defs,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": err.to_string()})),
+            )
+                .into_response()
+        }
+    };
+    defs.push(def.clone());
+    match state
+        .service
+        .set_recurring_definitions(&board, defs, "operator")
+        .await
+    {
+        Ok(_) => (StatusCode::CREATED, Json(json!({ "definition": def }))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn delete_recurring(
+    State(state): State<KanbanApiState>,
+    Path(def_id): Path<String>,
+    Query(query): Query<BoardScope>,
+) -> Response {
+    let board = board_of(&query);
+    let defs = match state.service.recurring_definitions(&board).await {
+        Ok(defs) => defs,
+        Err(err) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": err.to_string()})),
+            )
+                .into_response()
+        }
+    };
+    let remaining: Vec<crate::domain::RecurringCardDef> = defs
+        .into_iter()
+        .filter(|def| def.id != def_id)
+        .collect();
+    match state
+        .service
+        .set_recurring_definitions(&board, remaining, "operator")
+        .await
+    {
+        Ok(_) => Json(json!({ "deleted": def_id })).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn recurring_due(
+    State(state): State<KanbanApiState>,
+    Query(query): Query<RecurringBoardQuery>,
+) -> Response {
+    let board = board_of(&query);
+    match state.service.recurring_definitions(&board).await {
+        Ok(defs) => {
+            let now = chrono::Utc::now();
+            let rows: Vec<Value> = defs
+                .iter()
+                .map(|def| {
+                    let (due, reason) =
+                        crate::services::KanbanService::recurring_is_due(def, now);
+                    let mut value = serde_json::to_value(def).unwrap_or(Value::Null);
+                    value["due"] = json!(due);
+                    value["due_reason"] = json!(reason);
+                    value
+                })
+                .collect();
+            let due_count = rows
+                .iter()
+                .filter(|row| row["due"] == json!(true))
+                .count();
+            Json(json!({
+                "board": board,
+                "recurring": rows,
+                "due_count": due_count,
+                "count": rows.len(),
+            }))
+            .into_response()
+        }
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
+}
+
+pub async fn instantiate_recurring(
+    State(state): State<KanbanApiState>,
+    Path(def_id): Path<String>,
+    Query(query): Query<BoardScope>,
+) -> Response {
+    let board = board_of(&query);
+    match state
+        .service
+        .instantiate_recurring(&board, &def_id, "operator")
+        .await
+    {
+        Ok(card) => (StatusCode::CREATED, Json(card)).into_response(),
+        Err(err) => (
+            StatusCode::CONFLICT,
+            Json(json!({"error": err.to_string()})),
+        )
+            .into_response(),
+    }
 }

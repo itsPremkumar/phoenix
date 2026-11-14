@@ -1,8 +1,9 @@
 //! Kanban business service.
 
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::sync::Arc;
 
 use crate::domain::{
@@ -462,6 +463,134 @@ impl KanbanService {
         limit: usize,
     ) -> Result<Vec<crate::domain::MetricsSnapshot>> {
         self.repository.metrics_history(board_id, limit).await
+    }
+
+    // -------------------------------------------------- recurring cards
+
+    /// The board's recurring card definitions.
+    pub async fn recurring_definitions(
+        &self,
+        board_id: &str,
+    ) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        self.repository.list_recurring(board_id).await
+    }
+
+    /// Replace the board's recurring definitions.
+    pub async fn set_recurring_definitions(
+        &self,
+        board_id: &str,
+        defs: Vec<crate::domain::RecurringCardDef>,
+        actor: &str,
+    ) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        self.repository.save_recurring(board_id, &defs).await?;
+        let event = BoardEvent::new(
+            "recurring_set",
+            actor,
+            format!(
+                "Recurring card definitions set for board '{board_id}': {}",
+                defs.len()
+            ),
+        );
+        let _ = self.repository.log_event(&event).await;
+        self.publish(&event);
+        Ok(defs)
+    }
+
+    /// Whether a recurring definition is due now. Interval triggers are due
+    /// when `last instantiation + N <= now`; daily triggers when they have
+    /// not instantiated today.
+    pub fn recurring_is_due(
+        def: &crate::domain::RecurringCardDef,
+        now: chrono::DateTime<chrono::Utc>,
+    ) -> (bool, String) {
+        let kind = def
+            .trigger
+            .get("schedule_type")
+            .and_then(Value::as_str)
+            .or_else(|| def.trigger.get("kind").and_then(Value::as_str))
+            .unwrap_or("interval");
+        let last = def
+            .last_instantiated
+            .clone()
+            .unwrap_or_else(|| "1970-01-01T00:00:00Z".to_string());
+        let last_stamp = chrono::DateTime::parse_from_rfc3339(&last)
+            .map(|stamp| stamp.with_timezone(&chrono::Utc))
+            .unwrap_or(now);
+        match kind {
+            "interval" => {
+                let seconds = def
+                    .trigger
+                    .get("every_seconds")
+                    .or_else(|| def.trigger.get("interval_seconds"))
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0);
+                if seconds == 0 {
+                    return (false, "interval trigger has no every_seconds".into());
+                }
+                (
+                    now.timestamp() - last_stamp.timestamp() >= seconds as i64,
+                    format!("every {seconds}s, last card {last}"),
+                )
+            }
+            "daily" | "cron" => {
+                let last_day = last_stamp.format("%Y-%m-%d").to_string();
+                let today = now.format("%Y-%m-%d").to_string();
+                (last_day != today, format!("daily, last card {last}"))
+            }
+            other => (false, format!("unknown trigger kind '{other}'")),
+        }
+    }
+
+    /// Instantiate one recurring definition: create the card from its
+    /// template and stamp the definition so it does not fire again early.
+    pub async fn instantiate_recurring(
+        &self,
+        board_id: &str,
+        def_id: &str,
+        actor: &str,
+    ) -> Result<KanbanCard> {
+        let defs = self.repository.list_recurring(board_id).await?;
+        let def = defs
+            .iter()
+            .find(|def| def.id == def_id)
+            .ok_or_else(|| PhoenixError::NotFound {
+                entity: "RecurringCardDef".into(),
+                id: def_id.to_string(),
+            })?;
+        let (due, reason) = Self::recurring_is_due(def, chrono::Utc::now());
+        if !due {
+            return Err(PhoenixError::Invalid(format!(
+                "recurring card '{}' is not due yet ({reason})",
+                def.title
+            )));
+        }
+        let status = CardStatus::parse(&def.status);
+        let card = self
+            .create_card(
+                board_id,
+                &def.title,
+                def.description.clone(),
+                Some(status),
+                def.assignee.clone(),
+                def.priority.as_deref().map(CardPriority::parse),
+                actor,
+            )
+            .await?;
+
+        let updated = defs
+            .iter()
+            .map(|def| {
+                if def.id == def_id {
+                    let mut stamped = def.clone();
+                    stamped.last_instantiated = Some(chrono::Utc::now().to_rfc3339());
+                    stamped
+                } else {
+                    def.clone()
+                }
+            })
+            .collect::<Vec<_>>();
+        self.repository.save_recurring(board_id, &updated).await?;
+        Ok(card)
     }
 
     /// Take one metrics snapshot of the board now. Best effort: a failed

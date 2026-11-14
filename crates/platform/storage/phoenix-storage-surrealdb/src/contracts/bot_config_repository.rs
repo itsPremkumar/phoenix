@@ -14,4 +14,7 @@ pub trait BotConfigRepository: Send + Sync {
     async fn insert_routine(&self, row: &BotRoutineRow) -> Result<()>;
     async fn list_routines(&self, bot_name: &str) -> Result<Vec<BotRoutineRow>>;
     async fn delete_routine(&self, bot_name: &str, name: &str) -> Result<bool>;
+    /// Record that a routine ran: bump its run counter and stamp the time.
+    /// A routine that has never run gains its first run marker.
+    async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> Result<()>;
 }

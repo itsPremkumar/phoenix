@@ -7795,6 +7795,7 @@ fn message_agent_spec() -> ToolSpec {
         json!({
             "type": "object",
             "properties": {
+                    "hop_count": { "type": "integer", "description": "Reply chains pass the received count + 1; the loop guard refuses at 4" },
                 "from": {"type": "string", "description": "Sender bot id or name. When a task executes under a bot profile the runtime injects this value and ignores model input."},
                 "to": {"type": "string", "description": "Recipient bot id or name for a direct message."},
                 "topic": {"type": "string", "description": "Blackboard topic; requires swarm_id."},
@@ -8060,6 +8061,17 @@ impl PhoenixTool for WorkforceMessagingTool {
             },
             None => None,
         };
+        // The loop guard: a bot-to-bot exchange that has already hopped 4
+        // times is refused. Agents forwarding a reply pass the incoming
+        // message's `hop_count` + 1, so a runaway A→B→A chain stops itself
+        // instead of burning the fleet's budget.
+        let hop_count = arguments.get("hop_count").and_then(Value::as_u64).unwrap_or(0);
+        if hop_count >= 4 {
+            return ToolOutput::error(
+                "loop guard: this exchange has already hopped 4 times — end the chain (reply with kind 'no_reply')",
+            );
+        }
+        let payload = json!({ "hop_count": hop_count + 1 }).to_string();
         let result = self
             .store
             .send_agent_message(
@@ -8069,7 +8081,7 @@ impl PhoenixTool for WorkforceMessagingTool {
                 to_bot.as_deref(),
                 arguments.get("kind").and_then(Value::as_str),
                 message,
-                None,
+                Some(&payload),
                 arguments.get("correlation_id").and_then(Value::as_str),
             )
             .await;

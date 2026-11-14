@@ -1,8 +1,8 @@
 //! Owner-scoped workforce bot persistence on SurrealDB.
 
 use crate::{
-    BotPatch, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals, KillSwitchRow,
-    WorkforceEventRow,
+    BotPatch, BotProfileProposalRow, BotProfileRevisionRow, BotRepository, BotRow, BotUsageTotals,
+    KillSwitchRow, WorkforceEventRow,
 };
 use async_trait::async_trait;
 use phoenix_core::{normalize_bot_name, Budget, PhoenixError, Result, SpecialistRole};
@@ -248,7 +248,7 @@ impl SurrealBotRepository {
     }
 
     fn proposal_row(record: BotProfileProposalRecord) -> BotProfileProposalRow {
-        crate::workforce::BotProfileProposalRow {
+        BotProfileProposalRow {
             id: record.record_id,
             bot_id: record.bot_id,
             base_version: record.base_version,
@@ -1134,14 +1134,14 @@ impl BotRepository for SurrealBotRepository {
         let row: BotProfileProposalRecord = self
             .core
             .engine()
-            .query("CREATE $id CONTENT $record;")
-            .bind(("id", value(record.id.clone())))
-            .bind(("record", value(record)))
+            .query_with(
+                "CREATE $id CONTENT $record;",
+                vec![
+                    ("id", value(record.id.clone())),
+                    ("record", value(record)),
+                ],
+            )
             .await
-            .map_err(Self::storage_error)?
-            .check()
-            .map_err(Self::storage_error)?
-            .take(0)
             .map_err(Self::storage_error)?;
         Ok(Self::proposal_row(row))
     }
@@ -1160,23 +1160,30 @@ impl BotRepository for SurrealBotRepository {
                 "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot ORDER BY created_at DESC LIMIT $limit;"
             }
         };
-        let mut query = self.core.engine().query_with(
-            sql,
-            vec![
-                ("owner", value(self.owner_id.clone())),
-                ("bot", value(bot_id.to_string())),
-                ("limit", value(limit.clamp(1, 500) as i64)),
-            ],
-        );
-        if state.is_some() {
-            query = query.bind(("state", value(state.unwrap().to_string())));
-        }
-        let rows: Vec<BotProfileProposalRecord> = query
+        let (sql, params) = match state {
+            Some(state_filter) => (
+                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot AND state = $state ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("bot", value(bot_id.to_string())),
+                    ("state", value(state_filter.to_string())),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            ),
+            None => (
+                "SELECT * FROM bot_profile_proposal WHERE owner_id = $owner AND bot_id = $bot ORDER BY created_at DESC LIMIT $limit;",
+                vec![
+                    ("owner", value(self.owner_id.clone())),
+                    ("bot", value(bot_id.to_string())),
+                    ("limit", value(limit.clamp(1, 500) as i64)),
+                ],
+            ),
+        };
+        let rows: Vec<BotProfileProposalRecord> = self
+            .core
+            .engine()
+            .query_with(sql, params)
             .await
-            .map_err(Self::storage_error)?
-            .check()
-            .map_err(Self::storage_error)?
-            .take(0)
             .map_err(Self::storage_error)?;
         Ok(rows.into_iter().map(Self::proposal_row).collect())
     }

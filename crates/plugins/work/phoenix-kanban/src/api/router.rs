@@ -33,6 +33,13 @@ pub fn create_kanban_router(service: Arc<KanbanService>) -> Router {
         .route("/cards/{card_id}/dependencies", post(set_dependencies))
         .route("/cards/{card_id}/estimate", post(set_estimate))
         .route("/wip", get(get_wip).put(put_wip))
+        .route(
+            "/recurring",
+            get(list_recurring).post(create_recurring),
+        )
+        .route("/recurring/due", get(recurring_due))
+        .route("/recurring/{def_id}", delete(delete_recurring))
+        .route("/recurring/{def_id}/instantiate", post(instantiate_recurring))
         .route("/metrics/history", get(metrics_history))
         .route("/events/stream", get(events_stream))
         .route("/events", get(list_events))

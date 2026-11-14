@@ -8255,6 +8255,12 @@ impl crate::AutomationRepository for Store {
 
 #[async_trait::async_trait]
 impl crate::BotConfigRepository for Store {
+    async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> phoenix_core::Result<()> {
+        self.repositories
+            .bot_config
+            .mark_routine_run(bot_name, name, ran_at)
+            .await
+    }
     fn scoped_to(&self, owner_id: &str) -> std::sync::Arc<dyn crate::BotConfigRepository> {
         self.repositories.bot_config.scoped_to(owner_id)
     }
@@ -8688,6 +8694,12 @@ impl crate::CompanyOsRepository for Store {
         doc: &crate::company_os::CompanyDoc,
     ) -> phoenix_core::Result<()> {
         self.repositories.company_os.save_company_doc(doc).await
+    }
+    async fn delete_company_doc(&self, owner_id: &str, company_id: &str) -> phoenix_core::Result<bool> {
+        self.repositories
+            .company_os
+            .delete_company_doc(owner_id, company_id)
+            .await
     }
     async fn append_company_tick(
         &self,

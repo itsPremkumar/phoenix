@@ -292,7 +292,7 @@ export function BotGallery({
     void fetchBotRoster()
       .then((rows: BotRosterRow[]) => {
         const next: Record<string, { from: string; snippet: string; at: string } | undefined> = {};
-        for (const row of rows) next[row.name] = row.last_message;
+        for (const row of rows) next[row.name] = row.last_message ?? undefined;
         setPreviews(next);
       })
       .catch(() => undefined);

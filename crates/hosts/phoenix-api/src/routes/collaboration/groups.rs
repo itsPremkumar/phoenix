@@ -119,6 +119,13 @@ pub fn router() -> Router<AppState> {
         )
         // Broadcast mode: only the operator and lead members may post.
         .route("/api/groups/{name}/mode", put(set_room_mode))
+        // Escalation: a structured "needs you" message with an operator badge.
+        .route("/api/groups/{name}/escalate", post(escalate_room))
+        // Pin a message as a durable room link (pin -> artifact).
+        .route(
+            "/api/groups/{name}/messages/{message_id}/pin-link",
+            post(pin_message_link),
+        )
         // Group templates: one call provisions a fully wired room.
         .route("/api/groups/templates", get(list_room_templates))
         .route("/api/groups/from-template", post(create_from_template))
@@ -1020,14 +1027,59 @@ async fn post_message(
         }
     }
     if next_speakers.is_empty() {
+        // Routing modes ride the group's policy JSON:
+        //   "routing": "lead"     → only the lead/admin member speaks
+        //   "routing": "everyone" → every other member (capped at 6)
+        //   unset/"auto"          → one next speaker, round-robin style
+        let policy: Value = serde_json::from_str(&group.policy).unwrap_or_else(|_| json!({}));
+        let routing = policy
+            .get("routing")
+            .and_then(Value::as_str)
+            .unwrap_or("auto")
+            .to_string();
         if let Ok(members) = state.groups().list_group_members(&group.id).await {
-            for m in members {
-                if m.bot_name != message.from_bot {
-                    next_speakers.push(m.bot_name);
-                    break;
+            let candidates: Vec<String> = members
+                .into_iter()
+                .filter(|m| m.bot_name != message.from_bot)
+                .map(|m| m.bot_name)
+                .collect();
+            match routing.as_str() {
+                "lead" => {
+                    if let Some(lead) = candidates
+                        .iter()
+                        .find(|name| {
+                            members
+                                .iter()
+                                .any(|m| {
+                                    &m.bot_name == *name
+                                        && m.role
+                                            .as_deref()
+                                            .map(|role| matches!(role, "lead" | "admin" | "operator" | "owner"))
+                                            .unwrap_or(false)
+                                })
+                        })
+                    {
+                        next_speakers.push(lead.clone());
+                    }
+                }
+                "everyone" => {
+                    for name in candidates.iter().take(6) {
+                        next_speakers.push(name.clone());
+                    }
+                }
+                _ => {
+                    if let Some(first) = candidates.first() {
+                        next_speakers.push(first.clone());
+                    }
                 }
             }
         }
+    }
+    // Turn cap: a single message never triggers more than 3 agent replies in
+    // one round — a room that answers everything at once is a room nobody can
+    // read.
+    if next_speakers.len() > 3 {
+        next_speakers.truncate(3);
     }
 
     // Silence tokens: a message that carries [SILENT] or NO_REPLY asks the
@@ -3027,4 +3079,126 @@ async fn create_from_template(
         })),
     )
         .into_response()
+}
+
+#[derive(Debug, Deserialize)]
+struct EscalateRequest {
+    subject: String,
+    from: Option<String>,
+}
+
+/// `POST /api/groups/{name}/escalate` — post a structured escalation.
+///
+/// The message carries kind `escalation` and the @operator mention, so the
+/// operator's "needs you" surface and the mention wake both fire from one
+/// write. Live-delivered like every other room write.
+async fn escalate_room(
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+    Json(body): Json<EscalateRequest>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let subject = body.subject.trim();
+    if subject.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "the escalation needs a subject");
+    }
+    let from = body.from.unwrap_or_else(|| "operator".into());
+    let message = GroupMessageRow {
+        id: format!("gmsg_{}", uuid::Uuid::now_v7().simple()),
+        group_id: group.id.clone(),
+        from_bot: from.clone(),
+        to_bot: None,
+        kind: "escalation".into(),
+        content: format!("⛔ ESCALATION: {subject}"),
+        payload: json!({ "subject": subject, "escalated_at": chrono::Utc::now().to_rfc3339() })
+            .to_string(),
+        correlation_id: None,
+        reply_to: None,
+        status: "unread".into(),
+        pinned: false,
+        read_at: None,
+        acked_at: None,
+        created_at: chrono::Utc::now().to_rfc3339(),
+    };
+    if let Err(error) = state.groups().insert_group_message(&message).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
+    let _ = state
+        .groups()
+        .append_group_event(&GroupEventRow {
+            id: format!("gevt_{}", uuid::Uuid::now_v7().simple()),
+            group_id: group.id.clone(),
+            seq: 0,
+            kind: "message.escalated".into(),
+            actor: Some(from.clone()),
+            message: Some(subject.to_string()),
+            payload: "{}".into(),
+            created_at: chrono::Utc::now().to_rfc3339(),
+        })
+        .await;
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "escalation",
+        &from,
+        json!({ "id": message.id, "subject": subject }),
+    );
+    (StatusCode::CREATED, Json(json!({ "message": message_json(&message) }))).into_response()
+}
+
+/// `POST /api/groups/{name}/messages/{id}/pin-link` — turn a pinned message
+/// into a durable room link, so a decision or file reference survives the
+/// transcript scroll.
+async fn pin_message_link(
+    State(state): State<AppState>,
+    Path((name, message_id)): Path<(String, String)>,
+) -> Response {
+    let group = match resolve(&state, &name).await {
+        Ok(group) => group,
+        Err(response) => return response,
+    };
+    let message = match state.groups().get_group_message(&message_id).await {
+        Ok(Some(message)) if message.group_id == group.id => message,
+        Ok(_) => return api_error(StatusCode::NOT_FOUND, "message not found in this group"),
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    // Pin links live in the primary datastore's kv area
+    // (`plugin.messages.pinlinks.v1:{group_id}`) — durable, no second table.
+    let key = format!("plugin.messages.pinlinks.v1:{}", group.id);
+    let mut links: Vec<Value> = state
+        .store
+        .kv_get(&key)
+        .await
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let link = json!({
+        "id": format!("plnk_{}", uuid::Uuid::now_v7().simple()),
+        "message_id": message.id,
+        "title": message.content.chars().take(120).collect::<String>(),
+        "sender": message.from_bot,
+        "created_at": chrono::Utc::now().to_rfc3339(),
+    });
+    links.insert(0, link.clone());
+    if links.len() > 100 {
+        links.truncate(100);
+    }
+    let serialized = serde_json::to_string(&links).map_err(|error| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
+    })?;
+    state
+        .store
+        .kv_set(&key, &serialized)
+        .await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+    crate::routes::collaboration::live::publish_room_event(
+        &group.name,
+        "link",
+        "operator",
+        json!({ "link_id": link["id"], "message_id": message.id }),
+    );
+    (StatusCode::CREATED, Json(json!({ "link": link }))).into_response()
 }

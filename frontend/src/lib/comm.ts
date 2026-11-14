@@ -832,6 +832,14 @@ export async function closeRoomPoll(name: string, pollId: string, actor?: string
   return data.poll ?? null;
 }
 
+/** Post a structured escalation into the room (needs-you surface). */
+export async function escalateRoom(name: string, subject: string, from?: string): Promise<void> {
+  await send(`/groups/${encodeURIComponent(name)}/escalate`, "POST", {
+    subject,
+    ...(from ? { from } : {}),
+  });
+}
+
 /** Put the room into (or out of) broadcast mode: only leads may post. */
 export async function setRoomMode(name: string, mode: "broadcast" | "open"): Promise<void> {
   await send(`/groups/${encodeURIComponent(name)}/mode`, "PUT", { mode });

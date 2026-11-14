@@ -61,6 +61,47 @@ pub trait BotRepository: Send + Sync {
         bot_id: &str,
         limit: usize,
     ) -> Result<Vec<BotProfileRevisionRow>>;
+
+    // ------------------------------------------------- the evolution pipeline
+
+    /// Draft a profile proposal: a pending review artifact. Nothing about the
+    /// active profile changes here — the proposal is the thing an operator
+    /// reviews.
+    async fn create_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        base_version: i64,
+        proposed_soul: Option<&str>,
+        rationale: &str,
+        evidence: Option<&str>,
+        proposer: &str,
+    ) -> Result<BotProfileProposalRow>;
+    /// The bot's proposals, newest first, optionally filtered by state.
+    async fn list_bot_profile_proposals(
+        &self,
+        bot_id: &str,
+        state: Option<&str>,
+        limit: usize,
+    ) -> Result<Vec<BotProfileProposalRow>>;
+    /// Review a pending proposal. Approval with a proposed soul APPLIES it —
+    /// the soul is patched through the normal path (which journals a soul
+    /// revision), so an approved proposal is traceable end to end.
+    async fn review_bot_profile_proposal(
+        &self,
+        bot_id: &str,
+        proposal_id: &str,
+        approve: bool,
+        reviewer: &str,
+        review_note: Option<&str>,
+    ) -> Result<BotProfileProposalRow>;
+    /// Restore the soul recorded at `target_revision` as a new revision.
+    async fn rollback_bot_profile(
+        &self,
+        bot_id: &str,
+        target_revision: i64,
+        actor: &str,
+        reason: &str,
+    ) -> Result<(BotRow, BotProfileRevisionRow)>;
     async fn bot_usage_totals(&self, bot_id: &str) -> Result<BotUsageTotals>;
     async fn bot_inbox_unread_count(&self, bot_id: &str) -> Result<u64>;
     async fn bot_events(&self, bot_id: &str, limit: usize) -> Result<Vec<WorkforceEventRow>>;

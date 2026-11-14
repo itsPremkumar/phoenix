@@ -70,3 +70,31 @@ pub struct MetricsSnapshot {
     /// column name -> card count at that moment.
     pub counts: std::collections::BTreeMap<String, usize>,
 }
+
+
+/// A recurring card template: what to create, and how often.
+///
+/// Definitions live in the board's kv area — the same durable store, no
+/// second table. The scheduler (or the operator, or the agent) instantiates
+/// a due definition; instantiation stamps it so it does not fire again early.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RecurringCardDef {
+    pub id: String,
+    pub board_id: String,
+    pub title: String,
+    #[serde(default)]
+    pub description: Option<String>,
+    #[serde(default)]
+    pub status: String,
+    #[serde(default)]
+    pub priority: Option<String>,
+    #[serde(default)]
+    pub assignee: Option<String>,
+    /// `{"every_seconds": N}` or `{"daily": true}` — the same trigger
+    /// vocabulary the bot routines use.
+    pub trigger: serde_json::Value,
+    #[serde(default)]
+    pub last_instantiated: Option<String>,
+    #[serde(default)]
+    pub created_by: String,
+}

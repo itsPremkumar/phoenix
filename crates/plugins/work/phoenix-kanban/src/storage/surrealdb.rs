@@ -46,6 +46,7 @@ impl SurrealKanbanStore {
     const METRICS_KEY_PREFIX: &'static str = "plugin.kanban.metrics.v1:";
     /// How many metrics snapshots one board keeps.
     const METRICS_HISTORY_CAP: usize = 400;
+    const RECURRING_KEY_PREFIX: &'static str = "plugin.kanban.recurring.v1:";
 
     pub fn new(store: Store) -> Self {
         let tasks = store.repositories().tasks.clone();
@@ -308,6 +309,10 @@ impl SurrealKanbanStore {
     fn metrics_key(board_id: &str) -> String {
         format!("{}{board_id}", Self::METRICS_KEY_PREFIX)
     }
+
+    fn recurring_key(board_id: &str) -> String {
+        format!("{}{board_id}", Self::RECURRING_KEY_PREFIX)
+    }
 }
 
 #[async_trait]
@@ -435,6 +440,36 @@ impl KanbanRepository for SurrealKanbanStore {
         })?;
         self.store
             .kv_set(&Self::metrics_key(board_id), &serialized)
+            .await?;
+        Ok(())
+    }
+
+    async fn list_recurring(
+        &self,
+        board_id: &str,
+    ) -> Result<Vec<crate::domain::RecurringCardDef>> {
+        let raw = self
+            .store
+            .kv_get(&Self::recurring_key(board_id))
+            .await?;
+        Ok(raw
+            .and_then(|raw| serde_json::from_str(&raw).ok())
+            .unwrap_or_default())
+    }
+
+    async fn save_recurring(
+        &self,
+        board_id: &str,
+        defs: &[crate::domain::RecurringCardDef],
+    ) -> Result<()> {
+        if defs.is_empty() {
+            let _ = self.store.kv_del(&Self::recurring_key(board_id)).await?;
+            return Ok(());
+        }
+        let serialized = serde_json::to_string(defs)
+            .map_err(|error| phoenix_core::PhoenixError::Storage(error.to_string()))?;
+        self.store
+            .kv_set(&Self::recurring_key(board_id), &serialized)
             .await?;
         Ok(())
     }

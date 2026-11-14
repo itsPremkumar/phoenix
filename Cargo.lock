@@ -9247,6 +9247,7 @@ dependencies = [
  "chrono",
  "phoenix-core",
  "phoenix-plugin-sdk",
+ "phoenix-security",
  "phoenix-storage-surrealdb",
  "serde",
  "serde_json",

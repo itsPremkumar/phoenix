@@ -100,6 +100,23 @@ impl BotConfigRepository for SurrealBotConfigRepository {
         let rows: Vec<RoutineRecord> = self.core.engine().query_with("SELECT * FROM bot_routine WHERE owner_id = $owner AND bot_name = $bot ORDER BY created_at ASC, record_id ASC;", vec![("owner", value(self.owner_id.clone())), ("bot", value(bot_name.to_owned()))]).await.map_err(Self::err)?;
         Ok(rows.into_iter().map(Self::routine).collect())
     }
+    async fn mark_routine_run(&self, bot_name: &str, name: &str, ran_at: &str) -> Result<()> {
+        self.core
+            .engine()
+            .execute_with(
+                "UPDATE bot_routine SET runs += 1, updated_at = $ran_at WHERE owner_id = $owner AND bot_name = $bot AND name = $name;",
+                vec![
+                    ("ran_at", value(ran_at.to_string())),
+                    ("owner", value(self.owner_id.clone())),
+                    ("bot", value(bot_name.to_string())),
+                    ("name", value(name.to_string())),
+                ],
+            )
+            .await
+            .map_err(Self::err)?;
+        Ok(())
+    }
+
     async fn delete_routine(&self, bot_name: &str, name: &str) -> Result<bool> {
         let rows: Vec<RoutineRecord> = self.core.engine().query_with("DELETE bot_routine WHERE owner_id = $owner AND bot_name = $bot AND name = $name RETURN BEFORE;", vec![("owner", value(self.owner_id.clone())), ("bot", value(bot_name.to_owned())), ("name", value(name.to_owned()))]).await.map_err(Self::err)?;
         Ok(!rows.is_empty())

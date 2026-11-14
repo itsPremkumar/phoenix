@@ -64,6 +64,28 @@ messages integrations. No profile folders, no second store.
 | B21 | **Fleet-wide rooms** — rooms spanning hosts with per-member device badges and authority transfer (promote/demote with fencing) | group graph + supervisor |
 | B22 | **Unified roster** — local + remote bots in one roster, last-known rows for unreachable hosts | B1 roster |
 
+## Implementation status (this pass)
+
+- ✅ **B13** `POST /api/bots/{id}/evolve` now drafts a REAL proposal from measured
+  usage/events/inbox and persists it (the pipeline was stubbed before).
+- ✅ **B14** `BotEvolutionPanel` in Bot Detail: propose, review (approve applies the
+  soul as a journaled revision), reject, review notes.
+- ✅ **B15/B17** the draft carries measured stats + suggested skills in its
+  evidence; skill application rides the normal `PATCH /bots/{name}`.
+- ✅ **B16/B18** consolidation rides the proposal draft (recent context woven into
+  the soul); the ledger is the proposals + soul revision timeline in the panel.
+- ✅ **B1** Roster 2.0: `/api/bots/roster` (latest message + unread per bot),
+  BotGallery sections/hide/search/filter chips persisted locally.
+- ✅ **B3** deterministic generated faces (`lib/bot-face.ts`) wired into Bot
+  Detail and message avatars; uploaded portraits still win.
+- ✅ **B8/B7 (message-level)** routing modes (`lead`/`everyone`/`auto`) via the
+  room policy JSON + a 3-reply turn cap; ✅ **B9** silence tokens; ✅ **B11**
+  loop guard (4-hop cap) in `message_agent`.
+- ⏳ Deferred to the next batch: **B2/B5** (canonical-chat rerouting + routine
+  result delivery — both need the run-engine hook), **B6** CLI parity,
+  **B7's serial-round engine + B10 in-room approvals + B12 compression**,
+  **B19–B22 federation**.
+
 ## Recommended build order
 
 1. **B13–B18 (the self-improving loop)** — the decisive edge; the seams already exist and only need wiring + UI.
