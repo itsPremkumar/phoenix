@@ -22,7 +22,7 @@ rig-reqwest = "0.46.0-rc.1"
 # Phoenix's SurrealDB engine and its workspace SDK feature set.
 surrealdb = { workspace = true }
 phoenix-storage-surrealdb = { path = "../../../platform/storage/phoenix-storage-surrealdb" }
-phoenix-file-search = { path = "../../tools/phoenix-file-search" }
+phoenix-file-search = { workspace = true }
 tokio = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

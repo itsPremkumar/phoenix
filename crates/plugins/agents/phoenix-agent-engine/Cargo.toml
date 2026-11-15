@@ -19,7 +19,7 @@ tracing = "0.1"
 tracing-futures = "0.2"
 serde = { version = "1", features = ["derive"] }
 regex = { version = "1", features = ["unicode-perl"] }
-phoenix-sdk-types = { version = "0.1.0", path = "../../../contracts/phoenix-sdk-types", default-features = false }
+phoenix-sdk-types = { workspace = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 rmcp = { version = "3", features = ["local"] }
