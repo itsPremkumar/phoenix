@@ -562,14 +562,98 @@ pub async fn seed_phase2_defaults(
             include_str!("../../../../../plugins/tools/phoenix-skills/bundled/commit/SKILL.md"),
         ),
         (
-            "qa-review",
-            "Bundled QA review skill",
-            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/qa-review/SKILL.md"),
+            "commitment-digest",
+            "Bundled commitment-digest skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/commitment-digest/SKILL.md"
+            ),
+        ),
+        (
+            "commitment-triage",
+            "Bundled commitment-triage skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/commitment-triage/SKILL.md"
+            ),
+        ),
+        (
+            "decision-capture",
+            "Bundled decision-capture skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/decision-capture/SKILL.md"
+            ),
         ),
         (
             "delegation",
             "Bundled delegation skill",
             include_str!("../../../../../plugins/tools/phoenix-skills/bundled/delegation/SKILL.md"),
+        ),
+        (
+            "delegation-tracker",
+            "Bundled delegation-tracker skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/delegation-tracker/SKILL.md"
+            ),
+        ),
+        (
+            "idea-parking",
+            "Bundled idea-parking skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/idea-parking/SKILL.md"
+            ),
+        ),
+        (
+            "office-bootstrap",
+            "Bundled office-bootstrap skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/office-bootstrap/SKILL.md"
+            ),
+        ),
+        (
+            "product-prioritization",
+            "Bundled product-prioritization skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/product-prioritization/SKILL.md"
+            ),
+        ),
+        (
+            "qa-review",
+            "Bundled QA review skill",
+            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/qa-review/SKILL.md"),
+        ),
+        (
+            "review-checklist",
+            "Bundled review-checklist skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/review-checklist/SKILL.md"
+            ),
+        ),
+        (
+            "review-readiness",
+            "Bundled review-readiness skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/review-readiness/SKILL.md"
+            ),
+        ),
+        (
+            "routine-advisor",
+            "Bundled routine-advisor skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/routine-advisor/SKILL.md"
+            ),
+        ),
+        (
+            "security-review",
+            "Bundled security-review skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/security-review/SKILL.md"
+            ),
+        ),
+        (
+            "tech-debt-tracker",
+            "Bundled tech-debt-tracker skill",
+            include_str!(
+                "../../../../../plugins/tools/phoenix-skills/bundled/tech-debt-tracker/SKILL.md"
+            ),
         ),
     ];
     let mut seeded = 0usize;
@@ -595,6 +679,20 @@ pub async fn seed_phase2_defaults(
             "default",
             include_str!(
                 "../../../../../platform/utilities/phoenix-collaboration-mode-templates/templates/default.md"
+            ),
+        ),
+        (
+            "context",
+            "compaction",
+            include_str!(
+                "../../../../../plugins/agents/phoenix-context-management/src/prompts/compaction.md"
+            ),
+        ),
+        (
+            "context",
+            "compaction_summary",
+            include_str!(
+                "../../../../../plugins/agents/phoenix-context-management/src/prompts/compaction_summary.md"
             ),
         ),
     ];
