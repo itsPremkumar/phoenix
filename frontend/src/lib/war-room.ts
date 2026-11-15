@@ -14,23 +14,230 @@
  */
 
 import { get, send } from "@/lib/http";
-import type { Analytics, RunListItem, Transcript, TriggerDecision, TriggerPolicy, WarRoomRun } from "./war-room-model";
+import type {
+  Analytics,
+  MemberReceipt,
+  QuorumDecision,
+  RunListItem,
+  RunStatus,
+  StageResult,
+  Transcript,
+  TriggerDecision,
+  TriggerPolicy,
+  WarRoomRun,
+} from "./war-room-model";
 
 export * from "./war-room-model";
+
+interface BackendWarRoomRecord {
+  id: string;
+  question?: string;
+  policy?: string;
+  state?: string;
+  rounds?: number;
+  created_at?: string;
+  closed_at?: string | null;
+}
+
+interface BackendWarContribution {
+  id?: string;
+  room_id?: string;
+  round?: number;
+  author?: string;
+  stance?: string;
+  body?: string;
+  created_at?: string;
+}
+
+interface BackendWarTally {
+  supports?: number;
+  opposes?: number;
+  unsure?: number;
+}
+
+function mapRoomState(state: string | undefined): RunStatus | "unreadable" {
+  switch (state) {
+    case "open":
+    case "running":
+      return "running";
+    case "agreed":
+    case "closed":
+    case "succeeded":
+      return "succeeded";
+    case "pending":
+    case "partial":
+    case "failed":
+    case "timeout":
+    case "cancelled":
+      return state;
+    default:
+      return "unreadable";
+  }
+}
+
+function mapRecordToListItem(record: BackendWarRoomRecord, room = "war-room"): RunListItem {
+  return {
+    run_id: record.id,
+    room,
+    status: mapRoomState(record.state),
+    strategy: record.policy,
+    topic: record.question,
+    started_at: record.created_at ?? undefined,
+    finished_at: record.closed_at ?? undefined,
+  };
+}
+
+function mapRecordToRun(
+  record: BackendWarRoomRecord,
+  contributions: BackendWarContribution[],
+  tally: BackendWarTally | undefined,
+  roomScope = "war-room",
+): WarRoomRun {
+  const agreeing: string[] = [];
+  const dissenting: string[] = [];
+  const isolated: string[] = [];
+  const dissentText: Record<string, string> = {};
+  const byRound = new Map<number, BackendWarContribution[]>();
+  for (const c of contributions) {
+    const r = typeof c.round === "number" ? c.round : 1;
+    const list = byRound.get(r) ?? [];
+    list.push(c);
+    byRound.set(r, list);
+    const author = c.author ?? "unknown";
+    if (c.stance === "supports") {
+      if (!agreeing.includes(author)) agreeing.push(author);
+    } else if (c.stance === "opposes") {
+      if (!dissenting.includes(author)) dissenting.push(author);
+      if (c.body) dissentText[author] = c.body;
+    } else if (!isolated.includes(author)) {
+      isolated.push(author);
+    }
+  }
+  const agree = tally?.supports ?? agreeing.length;
+  const disagree = tally?.opposes ?? dissenting.length;
+  const amend = tally?.unsure ?? isolated.length;
+  const totalVotes = agree + disagree + amend;
+  const passed = record.state === "agreed" || record.state === "closed" || record.state === "succeeded";
+  const quorum: QuorumDecision | null =
+    totalVotes > 0 || tally
+      ? {
+          stage: "deliberation",
+          policy: record.policy ?? "any",
+          required_votes: 1,
+          eligible_voters: totalVotes,
+          agree,
+          disagree,
+          amend,
+          total_votes: totalVotes,
+          passed,
+          proposal_id: record.id,
+          engine_status: record.state ?? "open",
+          engine_agrees_with_policy: passed,
+          consensus: {
+            agreeing,
+            dissenting,
+            isolated,
+            unparsed: [],
+            agreed_claims: [],
+            dissent_text: dissentText,
+            correlated_groups: {},
+            correlation_adjusted: false,
+            agreement_ratio: totalVotes > 0 ? agree / totalVotes : 0,
+          },
+          collusion: { flagged: false, similarity: 0, reasons: [], redundant_members: [] },
+          taint_findings: [],
+          human_line: `${agree} support, ${disagree} oppose, ${amend} unsure (${record.policy ?? "any"})`,
+        }
+      : null;
+
+  const stages: StageResult[] = Array.from(byRound.entries())
+    .sort(([a], [b]) => a - b)
+    .map(([roundNum, items]) => {
+      const stageName = `round_${roundNum}`;
+      const receipts: MemberReceipt[] = items.map((c, idx) => ({
+        stage: stageName,
+        participant: c.author ?? "unknown",
+        status: "succeeded",
+        output: c.body ?? "",
+        error: "",
+        error_type: "",
+        duration_ms: 0,
+        seq: idx + 1,
+        persistence_error: "",
+        claims: c.stance ? [c.stance] : [],
+        self_confidence: null,
+        taint: "clean",
+        taint_categories: [],
+        model_id: "",
+        tainted: false,
+      }));
+      return {
+        name: stageName,
+        status: mapRoomState(record.state),
+        budget: {},
+        receipts,
+        quorum: null,
+        synthesis: "",
+        error: "",
+        started_at: items[0]?.created_at ?? record.created_at ?? "",
+        finished_at: items[items.length - 1]?.created_at ?? record.closed_at ?? "",
+      };
+    });
+
+  return {
+    run_id: record.id,
+    room: roomScope,
+    status: mapRoomState(record.state),
+    strategy: record.policy ?? "",
+    strategy_rationale: "",
+    topic: record.question,
+    synthesis: null,
+    error: "",
+    failure_reason: "",
+    started_at: record.created_at ?? "",
+    finished_at: record.closed_at ?? "",
+    killed_by: "",
+    stages,
+    minority_dissent: Object.keys(dissentText).length > 0 ? { deliberation: dissentText } : {},
+    taint_findings: [],
+    tainted: false,
+    final_quorum: quorum,
+    transcript_errors: [],
+    receipt_loss: [],
+  };
+}
 
 export async function fetchWarRooms(opts: { room?: string; limit?: number } = {}): Promise<RunListItem[]> {
   const params = new URLSearchParams();
   if (opts.room) params.set("room", opts.room);
   if (opts.limit) params.set("limit", String(opts.limit));
   const query = params.toString();
-  const data = await get<{ ok: boolean; runs: RunListItem[] }>(`/api/war-rooms${query ? `?${query}` : ""}`);
-  return data.runs ?? [];
+  const data = await get<{
+    ok?: boolean;
+    runs?: RunListItem[];
+    data?: BackendWarRoomRecord[];
+  }>(`/api/war-rooms${query ? `?${query}` : ""}`);
+  if (Array.isArray(data.runs)) return data.runs;
+  if (Array.isArray(data.data)) {
+    return data.data.map((record) => mapRecordToListItem(record, opts.room ?? "war-room"));
+  }
+  return [];
 }
 
 export async function fetchWarRoom(runId: string, room?: string): Promise<WarRoomRun> {
   const query = room ? `?room=${encodeURIComponent(room)}` : "";
-  const data = await get<{ ok: boolean; run: WarRoomRun }>(`/api/war-rooms/${encodeURIComponent(runId)}${query}`);
-  return data.run;
+  const data = await get<{
+    ok?: boolean;
+    run?: WarRoomRun;
+    data?: BackendWarRoomRecord;
+    contributions?: BackendWarContribution[];
+    tally?: BackendWarTally;
+  }>(`/api/war-rooms/${encodeURIComponent(runId)}${query}`);
+  if (data.run) return data.run;
+  if (data.data) {
+    return mapRecordToRun(data.data, data.contributions ?? [], data.tally, room ?? "war-room");
+  }
+  throw new Error(`War room ${runId} returned an empty response.`);
 }
 
 export async function fetchWarRoomTranscript(runId: string, room?: string, limit?: number): Promise<Transcript> {
