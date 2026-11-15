@@ -1516,6 +1516,158 @@ impl MemorySubstrate {
         Ok(())
     }
 
+    /// Point-in-time belief inspection via SurrealKV's native `VERSION $at`
+    /// clause, falling back to an `asserted_at <= $at` scan when the engine
+    /// does not honor `VERSION` (e.g., `kv-mem`).
+    pub async fn recall_at(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        at_rfc3339: &str,
+        limit: usize,
+    ) -> SurrealResult<Vec<RecallHit>> {
+        let at = chrono::DateTime::parse_from_rfc3339(at_rfc3339)
+            .map_err(|e| SurrealError::Query(format!("invalid RFC3339 timestamp `{at_rfc3339}`: {e}")))?;
+        let at_dt = surrealdb::types::Datetime::from(at.with_timezone(&chrono::Utc));
+        let capped = limit.clamp(1, 100) as u32;
+
+        #[derive(serde::Deserialize, surrealdb::types::SurrealValue)]
+        struct AtRow {
+            record_id: String,
+            content: String,
+            #[serde(default)]
+            pillar: Option<String>,
+            #[serde(default)]
+            category: Option<String>,
+            #[serde(default)]
+            confidence: Option<f64>,
+            #[serde(default)]
+            trust: Option<f64>,
+            #[serde(default)]
+            salience: Option<f64>,
+            #[serde(default)]
+            source_kind: Option<String>,
+            #[serde(default)]
+            created_at: Option<String>,
+            #[serde(default)]
+            about: Option<String>,
+            #[serde(default)]
+            covers: Option<String>,
+        }
+
+        let versioned: SurrealResult<Vec<AtRow>> = self
+            .engine
+            .query_with(
+                "SELECT record_id, content, pillar, category, confidence, trust, salience, \
+                        source_kind, <string> created_at AS created_at, about, covers \
+                 FROM memory_item \
+                 WHERE owner_id = $owner AND scope = $scope AND state != 'forgotten' \
+                 VERSION $at LIMIT $limit;",
+                vec![
+                    ("owner", value(owner_id.to_string())),
+                    ("scope", value(scope.to_string())),
+                    ("at", value(at_dt.clone())),
+                    ("limit", value(capped)),
+                ],
+            )
+            .await;
+
+        let rows = match versioned {
+            Ok(rows) => rows,
+            Err(_) => {
+                self.engine
+                    .query_with(
+                        "SELECT record_id, content, pillar, category, confidence, trust, salience, \
+                                source_kind, <string> created_at AS created_at, about, covers \
+                         FROM memory_item \
+                         WHERE owner_id = $owner AND scope = $scope AND state != 'forgotten' \
+                           AND (asserted_at = NONE OR asserted_at <= $at) \
+                         ORDER BY created_at DESC LIMIT $limit;",
+                        vec![
+                            ("owner", value(owner_id.to_string())),
+                            ("scope", value(scope.to_string())),
+                            ("at", value(at_dt)),
+                            ("limit", value(capped)),
+                        ],
+                    )
+                    .await?
+            }
+        };
+
+        Ok(rows
+            .into_iter()
+            .map(|r| RecallHit {
+                record_id: r.record_id,
+                text: r.content,
+                score: r.confidence.unwrap_or(DEFAULT_CONFIDENCE) as f32,
+                pillar: r.pillar.unwrap_or_else(default_pillar),
+                category: r.category.unwrap_or_else(default_category),
+                confidence: r.confidence.unwrap_or(DEFAULT_CONFIDENCE),
+                trust: r.trust.unwrap_or(DEFAULT_TRUST),
+                source: r.source_kind.unwrap_or_else(|| "unknown".into()),
+                at: r.created_at.unwrap_or_default(),
+                associations: Vec::new(),
+                reinforcement: 0,
+                salience: r.salience.unwrap_or(DEFAULT_SALIENCE),
+                success_count: 0,
+                failure_count: 0,
+                covers: r.covers,
+                about: r.about,
+            })
+            .collect())
+    }
+
+    /// Multi-hop recursive GraphRAG traversal (`{1..3}`) along `linked_to` edges
+    /// starting from `record_id`, returning distinct connected memories in one query.
+    pub async fn recall_deep_context(
+        &self,
+        owner_id: &str,
+        record_id_str: &str,
+        max_depth: u8,
+    ) -> SurrealResult<Vec<String>> {
+        let depth = max_depth.clamp(1, 5);
+        let root = memory_id(record_id_str);
+        let sql = format!(
+            "SELECT VALUE ->linked_to{{1..{depth}}}->memory_item.content FROM $root WHERE owner_id = $owner;"
+        );
+        let rows: Vec<Vec<String>> = self
+            .engine
+            .query_with(
+                &sql,
+                vec![
+                    ("root", value(root)),
+                    ("owner", value(owner_id.to_string())),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().flatten().collect())
+    }
+
+    /// Shortest causal/association path between two `memory_item` records via
+    /// SurrealDB 4.0's native `{..+shortest=$target}` graph pathfinder.
+    pub async fn shortest_memory_path(
+        &self,
+        owner_id: &str,
+        from_record_id: &str,
+        to_record_id: &str,
+    ) -> SurrealResult<Vec<String>> {
+        let start = memory_id(from_record_id);
+        let target = memory_id(to_record_id);
+        let rows: Vec<Vec<String>> = self
+            .engine
+            .query_with(
+                "SELECT VALUE ->linked_to{..+shortest=$target}->memory_item.record_id \
+                 FROM $start WHERE owner_id = $owner;",
+                vec![
+                    ("start", value(start)),
+                    ("target", value(target)),
+                    ("owner", value(owner_id.to_string())),
+                ],
+            )
+            .await?;
+        Ok(rows.into_iter().flatten().collect())
+    }
+
     // -- the write paths ----------------------------------------------------
 
     /// Remember one assertion (plan §2.1's `remember` tool).

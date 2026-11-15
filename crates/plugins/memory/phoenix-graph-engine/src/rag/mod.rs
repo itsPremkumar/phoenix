@@ -26,7 +26,7 @@ pub mod store;
 pub use cache::SurrealNodeCache;
 pub use error::{RagError, RagResult};
 pub use pipeline::RagPipeline;
-pub use store::{ScoredNode, StoredNode, SurrealNodeStore};
+pub use store::{ScoredNode, StoredNode, SurrealNodeStore, VectorIndexKind, VectorScalarType};
 
 #[cfg(test)]
 mod tests {

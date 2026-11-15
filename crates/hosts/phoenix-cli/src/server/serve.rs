@@ -34,6 +34,7 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let database = surreal.database.clone();
     let repositories =
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
+    let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
@@ -1192,6 +1193,84 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     control_plane
         .clone()
         .spawn_supervisor(Duration::from_secs(10), cancellation.clone());
+    let surreal_changefeed_worker = {
+        let worker = phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalMemoryWorker::new(
+            engine.clone(),
+            "phoenix-server-memory-changefeed",
+        );
+        let community_worker =
+            phoenix_memory::lifecycle_jobs::changefeed_worker::IncrementalGraphCommunityWorker::new(
+                engine.clone(),
+                "phoenix-server-graph-community-changefeed",
+            );
+        let cancel = cancellation.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(Duration::from_secs(15));
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => break,
+                    _ = ticker.tick() => {
+                        if let Err(error) = worker
+                            .step(32, |batches| async move {
+                                if !batches.is_empty() {
+                                    tracing::debug!(
+                                        batch_count = batches.len(),
+                                        "processed memory_item changefeed batches"
+                                    );
+                                }
+                                Ok(())
+                            })
+                            .await
+                        {
+                            tracing::debug!(%error, "memory changefeed step skipped or failed");
+                        }
+                        if let Err(error) = community_worker
+                            .step(32, |dirty_count| async move {
+                                tracing::debug!(
+                                    dirty_count,
+                                    "observed graph_entity/graph_edge changefeed batches for Leiden community refresh"
+                                );
+                                Ok(())
+                            })
+                            .await
+                        {
+                            tracing::debug!(%error, "graph community changefeed step skipped or failed");
+                        }
+                    }
+                }
+            }
+        })
+    };
+    let surreal_collab_watcher = {
+        let engine = engine.clone();
+        let cancel = cancellation.clone();
+        tokio::spawn(async move {
+            match phoenix_storage_surrealdb::live_hub::BotCollaborationWatcher::start(
+                &engine,
+                phoenix_storage_surrealdb::live_hub::LiveScopeFilter::default(),
+                128,
+            )
+            .await
+            {
+                Ok(mut watcher) => loop {
+                    tokio::select! {
+                        _ = cancel.cancelled() => break,
+                        maybe_event = watcher.events.recv() => {
+                            let Some(event) = maybe_event else { break };
+                            tracing::debug!(
+                                table = %event.table,
+                                action = ?event.action,
+                                "observed live multi-bot collaboration event"
+                            );
+                        }
+                    }
+                },
+                Err(error) => {
+                    tracing::warn!(%error, "could not start SurrealDB live collaboration watcher");
+                }
+            }
+        })
+    };
     tracing::info!("startup checkpoint 5b: control plane supervisor spawned");
     tracing::info!("startup checkpoint 6: building router");
     let router = phoenix_api::router_with_extras(
@@ -1214,6 +1293,12 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     )
     .await;
     cancellation.cancel();
+    if let Err(error) = surreal_changefeed_worker.await {
+        tracing::error!(%error, "memory changefeed worker panicked");
+    }
+    if let Err(error) = surreal_collab_watcher.await {
+        tracing::error!(%error, "live collaboration watcher panicked");
+    }
     if let Some(worker) = proactive_ticket_worker {
         if let Err(error) = worker.await {
             tracing::error!(%error, "proactive ticket worker panicked");

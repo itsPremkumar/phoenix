@@ -2582,29 +2582,26 @@ impl CognitionRepo {
     /// Subscribe to a swarm's blackboard pushes.
     ///
     /// This is the phase-2 upgrade over polling: the engine pushes each change
-    /// as it happens, so a swarm member sees a keyed write the moment it lands.
+    /// Live push stream over `memory_blackboard` for swarm collaboration.
+    /// Uses `db.select("memory_blackboard").live()` + Rust owner/swarm filtering
+    /// so notifications are delivered in-process on SurrealDB 4.0.1.
     pub async fn subscribe_blackboard(
         &self,
         owner: &OwnerScope,
         swarm_id: &str,
-    ) -> CognitionResult<surrealdb::method::QueryStream<surrealdb::types::Value>> {
-        let mut response = self
-            .engine
-            .db()
-            .query("LIVE SELECT * FROM memory_blackboard WHERE owner_id = $owner AND swarm_id = $swarm;")
-            .bind(("owner", value(owner.owner_id.clone())))
-            .bind(("swarm", value(swarm_id.to_string())))
-            .await
-            .map_err(|error| {
-                CognitionError::Storage(format!("cannot open the live query: {error}"))
-            })?;
-        response = response.check().map_err(|error| {
-            CognitionError::Storage(format!("cannot open the live query: {error}"))
-        })?;
-        let stream = response.stream(0).map_err(|error| {
-            CognitionError::Storage(format!("cannot open the live query: {error}"))
-        })?;
-        Ok(stream)
+    ) -> CognitionResult<phoenix_storage_surrealdb::live_hub::LiveSubscription> {
+        let mut filter = phoenix_storage_surrealdb::live_hub::LiveScopeFilter::for_owner(
+            owner.owner_id.clone(),
+        );
+        filter.swarm_id = Some(swarm_id.to_string());
+        phoenix_storage_surrealdb::live_hub::subscribe_table_live(
+            &self.engine,
+            "memory_blackboard",
+            filter,
+            128,
+        )
+        .await
+        .map_err(|error| CognitionError::Storage(format!("cannot open the live query: {error}")))
     }
 
     /// A board as it was at a moment: a `VERSION` read against SurrealKV's

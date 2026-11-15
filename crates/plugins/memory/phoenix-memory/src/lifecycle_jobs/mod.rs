@@ -33,6 +33,8 @@
 
 use std::sync::Arc;
 
+pub mod changefeed_worker;
+
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 

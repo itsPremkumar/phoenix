@@ -1774,6 +1774,11 @@ impl MemoryService {
             .collect())
     }
 
+    /// Classify an incoming query into the adaptive Agentic GraphRAG strategy.
+    pub fn classify_query(&self, query: &str) -> crate::retrieval::agentic_router::AgenticQueryStrategy {
+        crate::retrieval::agentic_router::classify_query_strategy(query)
+    }
+
     /// Keyword search, optionally reranked by a semantic embedder.
     pub async fn search(
         &self,
@@ -1786,15 +1791,27 @@ impl MemoryService {
                 "memory query exceeds 512 bytes".into(),
             ));
         }
-        let limit = limit.clamp(1, 50);
+        let strategy = self.classify_query(query);
+        tracing::debug!(?strategy, "classified agentic memory query strategy");
+        let requested_limit = limit.clamp(1, 50);
+        let candidate_limit = match strategy {
+            crate::retrieval::agentic_router::AgenticQueryStrategy::MultiHopPpr
+            | crate::retrieval::agentic_router::AgenticQueryStrategy::GlobalCommunity => {
+                requested_limit.saturating_mul(2).clamp(1, 50)
+            }
+            crate::retrieval::agentic_router::AgenticQueryStrategy::DirectHybrid
+            | crate::retrieval::agentic_router::AgenticQueryStrategy::TemporalAudit => {
+                requested_limit
+            }
+        };
         let terms = query_terms(query);
         let rows = if terms.is_empty() {
             self.store
-                .search_memory("", scope, (limit * 4).min(200))
+                .search_memory("", scope, (candidate_limit * 4).min(200))
                 .await?
         } else {
             self.store
-                .search_memory_terms(&terms, scope, (limit * 8).min(400))
+                .search_memory_terms(&terms, scope, (candidate_limit * 8).min(400))
                 .await?
         };
         let mut hits: Vec<SearchHit> = rows
@@ -1824,7 +1841,7 @@ impl MemoryService {
         if let Some(embedder) = &self.embedder {
             let rerank = async {
                 if let Ok(query_vector) = embedder.embed(query).await {
-                    for hit in hits.iter_mut().take(limit.min(8)) {
+                    for hit in hits.iter_mut().take(requested_limit.min(8)) {
                         if let Ok(vector) = embedder.embed(&hit.item.content).await {
                             let similarity = cosine(&query_vector, &vector).max(0.0);
                             hit.score = hit.score * 0.5 + similarity * 0.5;
@@ -1839,7 +1856,7 @@ impl MemoryService {
                 .partial_cmp(&a.score)
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        hits.truncate(limit);
+        hits.truncate(requested_limit);
         Ok(hits)
     }
 

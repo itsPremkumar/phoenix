@@ -18,6 +18,7 @@ phoenix-security.workspace = true
 phoenix-plugin-sdk.workspace = true
 chrono.workspace = true
 chrono-tz = { version = "0.10", default-features = false, features = ["std"] }
+futures-util.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

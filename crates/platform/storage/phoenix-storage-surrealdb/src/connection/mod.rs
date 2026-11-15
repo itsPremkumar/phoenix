@@ -322,6 +322,9 @@ impl SurrealEngine {
             self.mark_owner_scope_repaired().await?;
         }
         self.repair_memory_defaults().await?;
+        if matches!(self.endpoint, crate::config::SurrealEndpoint::Remote { .. }) {
+            self.apply_server_permissions().await?;
+        }
         Ok(())
     }
 
@@ -747,6 +750,15 @@ impl SurrealEngine {
         let _ = response
             .check()
             .map_err(|error| SurrealError::Query(format!("{error}\n{statement}")))?;
+        Ok(())
+    }
+
+    /// Apply database-enforced `PERMISSIONS ... WHERE owner_id = $auth.owner`
+    /// rules for local multi-process server mode (`ws://` / `wss://`).
+    pub async fn apply_server_permissions(&self) -> SurrealResult<()> {
+        for stmt in schema::SERVER_PERMISSIONS_SCHEMA {
+            self.execute(stmt).await?;
+        }
         Ok(())
     }
 
