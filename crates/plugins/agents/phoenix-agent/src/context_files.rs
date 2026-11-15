@@ -23,7 +23,6 @@ use serde_json::{json, Value};
 /// The context file names that are loaded, in the order they are applied.
 pub const CONTEXT_FILE_NAMES: &[&str] = &[
     "AGENTS.md",
-    "SOUL.md",
     ".cursorrules",
     "CLAUDE.md",
     ".windsurfrules",

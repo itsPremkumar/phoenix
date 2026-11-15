@@ -4824,4 +4824,32 @@ pub const UNIFICATION_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS payload_json ON TABLE lane_state TYPE string;
     DEFINE FIELD IF NOT EXISTS updated_at   ON TABLE lane_state TYPE datetime DEFAULT time::now();
     DEFINE INDEX IF NOT EXISTS lane_state_unique_idx ON TABLE lane_state FIELDS owner_id, lane_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS learned_from TYPE RELATION IN learning_entry OUT skill_doc|session SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE learned_from TYPE datetime DEFAULT time::now();
+
+    DEFINE TABLE IF NOT EXISTS unification_audit SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS kind       ON TABLE unification_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS target_id  ON TABLE unification_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS event_name ON TABLE unification_audit TYPE string;
+    DEFINE FIELD IF NOT EXISTS at         ON TABLE unification_audit TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS unification_audit_at_idx ON TABLE unification_audit FIELDS kind, at;
+
+    DEFINE EVENT IF NOT EXISTS skill_doc_audit_event ON TABLE skill_doc
+        WHEN $event IN ['CREATE', 'UPDATE'] THEN {
+            CREATE unification_audit SET
+                kind = 'skill_doc',
+                target_id = $after.slug,
+                event_name = $event,
+                at = time::now();
+        };
+
+    DEFINE EVENT IF NOT EXISTS soul_doc_audit_event ON TABLE soul_doc
+        WHEN $event IN ['CREATE', 'UPDATE'] THEN {
+            CREATE unification_audit SET
+                kind = 'soul_doc',
+                target_id = string::concat($after.kind, ':', $after.scope_id),
+                event_name = $event,
+                at = time::now();
+        };
 "#];

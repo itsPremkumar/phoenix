@@ -129,6 +129,25 @@ pub fn content_hash(input: &str) -> String {
     hex::encode(hasher.finalize())
 }
 
+/// Compute a deterministic 384-d L2-normalized feature-hashing embedding for DISKANN hybrid search.
+pub fn deterministic_embedding_384(text: &str) -> Vec<f32> {
+    let mut vec = vec![0.0_f32; 384];
+    for token in text.split(|c: char| !c.is_alphanumeric()).filter(|t| !t.is_empty()) {
+        let lower = token.to_ascii_lowercase();
+        let digest = Sha256::digest(lower.as_bytes());
+        let bucket = u16::from_le_bytes([digest[0], digest[1]]) as usize % 384;
+        let sign = if digest[2] & 1 == 0 { 1.0_f32 } else { -1.0_f32 };
+        vec[bucket] += sign;
+    }
+    let norm: f32 = vec.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if norm > 0.0 {
+        for v in &mut vec {
+            *v /= norm;
+        }
+    }
+    vec
+}
+
 /// Typed SurrealDB repository for unified disk-to-SurrealDB domain tables.
 #[derive(Clone)]
 pub struct SurrealUnificationRepository {
@@ -158,6 +177,9 @@ impl SurrealUnificationRepository {
         embedding: Option<Vec<f32>>,
     ) -> Result<SkillDocRecord> {
         let hash = content_hash(body_md);
+        let computed_embedding = embedding.unwrap_or_else(|| {
+            deterministic_embedding_384(&format!("{name}\n{description}\n{body_md}"))
+        });
         let existing = self.get_skill_doc(owner_id, slug).await?;
         let next_version = match existing {
             Some(ref row) if row.source_hash == hash => row.active_version,
@@ -184,7 +206,7 @@ impl SurrealUnificationRepository {
             .bind(("tier", value(tier)))
             .bind(("version", value(next_version)))
             .bind(("hash", value(hash)))
-            .bind(("embedding", value(embedding)))
+            .bind(("embedding", value(Some(computed_embedding))))
             .await
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         let rows: Vec<SkillDocRecord> = resp
@@ -238,6 +260,39 @@ impl SurrealUnificationRepository {
             )
             .bind(("owner_id", value(owner_id)))
             .bind(("q", value(query)))
+            .bind(("limit", value(limit as i64)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        resp.take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
+    /// Hybrid BM25 + DISKANN cosine vector search over `skill_doc`.
+    pub async fn search_skills_hybrid(
+        &self,
+        owner_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<SkillDocRecord>> {
+        let q_vec = deterministic_embedding_384(query);
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "SELECT owner_id, slug, name, description, body_md, tier, \
+                 active_version, source_hash, embedding, \
+                 ((IF name @1@ $q THEN search::score(1) * 3.0 ELSE 0.0 END) + \
+                  (IF description @2@ $q THEN search::score(2) * 2.0 ELSE 0.0 END) + \
+                  (IF body_md @3@ $q THEN search::score(3) ELSE 0.0 END) + \
+                  (IF embedding != NONE THEN vector::similarity::cosine(embedding, $q_vec) * 2.0 ELSE 0.0 END)) AS _hybrid \
+                 FROM skill_doc \
+                 WHERE owner_id = $owner_id \
+                   AND (name @1@ $q OR description @2@ $q OR body_md @3@ $q OR embedding <|5,40|> $q_vec) \
+                 ORDER BY _hybrid DESC LIMIT $limit;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("q", value(query)))
+            .bind(("q_vec", value(q_vec)))
             .bind(("limit", value(limit as i64)))
             .await
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;

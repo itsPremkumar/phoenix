@@ -544,7 +544,7 @@ async fn retrieve(
             .store
             .repositories()
             .unification
-            .search_skills_bm25(&principal.id.to_string(), &query.q, limit)
+            .search_skills_hybrid(&principal.id.to_string(), &query.q, limit)
             .await
         {
             for hit in bm25_hits {

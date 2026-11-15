@@ -49,6 +49,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/workflow/gates/{gate_id}", put(put_workflow_gate))
         .route("/api/lanes/{lane_id}", put(put_lane_state))
         .route("/api/unification/seed", post(seed_defaults_route))
+        .route("/api/unification/audit", get(list_audit_events))
 }
 
 fn owner_of(principal: &Principal) -> String {
@@ -301,7 +302,7 @@ async fn search_skill_docs(
     }
     let owner = owner_of(&principal);
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
-    match repo(&state).search_skills_bm25(&owner, q, limit).await {
+    match repo(&state).search_skills_hybrid(&owner, q, limit).await {
         Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
@@ -612,4 +613,79 @@ pub async fn seed_phase2_defaults(
 async fn seed_defaults_route(State(state): State<AppState>, principal: Principal) -> Response {
     let count = seed_phase2_defaults(repo(&state), &owner_of(&principal)).await;
     Json(json!({ "ok": true, "seeded": count })).into_response()
+}
+
+/// SurrealDB `PluginStateStore` adapter for `phoenix-plugins::Registry`.
+#[derive(Debug)]
+pub struct SurrealPluginStateStore {
+    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+    owner_id: String,
+    handle: tokio::runtime::Handle,
+}
+
+impl SurrealPluginStateStore {
+    pub fn new(
+        unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+        owner_id: impl Into<String>,
+        handle: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            unification,
+            owner_id: owner_id.into(),
+            handle,
+        }
+    }
+}
+
+impl phoenix_plugins::PluginStateStore for SurrealPluginStateStore {
+    fn load(&self) -> std::result::Result<phoenix_plugins::RegistryState, phoenix_plugins::RegistryError> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let rows = tokio::task::block_in_place(|| {
+            self.handle.block_on(repo.list_plugin_states(&owner))
+        })
+        .map_err(|e| phoenix_plugins::RegistryError::Io(e.to_string()))?;
+        let mut state = phoenix_plugins::RegistryState::default();
+        for row in rows {
+            if let Some(cfg) = row.config_json {
+                if let Ok(parsed) = serde_json::from_str(&cfg) {
+                    state.plugins.insert(row.plugin_id, parsed);
+                }
+            }
+        }
+        Ok(state)
+    }
+
+    fn save(&self, state: &phoenix_plugins::RegistryState) -> std::result::Result<(), phoenix_plugins::RegistryError> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let entries: Vec<(String, bool, String)> = state
+            .plugins
+            .iter()
+            .filter_map(|(id, pkg)| {
+                serde_json::to_string(pkg).ok().map(|json| (id.clone(), pkg.enabled, json))
+            })
+            .collect();
+        tokio::task::block_in_place(|| {
+            self.handle.block_on(async move {
+                for (id, enabled, json) in entries {
+                    let _ = repo.upsert_plugin_state(&owner, &id, enabled, Some(&json)).await;
+                }
+            })
+        });
+        Ok(())
+    }
+}
+
+async fn list_audit_events(State(state): State<AppState>) -> Response {
+    let db = state.store.engine().db();
+    let mut resp = match db
+        .query("SELECT kind, target_id, event_name, at FROM unification_audit ORDER BY at DESC LIMIT 100;")
+        .await
+    {
+        Ok(r) => r,
+        Err(err) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    };
+    let rows: Vec<Value> = resp.take(0).unwrap_or_default();
+    Json(json!({ "ok": true, "data": rows })).into_response()
 }
