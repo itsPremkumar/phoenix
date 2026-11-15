@@ -6,8 +6,8 @@
 services:
   phoenix:
     build:
-      context: .
-      dockerfile: Dockerfile.production
+      context: ..
+      dockerfile: deploy/Dockerfile.production
     image: phoenix:local
     network_mode: host
     init: true
@@ -28,7 +28,7 @@ services:
       - RUST_LOG=${RUST_LOG:-phoenix=info}
     volumes:
       # Review/copy the reference profile; do not mount a Windows-path config in Linux.
-      - ${PHOENIX_CONTAINER_CONFIG:-./config/phoenix.production.toml}:/etc/phoenix/phoenix.toml:ro
+      - ${PHOENIX_CONTAINER_CONFIG:-./phoenix.production.toml}:/etc/phoenix/phoenix.toml:ro
       - phoenix-state:/var/lib/phoenix
       - ${PHOENIX_WORKSPACE:-./workspace}:/var/lib/phoenix/workspace
     healthcheck:

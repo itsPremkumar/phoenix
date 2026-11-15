@@ -931,8 +931,8 @@ tick_seconds = 5
 # rather than discovered at three in the morning.
 [service]
 enabled = false
-# Start the service by itself. This is the auto-start switch.
-autostart = true
+# Start the service by itself. Keep off by default for local-first interactive use.
+autostart = false
 # Where the registration lives: "user" starts it at every login and needs no
 # privileges; "system" starts it at boot and needs an administrator to install.
 scope = "user"
