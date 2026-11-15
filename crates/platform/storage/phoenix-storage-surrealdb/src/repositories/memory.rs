@@ -1834,30 +1834,16 @@ impl SurrealMemoryStore {
 
     /// Subscribe to the records that change in a scope.
     ///
-    /// This is a live query: the engine pushes a notification when a record that
-    /// matches is created, updated or deleted, instead of the caller polling for it.
-    /// A subscriber that falls behind does not lose a change — the notification
-    /// carries the record's new state, and a delete carries the state it had.
+    /// Uses `db.select(MEMORY_TABLE).live()` (the SurrealDB 4.0-verified push path)
+    /// and filters incoming notifications by `owner_id` and `scope` in Rust.
     pub async fn subscribe(
         &self,
         owner_id: &str,
         scope: &str,
-    ) -> SurrealResult<surrealdb::method::QueryStream<surrealdb::types::Value>> {
-        let mut response = self
-            .engine
-            .db()
-            .query("LIVE SELECT * FROM memory_item WHERE owner_id = $owner AND scope = $scope;")
-            .bind(("owner", value(owner_id)))
-            .bind(("scope", value(scope)))
-            .await
-            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
-        response = response
-            .check()
-            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
-        let stream = response
-            .stream(0)
-            .map_err(|error| SurrealError::Query(format!("cannot open the live query: {error}")))?;
-        Ok(stream)
+    ) -> SurrealResult<crate::live_hub::LiveSubscription> {
+        let mut filter = crate::live_hub::LiveScopeFilter::for_owner(owner_id);
+        filter.scope = Some(scope.to_string());
+        crate::live_hub::subscribe_table_live(&self.engine, MEMORY_TABLE, filter, 128).await
     }
 }
 

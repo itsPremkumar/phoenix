@@ -202,6 +202,9 @@ pub fn embedder_for(config: &phoenix_config::Config) -> std::sync::Arc<dyn Embed
         Ok(Some(embedder)) => std::sync::Arc::from(embedder),
         Ok(None) => {
             if config.memory.local_embedder {
+                tracing::warn!(
+                    "no local/remote embedding model configured; falling back to HashingEmbedder (semantic HNSW/DISKANN recall will use deterministic token hashing)"
+                );
                 std::sync::Arc::new(HashingEmbedder::default())
             } else {
                 std::sync::Arc::new(NullEmbedder)

@@ -25,6 +25,9 @@ pub struct DatabaseSettings {
     pub password: Option<String>,
     pub path: Option<String>,
     pub endpoint: Option<String>,
+    /// Bounded RAM cache (in MB) for `DISKANN` vector indexes on local hardware.
+    #[serde(default)]
+    pub diskann_cache_size_mb: Option<usize>,
 }
 
 impl Default for DatabaseSettings {
@@ -36,6 +39,7 @@ impl Default for DatabaseSettings {
             password: None,
             path: None,
             endpoint: None,
+            diskann_cache_size_mb: Some(64),
         }
     }
 }

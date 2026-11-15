@@ -14,7 +14,10 @@
 pub mod artifact;
 pub mod attachment_store;
 pub mod backup;
+pub mod bucket_store;
+pub mod changefeed;
 pub mod checkpoint;
+pub mod company_project_recall;
 pub mod config;
 pub mod connection;
 /// Stable public name for the shared connection layer.
@@ -23,6 +26,7 @@ pub mod continuity;
 pub mod error;
 #[path = "schema/execution_schema.rs"]
 mod execution_schema;
+pub mod live_hub;
 pub mod memory_substrate;
 pub mod persistence;
 pub mod recall;
@@ -30,6 +34,7 @@ pub mod records;
 pub mod runtime;
 pub mod schema;
 pub mod support;
+pub mod working_memory;
 
 pub use config::{SurrealConfig, SurrealEndpoint};
 pub use engine::SurrealEngine;

@@ -65,6 +65,26 @@ pub struct ScoredNode {
     pub distance: f64,
 }
 
+/// Vector index algorithm for [`SurrealNodeStore`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VectorIndexKind {
+    /// In-memory HNSW graph (fastest for hot/small-to-medium local corpora).
+    #[default]
+    Hnsw,
+    /// Disk-backed DiskANN graph (scales larger-than-memory corpora with bounded RAM).
+    DiskAnn,
+}
+
+/// Scalar storage precision for the vector index.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum VectorScalarType {
+    /// 32-bit float (full precision).
+    #[default]
+    F32,
+    /// 16-bit float (50% RAM/disk savings on SurrealDB 4.0).
+    F16,
+}
+
 /// Swiftide's node storage, persisted in Phoenix's shared SurrealDB engine.
 ///
 /// The embedding dimension is fixed at construction so the vector index can be
@@ -73,12 +93,16 @@ pub struct ScoredNode {
 pub struct SurrealNodeStore {
     engine: phoenix_storage_surrealdb::engine::SurrealEngine,
     embedding_dimension: Option<usize>,
+    index_kind: VectorIndexKind,
+    scalar_type: VectorScalarType,
 }
 
 impl std::fmt::Debug for SurrealNodeStore {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SurrealNodeStore")
             .field("embedding_dimension", &self.embedding_dimension)
+            .field("index_kind", &self.index_kind)
+            .field("scalar_type", &self.scalar_type)
             .finish_non_exhaustive()
     }
 }
@@ -137,17 +161,56 @@ impl SurrealNodeStore {
         engine: phoenix_storage_surrealdb::engine::SurrealEngine,
         dimension: usize,
     ) -> RagResult<Self> {
-        Self::with_embedding_dimension_opt(engine, Some(dimension)).await
+        Self::with_embedding_options(
+            engine,
+            Some(dimension),
+            VectorIndexKind::Hnsw,
+            VectorScalarType::F32,
+        )
+        .await
     }
 
-    /// The constructor both public constructors share.
+    /// Create a store using disk-backed `DISKANN` (ideal for larger-than-memory
+    /// local codebases and document corpora with bounded RAM).
+    pub async fn with_diskann_dimension(
+        engine: phoenix_storage_surrealdb::engine::SurrealEngine,
+        dimension: usize,
+        scalar_type: VectorScalarType,
+    ) -> RagResult<Self> {
+        Self::with_embedding_options(
+            engine,
+            Some(dimension),
+            VectorIndexKind::DiskAnn,
+            scalar_type,
+        )
+        .await
+    }
+
+    /// The constructor all public constructors share.
     async fn with_embedding_dimension_opt(
         engine: phoenix_storage_surrealdb::engine::SurrealEngine,
         embedding_dimension: Option<usize>,
     ) -> RagResult<Self> {
+        Self::with_embedding_options(
+            engine,
+            embedding_dimension,
+            VectorIndexKind::Hnsw,
+            VectorScalarType::F32,
+        )
+        .await
+    }
+
+    async fn with_embedding_options(
+        engine: phoenix_storage_surrealdb::engine::SurrealEngine,
+        embedding_dimension: Option<usize>,
+        index_kind: VectorIndexKind,
+        scalar_type: VectorScalarType,
+    ) -> RagResult<Self> {
         let store = Self {
             engine,
             embedding_dimension,
+            index_kind,
+            scalar_type,
         };
         store.apply_schema().await?;
         Ok(store)
@@ -175,12 +238,20 @@ impl SurrealNodeStore {
         self.engine.execute(SCHEMA).await?;
 
         if let Some(dimension) = self.embedding_dimension {
+            let algo = match self.index_kind {
+                VectorIndexKind::Hnsw => "HNSW",
+                VectorIndexKind::DiskAnn => "DISKANN",
+            };
+            let scalar = match self.scalar_type {
+                VectorScalarType::F32 => "F32",
+                VectorScalarType::F16 => "F16",
+            };
             let index = format!(
                 r#"
                 DEFINE INDEX IF NOT EXISTS rag_node_embedding
                     ON TABLE {RAG_NODE_TABLE}
                     FIELDS embedding
-                    HNSW DIMENSION {dimension} DIST COSINE;
+                    {algo} DIMENSION {dimension} DIST COSINE TYPE {scalar};
                 "#
             );
             self.engine.execute(&index).await?;

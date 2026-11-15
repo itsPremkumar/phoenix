@@ -73,6 +73,8 @@ pub mod policy;
 pub mod preferences;
 #[path = "retrieval/retrieval.rs"]
 pub mod retrieval;
+#[path = "retrieval/agentic_router.rs"]
+pub mod agentic_router;
 pub mod router;
 #[path = "lifecycle/sentinel.rs"]
 pub mod sentinel;
