@@ -8,19 +8,23 @@ All cloud-hosting, remote-deployment, background OS service auto-start, LAN/peer
 
 ---
 
-## Option 1: One-Line Binary Install (Fastest)
+## Option 1: One-Click Windows App / Binary Install (Fastest)
 
-Install prebuilt binaries with embedded SurrealDB and bundled Web UI (once a `v*` release is published):
+Once a `v*` release is published:
 
-**Windows (PowerShell):**
-```powershell
-irm https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.ps1 | iex
-```
-
-**macOS / Linux:**
-```bash
-curl -fsSL https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.sh | sh
-```
+- **One-Click Windows Downloader:** Download [`PhoenixDownloader.exe`](https://github.com/itsPremkumar/phoenix/releases/latest/download/PhoenixDownloader.exe) and double-click it — it automatically fetches the latest Phoenix Desktop App (with native tray icon, login auto-start, and embedded SurrealDB) and launches it.
+- **Windows (`winget` — after winget-pkgs publish):**
+  ```powershell
+  winget install itsPremkumar.Phoenix
+  ```
+- **Windows (PowerShell 1-Liner):**
+  ```powershell
+  irm https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.ps1 | iex
+  ```
+- **macOS / Linux:**
+  ```bash
+  curl -fsSL https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.sh | sh
+  ```
 
 ---
 

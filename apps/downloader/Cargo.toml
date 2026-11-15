@@ -1,0 +1,7 @@
+[package]
+name = "phoenix-downloader"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight Windows stub downloader for the Phoenix Desktop App"
+
+[workspace]

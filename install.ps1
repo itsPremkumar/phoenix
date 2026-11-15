@@ -16,9 +16,24 @@ Write-Host "==> Installing Phoenix for Windows..." -ForegroundColor Cyan
 New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
 
 $Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "phoenix-installer" }
+$DesktopAsset = $Release.assets | Where-Object { $_.name -like "Phoenix_*_x64-setup.exe" } | Select-Object -First 1
+if ($DesktopAsset) {
+    $SetupExe = Join-Path $env:TEMP $DesktopAsset.name
+    Write-Host "==> Downloading $($DesktopAsset.name)..." -ForegroundColor Cyan
+    Invoke-WebRequest -Uri $DesktopAsset.browser_download_url -OutFile $SetupExe
+    Start-Process -FilePath $SetupExe -ArgumentList "/S" -Wait
+    Remove-Item $SetupExe -Force -ErrorAction SilentlyContinue
+    $InstalledExe = Join-Path $env:LOCALAPPDATA "Phoenix\Phoenix.exe"
+    if (Test-Path $InstalledExe) {
+        Start-Process -FilePath $InstalledExe
+    }
+    Write-Host "Phoenix Desktop ($($Release.tag_name)) installed and launched!" -ForegroundColor Green
+    return
+}
+
 $Asset = $Release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
 if (-not $Asset) {
-    throw "Release asset '$AssetName' not found in $($Release.tag_name). You can build from source with .\setup.ps1."
+    throw "Release asset '$AssetName' not found in $($Release.tag_name). You can build from source with .\setup.cmd."
 }
 
 $TmpZip = Join-Path $env:TEMP $AssetName

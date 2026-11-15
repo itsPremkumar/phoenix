@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.singleton.1.6.0.schema.json
+PackageIdentifier: itsPremkumar.Phoenix
+PackageVersion: 0.1.0
+PackageLocale: en-US
+Publisher: itsPremkumar
+PackageName: Phoenix
+PackageUrl: https://github.com/itsPremkumar/phoenix
+License: Apache-2.0
+ShortDescription: Local-first Rust AI agent platform powered by SurrealDB.
+Installers:
+  - Architecture: x64
+    InstallerType: nullsoft
+    Scope: user
+    InstallerUrl: https://github.com/itsPremkumar/phoenix/releases/download/v0.1.0/Phoenix_0.1.0_x64-setup.exe
+    InstallerSha256: REPLACE_WITH_RELEASE_SHA256
+    InstallerSwitches:
+      Silent: /S
+ManifestType: singleton
+ManifestVersion: 1.6.0
