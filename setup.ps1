@@ -60,7 +60,9 @@ foreach ($c in $configs) {
 if (-not $SkipFrontend) {
     Write-Step "Installing and building frontend (frontend/dist)"
     pnpm --dir frontend install --frozen-lockfile
+    if ($LASTEXITCODE -ne 0) { throw "pnpm install failed with exit code $LASTEXITCODE" }
     pnpm --dir frontend build
+    if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
 }
 
 Write-Step "Building & installing Phoenix backend (embedded SurrealDB)"
@@ -71,9 +73,11 @@ $env:TMP = $tmpDir
 $env:CARGO_TARGET_DIR = Join-Path $RepoRoot "target"
 
 cargo install --path crates/hosts/phoenix-cli --features embedded-db --locked --force
+if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITCODE" }
 
 Write-Step "Running health check (phoenix doctor)"
 & phoenix doctor
+if ($LASTEXITCODE -ne 0) { Write-Warning "phoenix doctor exited with code $LASTEXITCODE" }
 
 Write-Host "`nPhoenix is installed and ready!" -ForegroundColor Green
 Write-Host "  - Web UI:  http://127.0.0.1:8181"
