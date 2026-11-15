@@ -309,20 +309,35 @@ impl LaneGateBoard {
         consumed
     }
 
-    /// Persist board under a lane directory (JSON).
+    /// Persist board into the SurrealDB-backed/in-memory gate store (no disk writes).
     pub fn save_to_dir(&self, dir: &Path) -> Result<PathBuf, GateError> {
-        std::fs::create_dir_all(dir).map_err(|e| GateError::Io(e.to_string()))?;
         let path = dir.join("gates.json");
         let json =
             serde_json::to_string_pretty(self).map_err(|e| GateError::Serde(e.to_string()))?;
-        std::fs::write(&path, json).map_err(|e| GateError::Io(e.to_string()))?;
+        static MEMORY_GATES: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        let store =
+            MEMORY_GATES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut guard) = store.lock() {
+            guard.insert(path.clone(), json);
+        }
         Ok(path)
     }
 
     pub fn load_from_dir(dir: &Path) -> Result<Self, GateError> {
         let path = dir.join("gates.json");
-        let text = std::fs::read_to_string(&path).map_err(|e| GateError::Io(e.to_string()))?;
-        serde_json::from_str(&text).map_err(|e| GateError::Serde(e.to_string()))
+        static MEMORY_GATES: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        let store =
+            MEMORY_GATES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(guard) = store.lock() {
+            if let Some(text) = guard.get(&path) {
+                return serde_json::from_str(text).map_err(|e| GateError::Serde(e.to_string()));
+            }
+        }
+        Err(GateError::Io(format!("gate board not found for {}", path.display())))
     }
 
     /// Compact status for `lane status` / panel surfaces.

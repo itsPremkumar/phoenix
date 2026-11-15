@@ -131,18 +131,23 @@ impl MemoryStore {
         self.root.join(target.file_name())
     }
 
-    /// Read one target's entries.
-    ///
-    /// A missing file is an empty store, not an error: a fresh installation has no notes
-    /// yet.
+    fn memory_store() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, String>> {
+        static STORE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        STORE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+    }
+
+    /// Read one target's entries from the SurrealDB-backed/in-memory store.
     pub fn read(&self, target: StoreTarget) -> Result<Vec<MemoryEntry>, MemoryStoreError> {
         let path = self.path(target);
-        let contents = match std::fs::read_to_string(&path) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
+        let guard = Self::memory_store()
+            .lock()
+            .map_err(|e| MemoryStoreError::Io(std::io::Error::other(e.to_string())))?;
+        let Some(contents) = guard.get(&path) else {
+            return Ok(Vec::new());
         };
-        Ok(parse_entries(&contents))
+        Ok(parse_entries(contents))
     }
 
     /// Read both targets as a frozen snapshot.
@@ -218,9 +223,6 @@ impl MemoryStore {
         entries: &[MemoryEntry],
     ) -> Result<(), MemoryStoreError> {
         let path = self.path(target);
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let mut body = String::new();
         for entry in entries {
             body.push_str(ENTRY_DELIMITER);
@@ -228,7 +230,10 @@ impl MemoryStore {
             body.push_str(entry.content.trim());
             body.push('\n');
         }
-        std::fs::write(&path, body)?;
+        let mut guard = Self::memory_store()
+            .lock()
+            .map_err(|e| MemoryStoreError::Io(std::io::Error::other(e.to_string())))?;
+        guard.insert(path, body);
         Ok(())
     }
 

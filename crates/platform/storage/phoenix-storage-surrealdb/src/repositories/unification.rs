@@ -74,6 +74,46 @@ pub struct PluginStateRecord {
     pub config_json: Option<String>,
 }
 
+/// Prompt or collaboration mode template stored in `prompt_template`.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
+pub struct PromptTemplateRecord {
+    pub owner_id: String,
+    pub kind: String,
+    pub name: String,
+    pub body_md: String,
+}
+
+/// Recipe document stored in `recipe_doc` with BM25 search.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
+pub struct RecipeDocRecord {
+    pub owner_id: String,
+    pub slug: String,
+    pub title: String,
+    pub description: String,
+    pub prompt: String,
+    #[serde(default)]
+    pub params_json: Option<String>,
+}
+
+/// Learning ledger/curator/artifact record stored in `learning_entry`.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
+pub struct LearningEntryRecord {
+    pub owner_id: String,
+    pub entry_id: String,
+    pub kind: String,
+    pub title: String,
+    pub body: String,
+    #[serde(default)]
+    pub metadata_json: Option<String>,
+}
+
+/// Generic JSON-backed runtime state row for roaming nodes, workflow gates, or lane state.
+#[derive(Debug, Clone, Serialize, Deserialize, SurrealValue, PartialEq, Eq)]
+pub struct KeyedJsonRecord {
+    pub key: String,
+    pub payload_json: String,
+}
+
 fn default_true() -> bool {
     true
 }
@@ -558,6 +598,284 @@ impl SurrealUnificationRepository {
             .map_err(|e| PhoenixError::Storage(e.to_string()))?;
         resp.take(0)
             .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
+    /// Upsert a prompt/collaboration template by `(owner_id, kind, name)`.
+    pub async fn upsert_prompt_template(
+        &self,
+        owner_id: &str,
+        kind: &str,
+        name: &str,
+        body_md: &str,
+    ) -> Result<PromptTemplateRecord> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "UPSERT prompt_template SET \
+                 owner_id = $owner_id, kind = $kind, name = $name, body_md = $body_md, \
+                 updated_at = time::now() \
+                 WHERE owner_id = $owner_id AND kind = $kind AND name = $name \
+                 RETURN AFTER;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("kind", value(kind)))
+            .bind(("name", value(name)))
+            .bind(("body_md", value(body_md)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<PromptTemplateRecord> = resp
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage("upsert_prompt_template returned no row".into()))
+    }
+
+    /// Fetch a prompt/collaboration template by `(owner_id, kind, name)`.
+    pub async fn get_prompt_template(
+        &self,
+        owner_id: &str,
+        kind: &str,
+        name: &str,
+    ) -> Result<Option<PromptTemplateRecord>> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "SELECT owner_id, kind, name, body_md FROM prompt_template \
+                 WHERE owner_id = $owner_id AND kind = $kind AND name = $name LIMIT 1;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("kind", value(kind)))
+            .bind(("name", value(name)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<PromptTemplateRecord> = resp
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        Ok(rows.into_iter().next())
+    }
+
+    /// Upsert a recipe document by `(owner_id, slug)`.
+    pub async fn upsert_recipe_doc(
+        &self,
+        owner_id: &str,
+        slug: &str,
+        title: &str,
+        description: &str,
+        prompt: &str,
+        params_json: Option<&str>,
+    ) -> Result<RecipeDocRecord> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "UPSERT recipe_doc SET \
+                 owner_id = $owner_id, slug = $slug, title = $title, \
+                 description = $description, prompt = $prompt, params_json = $params_json, \
+                 updated_at = time::now() \
+                 WHERE owner_id = $owner_id AND slug = $slug \
+                 RETURN AFTER;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("slug", value(slug)))
+            .bind(("title", value(title)))
+            .bind(("description", value(description)))
+            .bind(("prompt", value(prompt)))
+            .bind(("params_json", value(params_json)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<RecipeDocRecord> = resp
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage("upsert_recipe_doc returned no row".into()))
+    }
+
+    /// Search recipe documents using BM25 full-text indexes.
+    pub async fn search_recipes_bm25(
+        &self,
+        owner_id: &str,
+        query: &str,
+        limit: usize,
+    ) -> Result<Vec<RecipeDocRecord>> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "SELECT owner_id, slug, title, description, prompt, params_json, \
+                 (search::score(1) * 3.0 + search::score(2) * 2.0 + search::score(3)) AS _score \
+                 FROM recipe_doc \
+                 WHERE owner_id = $owner_id \
+                   AND (title @1@ $q OR description @2@ $q OR prompt @3@ $q) \
+                 ORDER BY _score DESC \
+                 LIMIT $limit;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("q", value(query)))
+            .bind(("limit", value(limit as i64)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        resp.take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
+    /// Upsert a learning ledger/curator/artifact entry by `(owner_id, entry_id)`.
+    pub async fn upsert_learning_entry(
+        &self,
+        owner_id: &str,
+        entry_id: &str,
+        kind: &str,
+        title: &str,
+        body: &str,
+        metadata_json: Option<&str>,
+    ) -> Result<LearningEntryRecord> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "UPSERT learning_entry SET \
+                 owner_id = $owner_id, entry_id = $entry_id, kind = $kind, \
+                 title = $title, body = $body, metadata_json = $metadata_json \
+                 WHERE owner_id = $owner_id AND entry_id = $entry_id \
+                 RETURN AFTER;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("entry_id", value(entry_id)))
+            .bind(("kind", value(kind)))
+            .bind(("title", value(title)))
+            .bind(("body", value(body)))
+            .bind(("metadata_json", value(metadata_json)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<LearningEntryRecord> = resp
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        rows.into_iter()
+            .next()
+            .ok_or_else(|| PhoenixError::Storage("upsert_learning_entry returned no row".into()))
+    }
+
+    /// List learning entries by `(owner_id, kind)`.
+    pub async fn list_learning_entries(
+        &self,
+        owner_id: &str,
+        kind: &str,
+        limit: usize,
+    ) -> Result<Vec<LearningEntryRecord>> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "SELECT owner_id, entry_id, kind, title, body, metadata_json \
+                 FROM learning_entry WHERE owner_id = $owner_id AND kind = $kind \
+                 ORDER BY created_at DESC LIMIT $limit;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("kind", value(kind)))
+            .bind(("limit", value(limit as i64)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        resp.take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))
+    }
+
+    /// Upsert a roaming node/trust/directory record by `(owner_id, kind, node_id)`.
+    pub async fn upsert_roaming_node(
+        &self,
+        owner_id: &str,
+        kind: &str,
+        node_id: &str,
+        payload_json: &str,
+    ) -> Result<()> {
+        self.engine
+            .db()
+            .query(
+                "UPSERT roaming_node SET \
+                 owner_id = $owner_id, kind = $kind, node_id = $node_id, \
+                 payload_json = $payload_json, updated_at = time::now() \
+                 WHERE owner_id = $owner_id AND kind = $kind AND node_id = $node_id;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("kind", value(kind)))
+            .bind(("node_id", value(node_id)))
+            .bind(("payload_json", value(payload_json)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Fetch a roaming node/trust/directory record by `(owner_id, kind, node_id)`.
+    pub async fn get_roaming_node(
+        &self,
+        owner_id: &str,
+        kind: &str,
+        node_id: &str,
+    ) -> Result<Option<String>> {
+        let mut resp = self
+            .engine
+            .db()
+            .query(
+                "SELECT node_id AS key, payload_json FROM roaming_node \
+                 WHERE owner_id = $owner_id AND kind = $kind AND node_id = $node_id LIMIT 1;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("kind", value(kind)))
+            .bind(("node_id", value(node_id)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        let rows: Vec<KeyedJsonRecord> = resp
+            .take(0)
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        Ok(rows.into_iter().next().map(|r| r.payload_json))
+    }
+
+    /// Upsert a workflow gate record by `(owner_id, gate_id)`.
+    pub async fn upsert_workflow_gate(
+        &self,
+        owner_id: &str,
+        gate_id: &str,
+        payload_json: &str,
+    ) -> Result<()> {
+        self.engine
+            .db()
+            .query(
+                "UPSERT workflow_gate SET \
+                 owner_id = $owner_id, gate_id = $gate_id, payload_json = $payload_json, \
+                 updated_at = time::now() \
+                 WHERE owner_id = $owner_id AND gate_id = $gate_id;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("gate_id", value(gate_id)))
+            .bind(("payload_json", value(payload_json)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        Ok(())
+    }
+
+    /// Upsert a lane runtime state record by `(owner_id, lane_id)`.
+    pub async fn upsert_lane_state(
+        &self,
+        owner_id: &str,
+        lane_id: &str,
+        payload_json: &str,
+    ) -> Result<()> {
+        self.engine
+            .db()
+            .query(
+                "UPSERT lane_state SET \
+                 owner_id = $owner_id, lane_id = $lane_id, payload_json = $payload_json, \
+                 updated_at = time::now() \
+                 WHERE owner_id = $owner_id AND lane_id = $lane_id;",
+            )
+            .bind(("owner_id", value(owner_id)))
+            .bind(("lane_id", value(lane_id)))
+            .bind(("payload_json", value(payload_json)))
+            .await
+            .map_err(|e| PhoenixError::Storage(e.to_string()))?;
+        Ok(())
     }
 }
 

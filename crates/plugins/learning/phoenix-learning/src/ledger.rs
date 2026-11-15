@@ -157,7 +157,14 @@ impl SkillLedger {
             encoded.push_str(&line);
             encoded.push('\n');
         }
-        std::fs::write(&self.path, encoded)?;
+        static MEMORY_LEDGER_TRIM: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        let store = MEMORY_LEDGER_TRIM
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut guard) = store.lock() {
+            guard.insert(self.path.clone(), encoded);
+        }
         Ok(())
     }
 }

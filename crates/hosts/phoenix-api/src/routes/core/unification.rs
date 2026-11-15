@@ -32,6 +32,23 @@ pub fn router() -> Router<AppState> {
         .route("/api/skills/docs", get(list_skill_docs))
         .route("/api/skills/search", get(search_skill_docs))
         .route("/api/skills/docs/{slug}", put(put_skill_doc))
+        .route(
+            "/api/templates/{kind}/{name}",
+            get(get_prompt_template).put(put_prompt_template),
+        )
+        .route("/api/recipes/search", get(search_recipes))
+        .route("/api/recipes/{slug}", put(put_recipe))
+        .route(
+            "/api/learning/entries",
+            get(list_learning_entries).post(upsert_learning_entry),
+        )
+        .route(
+            "/api/roaming/nodes/{kind}/{node_id}",
+            get(get_roaming_node).put(put_roaming_node),
+        )
+        .route("/api/workflow/gates/{gate_id}", put(put_workflow_gate))
+        .route("/api/lanes/{lane_id}", put(put_lane_state))
+        .route("/api/unification/seed", post(seed_defaults_route))
 }
 
 fn owner_of(principal: &Principal) -> String {
@@ -312,4 +329,287 @@ async fn put_skill_doc(
         Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
         Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
     }
+}
+
+#[derive(Debug, Deserialize)]
+struct PutTemplateBody {
+    body_md: String,
+}
+
+async fn get_prompt_template(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((kind, name)): Path<(String, String)>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state).get_prompt_template(&owner, &kind, &name).await {
+        Ok(Some(item)) => Json(json!({ "ok": true, "data": item })).into_response(),
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "template not found"),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_prompt_template(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((kind, name)): Path<(String, String)>,
+    Json(body): Json<PutTemplateBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_prompt_template(&owner, &kind, &name, &body.body_md)
+        .await
+    {
+        Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PutRecipeBody {
+    title: String,
+    #[serde(default)]
+    description: String,
+    prompt: String,
+    #[serde(default)]
+    params_json: Option<String>,
+}
+
+async fn search_recipes(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<SkillSearchQuery>,
+) -> Response {
+    let q = query.q.trim();
+    if q.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "q must not be empty");
+    }
+    let owner = owner_of(&principal);
+    let limit = query.limit.unwrap_or(20).clamp(1, 100);
+    match repo(&state).search_recipes_bm25(&owner, q, limit).await {
+        Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_recipe(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(slug): Path<String>,
+    Json(body): Json<PutRecipeBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_recipe_doc(
+            &owner,
+            slug.trim(),
+            &body.title,
+            &body.description,
+            &body.prompt,
+            body.params_json.as_deref(),
+        )
+        .await
+    {
+        Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct LearningQuery {
+    #[serde(default = "default_learning_kind")]
+    kind: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+fn default_learning_kind() -> String {
+    "ledger".to_string()
+}
+
+#[derive(Debug, Deserialize)]
+struct UpsertLearningBody {
+    entry_id: String,
+    kind: String,
+    title: String,
+    body: String,
+    #[serde(default)]
+    metadata_json: Option<String>,
+}
+
+async fn list_learning_entries(
+    State(state): State<AppState>,
+    principal: Principal,
+    Query(query): Query<LearningQuery>,
+) -> Response {
+    let owner = owner_of(&principal);
+    let limit = query.limit.unwrap_or(100).clamp(1, 500);
+    match repo(&state)
+        .list_learning_entries(&owner, &query.kind, limit)
+        .await
+    {
+        Ok(items) => Json(json!({ "ok": true, "data": items })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn upsert_learning_entry(
+    State(state): State<AppState>,
+    principal: Principal,
+    Json(body): Json<UpsertLearningBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_learning_entry(
+            &owner,
+            &body.entry_id,
+            &body.kind,
+            &body.title,
+            &body.body,
+            body.metadata_json.as_deref(),
+        )
+        .await
+    {
+        Ok(item) => Json(json!({ "ok": true, "data": item })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+struct PayloadJsonBody {
+    payload_json: String,
+}
+
+async fn get_roaming_node(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((kind, node_id)): Path<(String, String)>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state).get_roaming_node(&owner, &kind, &node_id).await {
+        Ok(Some(payload_json)) => {
+            Json(json!({ "ok": true, "data": { "kind": kind, "node_id": node_id, "payload_json": payload_json } }))
+                .into_response()
+        }
+        Ok(None) => api_error(StatusCode::NOT_FOUND, "roaming node not found"),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_roaming_node(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path((kind, node_id)): Path<(String, String)>,
+    Json(body): Json<PayloadJsonBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_roaming_node(&owner, &kind, &node_id, &body.payload_json)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_workflow_gate(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(gate_id): Path<String>,
+    Json(body): Json<PayloadJsonBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_workflow_gate(&owner, &gate_id, &body.payload_json)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+async fn put_lane_state(
+    State(state): State<AppState>,
+    principal: Principal,
+    Path(lane_id): Path<String>,
+    Json(body): Json<PayloadJsonBody>,
+) -> Response {
+    let owner = owner_of(&principal);
+    match repo(&state)
+        .upsert_lane_state(&owner, &lane_id, &body.payload_json)
+        .await
+    {
+        Ok(()) => Json(json!({ "ok": true })).into_response(),
+        Err(err) => api_error(StatusCode::INTERNAL_SERVER_ERROR, &err.to_string()),
+    }
+}
+
+/// Seed bundled skills and collaboration templates into SurrealDB on demand.
+pub async fn seed_phase2_defaults(
+    unification: &phoenix_storage_surrealdb::SurrealUnificationRepository,
+    owner: &str,
+) -> usize {
+    let bundled_skills = [
+        (
+            "coding",
+            "Bundled coding skill",
+            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/coding/SKILL.md"),
+        ),
+        (
+            "commit",
+            "Bundled commit skill",
+            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/commit/SKILL.md"),
+        ),
+        (
+            "qa-review",
+            "Bundled QA review skill",
+            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/qa-review/SKILL.md"),
+        ),
+        (
+            "delegation",
+            "Bundled delegation skill",
+            include_str!("../../../../../plugins/tools/phoenix-skills/bundled/delegation/SKILL.md"),
+        ),
+    ];
+    let mut seeded = 0usize;
+    for (slug, desc, body) in bundled_skills {
+        if unification
+            .upsert_skill_doc(owner, slug, slug, desc, body, "bundled", None)
+            .await
+            .is_ok()
+        {
+            seeded += 1;
+        }
+    }
+    let templates = [
+        (
+            "collaboration",
+            "plan",
+            include_str!(
+                "../../../../../platform/utilities/phoenix-collaboration-mode-templates/templates/plan.md"
+            ),
+        ),
+        (
+            "collaboration",
+            "default",
+            include_str!(
+                "../../../../../platform/utilities/phoenix-collaboration-mode-templates/templates/default.md"
+            ),
+        ),
+    ];
+    for (kind, name, body) in templates {
+        if unification
+            .upsert_prompt_template(owner, kind, name, body)
+            .await
+            .is_ok()
+        {
+            seeded += 1;
+        }
+    }
+    seeded
+}
+
+async fn seed_defaults_route(State(state): State<AppState>, principal: Principal) -> Response {
+    let count = seed_phase2_defaults(repo(&state), &owner_of(&principal)).await;
+    Json(json!({ "ok": true, "seeded": count })).into_response()
 }

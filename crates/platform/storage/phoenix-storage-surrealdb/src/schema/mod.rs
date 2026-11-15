@@ -4765,4 +4765,63 @@ pub const UNIFICATION_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS config_json ON TABLE plugin_state TYPE option<string>;
     DEFINE FIELD IF NOT EXISTS updated_at ON TABLE plugin_state TYPE datetime DEFAULT time::now();
     DEFINE INDEX IF NOT EXISTS plugin_state_unique_idx ON TABLE plugin_state FIELDS owner_id, plugin_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS prompt_template SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE prompt_template TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind       ON TABLE prompt_template TYPE string;
+    DEFINE FIELD IF NOT EXISTS name       ON TABLE prompt_template TYPE string;
+    DEFINE FIELD IF NOT EXISTS body_md    ON TABLE prompt_template TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE prompt_template TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS prompt_template_unique_idx ON TABLE prompt_template FIELDS owner_id, kind, name UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS recipe_doc SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id    ON TABLE recipe_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS slug        ON TABLE recipe_doc TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS title       ON TABLE recipe_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS description ON TABLE recipe_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS prompt      ON TABLE recipe_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS params_json ON TABLE recipe_doc TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at  ON TABLE recipe_doc TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS recipe_doc_unique_idx ON TABLE recipe_doc FIELDS owner_id, slug UNIQUE;
+    DEFINE INDEX IF NOT EXISTS recipe_doc_title_bm25 ON TABLE recipe_doc FIELDS title FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS recipe_doc_desc_bm25  ON TABLE recipe_doc FIELDS description FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS recipe_doc_prompt_bm25 ON TABLE recipe_doc FIELDS prompt FULLTEXT ANALYZER phoenix_prose BM25;
+
+    DEFINE TABLE IF NOT EXISTS learning_entry SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id      ON TABLE learning_entry TYPE string;
+    DEFINE FIELD IF NOT EXISTS entry_id      ON TABLE learning_entry TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind          ON TABLE learning_entry TYPE string;
+    DEFINE FIELD IF NOT EXISTS title         ON TABLE learning_entry TYPE string;
+    DEFINE FIELD IF NOT EXISTS body          ON TABLE learning_entry TYPE string;
+    DEFINE FIELD IF NOT EXISTS metadata_json ON TABLE learning_entry TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS created_at    ON TABLE learning_entry TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS learning_entry_unique_idx ON TABLE learning_entry FIELDS owner_id, entry_id UNIQUE;
+    DEFINE INDEX IF NOT EXISTS learning_entry_title_bm25 ON TABLE learning_entry FIELDS title FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS learning_entry_body_bm25  ON TABLE learning_entry FIELDS body FULLTEXT ANALYZER phoenix_prose BM25;
+
+    DEFINE TABLE IF NOT EXISTS roaming_node SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id     ON TABLE roaming_node TYPE string;
+    DEFINE FIELD IF NOT EXISTS node_id      ON TABLE roaming_node TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind         ON TABLE roaming_node TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload_json ON TABLE roaming_node TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at   ON TABLE roaming_node TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS roaming_node_unique_idx ON TABLE roaming_node FIELDS owner_id, kind, node_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS trusts_peer TYPE RELATION IN roaming_node OUT roaming_node SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS trust_level ON TABLE trusts_peer TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at  ON TABLE trusts_peer TYPE datetime DEFAULT time::now();
+
+    DEFINE TABLE IF NOT EXISTS workflow_gate SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id     ON TABLE workflow_gate TYPE string;
+    DEFINE FIELD IF NOT EXISTS gate_id      ON TABLE workflow_gate TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload_json ON TABLE workflow_gate TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at   ON TABLE workflow_gate TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS workflow_gate_unique_idx ON TABLE workflow_gate FIELDS owner_id, gate_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS lane_state SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id     ON TABLE lane_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS lane_id      ON TABLE lane_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload_json ON TABLE lane_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at   ON TABLE lane_state TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS lane_state_unique_idx ON TABLE lane_state FIELDS owner_id, lane_id UNIQUE;
 "#];

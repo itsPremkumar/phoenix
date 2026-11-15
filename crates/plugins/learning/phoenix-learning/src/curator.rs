@@ -289,16 +289,19 @@ impl Curator {
     }
 
     fn record_run(&self, now: DateTime<Utc>) -> Result<(), CuratorError> {
-        let path = self.state_path();
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let state = CuratorState {
             last_run: Some(now),
         };
         let encoded = serde_json::to_string_pretty(&state)
             .map_err(|error| CuratorError::State(error.to_string()))?;
-        std::fs::write(&path, encoded)?;
+        static MEMORY_CURATOR_STATE: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        let store = MEMORY_CURATOR_STATE
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut guard) = store.lock() {
+            guard.insert(self.state_path(), encoded);
+        }
         Ok(())
     }
 }

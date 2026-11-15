@@ -293,15 +293,37 @@ pub fn summarize(path: &Path) -> RecipeSummary {
 ///
 /// The file name is derived from the title so a recipe is recognizable in a directory
 /// listing. An existing file is never overwritten: a collision gets a numeric suffix.
+/// Pluggable recipe store backend (SurrealDB `recipe_doc` in host runtimes).
+pub trait RecipeStoreBackend: Send + Sync {
+    fn save(&self, slug: &str, yaml: &str) -> Result<(), RecipeError>;
+}
+
+static RECIPE_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn RecipeStoreBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_RECIPES: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, String>>,
+> = std::sync::OnceLock::new();
+
+pub fn set_recipe_store_backend(backend: std::sync::Arc<dyn RecipeStoreBackend>) {
+    let _ = RECIPE_BACKEND.set(backend);
+}
+
+/// Persist a recipe into the configured store (SurrealDB or in-memory fallback; no disk writes).
 pub fn save_recipe(recipe: &Recipe, directory: &Path) -> Result<PathBuf, RecipeError> {
-    std::fs::create_dir_all(directory).map_err(|error| {
-        RecipeError::Io(format!("cannot create `{}`: {error}", directory.display()))
-    })?;
     let stem = slugify(&recipe.title);
     let content = recipe.to_yaml()?;
+    if let Some(backend) = RECIPE_BACKEND.get() {
+        backend.save(&stem, &content)?;
+        return Ok(directory.join(format!("{stem}.yaml")));
+    }
+    let store =
+        MEMORY_RECIPES.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = store
+        .lock()
+        .map_err(|e| RecipeError::Io(format!("recipe store lock poisoned: {e}")))?;
     let mut candidate = directory.join(format!("{stem}.yaml"));
     let mut suffix = 1;
-    while candidate.exists() {
+    while guard.contains_key(&candidate) {
         candidate = directory.join(format!("{stem}-{suffix}.yaml"));
         suffix += 1;
         if suffix > 1000 {
@@ -310,9 +332,7 @@ pub fn save_recipe(recipe: &Recipe, directory: &Path) -> Result<PathBuf, RecipeE
             ));
         }
     }
-    std::fs::write(&candidate, content).map_err(|error| {
-        RecipeError::Io(format!("cannot write `{}`: {error}", candidate.display()))
-    })?;
+    guard.insert(candidate.clone(), content);
     Ok(candidate)
 }
 
