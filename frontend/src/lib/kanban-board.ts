@@ -1,5 +1,7 @@
 import { listKanbanTasks, moveKanbanTask, KanbanTask as ServerTask } from "./kanban";
 
+const KANBAN_PREF_NS = "ui.kanban_cards";
+
 /**
  * Full project kanban: 8-stage board stored locally (instant + offline),
  * merged with the server company board when reachable. Server-owned cards
@@ -159,8 +161,25 @@ export function loadCards(): Card[] {
   return inMemoryCards.slice(0, MAX_CARDS);
 }
 
+/** Hydrate the Kanban card store from SurrealDB `operator_pref` (`ui.kanban_cards`). */
+export async function hydrateKanbanCards(): Promise<Card[]> {
+  try {
+    const { getServerPreference } = await import("./preferences");
+    const pref = await getServerPreference<{ cards?: Card[] }>(KANBAN_PREF_NS);
+    if (pref && Array.isArray(pref.cards)) {
+      inMemoryCards = pref.cards.slice(0, MAX_CARDS);
+    }
+  } catch {
+    // Keep existing in-memory state when server is unreachable.
+  }
+  return loadCards();
+}
+
 function write(cards: Card[]): void {
   inMemoryCards = cards.slice(0, MAX_CARDS);
+  void import("./preferences")
+    .then(({ saveServerPreference }) => saveServerPreference(KANBAN_PREF_NS, { cards: inMemoryCards }))
+    .catch(() => {});
 }
 
 export function saveCard(card: Card, note?: string): Card[] {
@@ -186,6 +205,9 @@ export function deleteCard(id: string): Card[] {
 
 export function clearBoard(): void {
   inMemoryCards = [];
+  void import("./preferences")
+    .then(({ saveServerPreference }) => saveServerPreference(KANBAN_PREF_NS, { cards: [] }))
+    .catch(() => {});
 }
 
 /**

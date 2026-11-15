@@ -2,6 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  hydrateKanbanCards,
   loadCards,
   saveCard,
   deleteCard,
@@ -169,7 +170,7 @@ export function KanbanSection(props: {
     setServerBoardError(null);
     setServerBoardNotConfigured(null);
     try {
-      const local = loadCards();
+      const local = await hydrateKanbanCards();
       listProjects()
         .then((p) => {
           setProjects(p);

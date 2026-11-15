@@ -117,7 +117,7 @@ function desktopBridge(): DesktopBridge | null {
   return candidate || null;
 }
 
-import { saveServerPreference } from "@/lib/preferences";
+import { getServerPreference, saveServerPreference } from "@/lib/preferences";
 
 const lionPetMemory = new Map<string, string>();
 const lionPetStorageAdapter = {
@@ -394,6 +394,15 @@ export function LionPet({ state, message, onOpenChat }: LionPetProps) {
   useEffect(() => {
     setSettings(readLionPetSettings(browserStorage()));
     setHydrated(true);
+    void getServerPreference<Record<string, string>>("ui.lionpet")
+      .then((pref) => {
+        if (!pref || typeof pref !== "object") return;
+        for (const [k, v] of Object.entries(pref)) {
+          if (typeof v === "string") lionPetMemory.set(k, v);
+        }
+        setSettings(readLionPetSettings(browserStorage()));
+      })
+      .catch(() => {});
   }, []);
 
   useEffect(() => {

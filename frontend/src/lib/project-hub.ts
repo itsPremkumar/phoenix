@@ -23,7 +23,7 @@ import { fetchBot } from "./bots";
 import { getCompany, listCompanies, ProjectLink } from "./company";
 import { errMsg, get } from "./http";
 import { listKanbanTasks } from "./kanban";
-import { Card, COLUMNS, loadCards, mergeServerCards } from "./kanban-board";
+import { Card, COLUMNS, hydrateKanbanCards, loadCards, mergeServerCards } from "./kanban-board";
 
 // ---------------------------------------------------------------- rooms
 
@@ -218,7 +218,8 @@ export async function loadProjectBoard(projectId: string): Promise<{
   /** The server board's own failure message, or `null` when it answered. */
   serverBoardError: string | null;
 }> {
-  const local = loadCards();
+  const local =
+    typeof hydrateKanbanCards === "function" ? await hydrateKanbanCards() : loadCards();
   try {
     const merged = mergeServerCards(local, await listKanbanTasks());
     return { cards: projectBoardCards(merged, projectId), serverBoardError: null };
