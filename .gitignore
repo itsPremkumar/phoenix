@@ -6,6 +6,8 @@
 /dist/
 /frontend/dist/
 /frontend/node_modules/
+/frontend/src-tauri/bin/
+/frontend/src-tauri/target/
 /.npm-cache/
 /apps/.npm-cache/
 /frontend/.pnpm-store/

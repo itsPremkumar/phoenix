@@ -1,50 +1,102 @@
 //! Phoenix desktop shell.
 //!
-//! The window loads the Phoenix runtime UI (the axum server on
-//! 127.0.0.1:8181, which serves apps/frontend/dist itself). If the runtime
-//! is not running, the shell starts `phoenix serve` as a detached child and
-//! waits for readiness before the webview navigates, so launching the
-//! desktop app is enough to have the whole agent platform up. A Phoenix
-//! tray icon keeps the app reachable: left-click toggles the window, the
-//! tray menu offers Show and Quit, and closing the window hides it while
-//! the platform keeps running.
+//! Loads the Phoenix runtime UI (the axum server on 127.0.0.1:8181). If the
+//! runtime is not running, the shell starts the bundled `phoenix` sidecar
+//! (`phoenix serve`) hidden in the background and waits for readiness before
+//! showing the window. A system tray icon keeps Phoenix reachable: left-click
+//! toggles the window, the tray menu offers Open, Start at Login, Restart
+//! Engine, and Quit, and closing the window hides it to the tray.
 
 #![cfg_attr(mobile, tauri::mobile_entry_point)]
 
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+
 use tauri::{
-    menu::{Menu, MenuItem},
+    menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     Manager,
 };
 
-/// Where the Phoenix runtime serves the operator UI.
 const RUNTIME_URL: &str = "http://127.0.0.1:8181";
-/// Fallback locations for the runtime binary when `phoenix` is not on PATH.
-const RUNTIME_BIN_CANDIDATES: &[&str] = &[
-    "phoenix",
-    concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/debug/phoenix.exe"),
-];
+const RUNTIME_ADDR: &str = "127.0.0.1:8181";
+
+#[cfg(target_os = "windows")]
+const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+#[cfg(target_os = "windows")]
+const RUN_VALUE: &str = "PhoenixDesktop";
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+struct SidecarState(Arc<Mutex<Option<Child>>>);
 
 fn runtime_is_live() -> bool {
-    std::net::TcpStream::connect("127.0.0.1:8181").is_ok()
+    std::net::TcpStream::connect(RUNTIME_ADDR).is_ok()
 }
 
-/// Start `phoenix serve` detached if the runtime is not answering, then wait
-/// (up to ~30 s) for the TCP listener. Returns whether the runtime is up.
-fn ensure_runtime_running() -> bool {
+fn candidate_binaries(app: &tauri::AppHandle) -> Vec<PathBuf> {
+    let mut list = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            #[cfg(target_os = "windows")]
+            {
+                list.push(dir.join("phoenix.exe"));
+                list.push(dir.join("phoenix-x86_64-pc-windows-msvc.exe"));
+            }
+            #[cfg(not(target_os = "windows"))]
+            list.push(dir.join("phoenix"));
+        }
+    }
+    if let Ok(res_dir) = app.path().resource_dir() {
+        #[cfg(target_os = "windows")]
+        list.push(res_dir.join("phoenix.exe"));
+        #[cfg(not(target_os = "windows"))]
+        list.push(res_dir.join("phoenix"));
+    }
+    list.push(PathBuf::from("phoenix"));
+    list.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/release/phoenix.exe"
+    )));
+    list.push(PathBuf::from(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../target/debug/phoenix.exe"
+    )));
+    list
+}
+
+fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> bool {
     if runtime_is_live() {
         return true;
     }
-    for program in RUNTIME_BIN_CANDIDATES {
-        let Ok(mut child) = std::process::Command::new(program)
-            .arg("serve")
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-        else {
+
+    let resource_dist = app
+        .path()
+        .resource_dir()
+        .ok()
+        .map(|d| d.join("dist"))
+        .filter(|d| d.is_dir());
+
+    for program in candidate_binaries(app) {
+        let mut cmd = Command::new(&program);
+        cmd.arg("serve")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if let Some(dist) = &resource_dist {
+            cmd.env("PHOENIX_FRONTEND_DIST", dist);
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use std::os::windows::process::CommandExt;
+            cmd.creation_flags(CREATE_NO_WINDOW);
+        }
+        let Ok(child) = cmd.spawn() else {
             continue;
         };
-        eprintln!("phoenix desktop: started runtime backend from {program} (pid {})", child.id());
+        if let Ok(mut guard) = state.lock() {
+            *guard = Some(child);
+        }
         for _ in 0..60 {
             if runtime_is_live() {
                 return true;
@@ -54,6 +106,61 @@ fn ensure_runtime_running() -> bool {
     }
     runtime_is_live()
 }
+
+fn stop_backend(state: &Arc<Mutex<Option<Child>>>) {
+    if let Ok(mut guard) = state.lock() {
+        if let Some(mut child) = guard.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn is_autostart_enabled() -> bool {
+    use std::os::windows::process::CommandExt;
+    Command::new("reg")
+        .args(["query", RUN_KEY, "/v", RUN_VALUE])
+        .creation_flags(CREATE_NO_WINDOW)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
+#[cfg(not(target_os = "windows"))]
+fn is_autostart_enabled() -> bool {
+    false
+}
+
+#[cfg(target_os = "windows")]
+fn set_autostart_enabled(enable: bool) {
+    use std::os::windows::process::CommandExt;
+    if enable {
+        if let Ok(exe) = std::env::current_exe() {
+            let quoted = format!("\"{}\"", exe.display());
+            let _ = Command::new("reg")
+                .args([
+                    "add", RUN_KEY, "/v", RUN_VALUE, "/t", "REG_SZ", "/d", &quoted, "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+    } else {
+        let _ = Command::new("reg")
+            .args(["delete", RUN_KEY, "/v", RUN_VALUE, "/f"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn set_autostart_enabled(_enable: bool) {}
 
 fn show_main_window(app: &tauri::AppHandle) {
     if let Some(window) = app.get_webview_window("main") {
@@ -65,8 +172,12 @@ fn show_main_window(app: &tauri::AppHandle) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let sidecar: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let sidecar_for_setup = sidecar.clone();
+
     tauri::Builder::default()
-        .setup(|app| {
+        .manage(SidecarState(sidecar.clone()))
+        .setup(move |app| {
             if cfg!(debug_assertions) {
                 app.handle().plugin(
                     tauri_plugin_log::Builder::default()
@@ -75,29 +186,53 @@ pub fn run() {
                 )?;
             }
 
-            // Bring the agent platform up before the webview navigates, so
-            // the window never shows a connection-refused page for more than
-            // the initial load.
-            if !ensure_runtime_running() {
+            if !spawn_backend(app.handle(), &sidecar_for_setup) {
                 eprintln!("phoenix desktop: the runtime did not come up on {RUNTIME_URL}");
             }
 
-            let show = MenuItem::with_id(app, "show", "Show Phoenix", true, None::<&str>)?;
+            let show = MenuItem::with_id(app, "show", "Open Phoenix", true, None::<&str>)?;
+            let autostart = CheckMenuItem::with_id(
+                app,
+                "autostart",
+                "Start at Windows Login",
+                true,
+                is_autostart_enabled(),
+                None::<&str>,
+            )?;
+            let restart = MenuItem::with_id(app, "restart", "Restart Engine", true, None::<&str>)?;
+            let sep = PredefinedMenuItem::separator(app)?;
             let quit = MenuItem::with_id(app, "quit", "Quit Phoenix", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &autostart, &restart, &sep, &quit])?;
 
+            let autostart_item = autostart.clone();
             TrayIconBuilder::with_id("phoenix-tray")
                 .icon(
                     app.default_window_icon()
                         .expect("the bundle ships a window icon")
                         .clone(),
                 )
-                .tooltip("Phoenix — agent platform running")
+                .tooltip("Phoenix — Local AI Agent (127.0.0.1:8181)")
                 .menu(&menu)
                 .menu_on_left_click(false)
-                .on_menu_event(|app, event| match event.id.as_ref() {
+                .on_menu_event(move |app, event| match event.id.as_ref() {
                     "show" => show_main_window(app),
-                    "quit" => app.exit(0),
+                    "autostart" => {
+                        let next = autostart_item.is_checked().unwrap_or(false);
+                        set_autostart_enabled(next);
+                    }
+                    "restart" => {
+                        let state = app.state::<SidecarState>().0.clone();
+                        let handle = app.clone();
+                        std::thread::spawn(move || {
+                            stop_backend(&state);
+                            let _ = spawn_backend(&handle, &state);
+                        });
+                    }
+                    "quit" => {
+                        let state = app.state::<SidecarState>().0.clone();
+                        stop_backend(&state);
+                        app.exit(0);
+                    }
                     _ => {}
                 })
                 .on_tray_icon_event(|tray, event| {
@@ -119,8 +254,6 @@ pub fn run() {
                 })
                 .build(app)?;
 
-            // Keep the app alive in the tray when the operator closes the
-            // window: the agent platform keeps running behind it.
             if let Some(window) = app.get_webview_window("main") {
                 let window_clone = window.clone();
                 window.on_window_event(move |event| {

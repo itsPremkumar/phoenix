@@ -1,113 +1,46 @@
 <#
 .SYNOPSIS
-    Phoenix Windows Release Packaging Script
+    Build the full Phoenix Windows Desktop App installer (.exe + .msi)
 .DESCRIPTION
-    Creates a production-ready, distributable Windows package in dist\phoenix-windows-x64\
-    with automated one-click installer, native launcher, tray host, and pre-built frontend.
+    1. Builds frontend/dist
+    2. Builds phoenix.exe (release, --features embedded-db)
+    3. Stages phoenix.exe as Tauri externalBin sidecar
+    4. Runs `pnpm --dir frontend tauri build` to output native Windows installers
 #>
 
 $ErrorActionPreference = 'Stop'
 $repoRoot = Resolve-Path (Join-Path $PSScriptRoot "..")
-$distDir = Join-Path $repoRoot "dist\phoenix-windows-x64"
+Set-Location $repoRoot
 
-Write-Host "=== Packaging Phoenix AI Agent for Windows x64 ===" -ForegroundColor Cyan
+Write-Host "=== Packaging Phoenix Windows Desktop App ===" -ForegroundColor Cyan
 
-# 1. Clean and prepare dist directory
-if (Test-Path $distDir) {
-    Remove-Item -Path $distDir -Recurse -Force
-}
-New-Item -ItemType Directory -Force -Path $distDir | Out-Null
-$distBin = Join-Path $distDir "bin"
-$distTray = Join-Path $distDir "tray"
-$distFrontend = Join-Path $distDir "frontend\dist"
-$distAssets = Join-Path $distDir "assets"
+$tmpDir = Join-Path $repoRoot ".tmp"
+New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+$env:TEMP = $tmpDir
+$env:TMP = $tmpDir
+$env:CARGO_TARGET_DIR = Join-Path $repoRoot "target"
 
-New-Item -ItemType Directory -Force -Path $distBin | Out-Null
-New-Item -ItemType Directory -Force -Path $distTray | Out-Null
-New-Item -ItemType Directory -Force -Path $distAssets | Out-Null
+Write-Host "`n1. Building frontend (frontend/dist)..." -ForegroundColor Yellow
+pnpm --dir frontend install --frozen-lockfile
+if ($LASTEXITCODE -ne 0) { throw "pnpm install failed" }
+pnpm --dir frontend build
+if ($LASTEXITCODE -ne 0) { throw "pnpm build failed" }
 
-# 2. Copy Binaries & Scripts
-Write-Host "Copying engine binaries and desktop scripts..." -ForegroundColor Yellow
-$phoenixExe = Join-Path $repoRoot "target\debug\phoenix.exe"
-if (-not (Test-Path $phoenixExe)) {
-    $phoenixExe = "$env:APPDATA\phoenix\bin\phoenix.exe"
-}
-Copy-Item -Path $phoenixExe -Destination (Join-Path $distBin "phoenix.exe") -Force
-Copy-Item -Path (Join-Path $repoRoot "apps\desktop\launch-phoenix.ps1") -Destination (Join-Path $distBin "launch-phoenix.ps1") -Force
-Copy-Item -Path (Join-Path $repoRoot "apps\desktop\Phoenix.cmd") -Destination (Join-Path $distBin "Phoenix.cmd") -Force
-Copy-Item -Path "$env:APPDATA\phoenix\tray\tray.ps1" -Destination (Join-Path $distTray "tray.ps1") -Force
+Write-Host "`n2. Building Phoenix backend (embedded SurrealDB)..." -ForegroundColor Yellow
+cargo build --release --locked -p phoenix-cli --features embedded-db
+if ($LASTEXITCODE -ne 0) { throw "cargo build failed" }
 
-# 3. Copy Icon Assets
-Write-Host "Copying icon assets..." -ForegroundColor Yellow
-Copy-Item -Path (Join-Path $repoRoot "frontend\src-tauri\icons\icon.ico") -Destination (Join-Path $distAssets "icon.ico") -Force
+Write-Host "`n3. Staging sidecar binary for Tauri..." -ForegroundColor Yellow
+$sidecarDir = Join-Path $repoRoot "frontend\src-tauri\bin"
+New-Item -ItemType Directory -Force -Path $sidecarDir | Out-Null
+$builtExe = Join-Path $repoRoot "target\release\phoenix.exe"
+$sidecarExe = Join-Path $sidecarDir "phoenix-x86_64-pc-windows-msvc.exe"
+Copy-Item -Path $builtExe -Destination $sidecarExe -Force
 
-# 4. Copy Frontend Build
-Write-Host "Copying built frontend distribution..." -ForegroundColor Yellow
-$frontendDist = Join-Path $repoRoot "frontend\dist"
-Copy-Item -Path $frontendDist -Destination $distFrontend -Recurse -Force
+Write-Host "`n4. Building Windows Desktop Installer (.exe + .msi)..." -ForegroundColor Yellow
+pnpm --dir frontend exec tauri build
+if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 
-# 5. Generate Standalone Installer Script (install.ps1)
-Write-Host "Generating one-click installer (install.ps1)..." -ForegroundColor Yellow
-$installerContent = @'
-# Phoenix AI Agent - One-Click Windows Installer
-$ErrorActionPreference = 'Stop'
-Write-Host "Installing Phoenix AI Agent..." -ForegroundColor Cyan
-
-$appData = Join-Path $env:APPDATA "phoenix"
-$binDir = Join-Path $appData "bin"
-$trayDir = Join-Path $appData "tray"
-$frontendDir = Join-Path $appData "frontend\dist"
-$assetsDir = Join-Path $appData "assets"
-
-New-Item -ItemType Directory -Force -Path $binDir | Out-Null
-New-Item -ItemType Directory -Force -Path $trayDir | Out-Null
-New-Item -ItemType Directory -Force -Path $assetsDir | Out-Null
-
-$scriptDir = $PSScriptRoot
-
-# Copy files
-Copy-Item -Path "$scriptDir\bin\*" -Destination $binDir -Recurse -Force
-Copy-Item -Path "$scriptDir\tray\*" -Destination $trayDir -Recurse -Force
-Copy-Item -Path "$scriptDir\assets\*" -Destination $assetsDir -Recurse -Force
-if (Test-Path "$scriptDir\frontend\dist") {
-    Copy-Item -Path "$scriptDir\frontend\dist" -Destination (Join-Path $appData "frontend\dist") -Recurse -Force
-}
-
-# Create Shortcuts
-$wsh = New-Object -ComObject WScript.Shell
-$cmdPath = Join-Path $binDir "Phoenix.cmd"
-$iconPath = Join-Path $assetsDir "icon.ico"
-
-# Start Menu
-$startMenu = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Phoenix"
-New-Item -ItemType Directory -Force -Path $startMenu | Out-Null
-$shortcut = $wsh.CreateShortcut("$startMenu\Phoenix AI Agent.lnk")
-$shortcut.TargetPath = $cmdPath
-$shortcut.WorkingDirectory = $binDir
-$shortcut.Description = "Phoenix AI Agent - Local-first Autonomous AI Platform"
-$shortcut.IconLocation = "$iconPath,0"
-$shortcut.WindowStyle = 7
-$shortcut.Save()
-
-# Desktop
-$desktopShortcut = $wsh.CreateShortcut("$env:USERPROFILE\Desktop\Phoenix AI Agent.lnk")
-$desktopShortcut.TargetPath = $cmdPath
-$desktopShortcut.WorkingDirectory = $binDir
-$desktopShortcut.Description = "Phoenix AI Agent - Local-first Autonomous AI Platform"
-$desktopShortcut.IconLocation = "$iconPath,0"
-$desktopShortcut.WindowStyle = 7
-$desktopShortcut.Save()
-
-# Configure Windows Run Key for Autostart Tray
-$runKey = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
-Set-ItemProperty -Path $runKey -Name "PhoenixTray" -Value "`"$cmdPath`""
-
-Write-Host "Phoenix AI Agent installed successfully!" -ForegroundColor Green
-Write-Host "Launching Phoenix..." -ForegroundColor Cyan
-& "$cmdPath"
-'@
-
-$installerPath = Join-Path $distDir "install.ps1"
-$installerContent | Out-File -FilePath $installerPath -Encoding utf8
-
-Write-Host "=== Package created successfully at: $distDir ===" -ForegroundColor Green
+$bundleDir = Join-Path $repoRoot "frontend\src-tauri\target\release\bundle"
+Write-Host "`n=== Windows App Build Complete! ===" -ForegroundColor Green
+Write-Host "Installers located under: $bundleDir"
