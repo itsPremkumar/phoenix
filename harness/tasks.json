@@ -1,8 +1,0 @@
-[
-  {
-    "id": "example/task-1",
-    "domain": "example",
-    "prompt": "Read the notes in `source/` and write a short review that names every open question the notes raise. Write the review to `review.md`.",
-    "source": "harness/base/source"
-  }
-]
