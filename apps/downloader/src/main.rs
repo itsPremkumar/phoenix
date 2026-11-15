@@ -10,30 +10,134 @@ const CREATE_NO_WINDOW: u32 = 0x08000000;
 
 const DOWNLOAD_AND_INSTALL_PS: &str = r#"
 $ErrorActionPreference = 'Stop'
-$repo = 'itsPremkumar/phoenix'
-$rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'PhoenixDownloader' }
-$asset = $rel.assets | Where-Object { $_.name -like 'Phoenix_*_x64-setup.exe' } | Select-Object -First 1
-if (-not $asset) {
-    $asset = $rel.assets | Where-Object { $_.name -eq 'phoenix-x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
-    if (-not $asset) { throw 'No Windows release asset found.' }
-    $zip = Join-Path $env:TEMP $asset.name
-    $dest = Join-Path $env:LOCALAPPDATA 'phoenix\bin'
-    New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $zip
-    Expand-Archive -Path $zip -DestinationPath $dest -Force
-    Remove-Item $zip -Force
-    Start-Process -FilePath (Join-Path $dest 'phoenix.exe') -ArgumentList 'service','install','--with-tray' -WindowStyle Hidden
-    Start-Sleep -Seconds 3
-    Start-Process 'http://127.0.0.1:8181'
-    exit 0
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'Phoenix AI Agent'
+$form.Size = New-Object System.Drawing.Size(440, 175)
+$form.StartPosition = 'CenterScreen'
+$form.FormBorderStyle = 'FixedDialog'
+$form.MaximizeBox = $false
+$form.MinimizeBox = $false
+$form.TopMost = $true
+try {
+    $form.Icon = [System.Drawing.Icon]::ExtractAssociatedIcon([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+} catch {}
+
+$label = New-Object System.Windows.Forms.Label
+$label.Location = New-Object System.Drawing.Point(20, 22)
+$label.Size = New-Object System.Drawing.Size(390, 44)
+$label.Font = New-Object System.Drawing.Font('Segoe UI', 10)
+$label.Text = 'Checking for Phoenix AI Agent...'
+$form.Controls.Add($label)
+
+$bar = New-Object System.Windows.Forms.ProgressBar
+$bar.Location = New-Object System.Drawing.Point(20, 76)
+$bar.Size = New-Object System.Drawing.Size(385, 22)
+$bar.Style = 'Marquee'
+$bar.MarqueeAnimationSpeed = 25
+$form.Controls.Add($bar)
+
+function Set-Status([string]$text) {
+    $label.Text = $text
+    [System.Windows.Forms.Application]::DoEvents()
 }
-$setupExe = Join-Path $env:TEMP $asset.name
-Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $setupExe
-Start-Process -FilePath $setupExe -ArgumentList '/S' -Wait
-Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
-$installed = Join-Path $env:LOCALAPPDATA 'Phoenix\Phoenix.exe'
-if (Test-Path $installed) {
-    Start-Process -FilePath $installed
+
+$form.Show()
+[System.Windows.Forms.Application]::DoEvents()
+
+try {
+    $desktopExe = Join-Path $env:LOCALAPPDATA 'Phoenix\Phoenix.exe'
+    if (Test-Path $desktopExe) {
+        Set-Status 'Phoenix Desktop is already installed. Launching...'
+        Start-Process -FilePath $desktopExe
+        Start-Sleep -Milliseconds 800
+        $form.Close()
+        exit 0
+    }
+
+    $repo = 'itsPremkumar/phoenix'
+    $release = $null
+    Set-Status 'Checking latest Phoenix release on GitHub...'
+    try {
+        $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'PhoenixDownloader' } -TimeoutSec 12
+    } catch {
+        $release = $null
+    }
+
+    if ($release -and $release.assets) {
+        $setupAsset = $release.assets | Where-Object { $_.name -like 'Phoenix_*_x64-setup.exe' } | Select-Object -First 1
+        if ($setupAsset) {
+            $setupExe = Join-Path $env:TEMP $setupAsset.name
+            Set-Status "Downloading $($setupAsset.name)..."
+            Invoke-WebRequest -Uri $setupAsset.browser_download_url -OutFile $setupExe
+            Set-Status 'Installing Phoenix Desktop App...'
+            Start-Process -FilePath $setupExe -ArgumentList '/S' -Wait
+            Remove-Item $setupExe -Force -ErrorAction SilentlyContinue
+            if (Test-Path $desktopExe) {
+                Set-Status 'Launching Phoenix...'
+                Start-Process -FilePath $desktopExe
+            }
+            $form.Close()
+            exit 0
+        }
+
+        $cliAsset = $release.assets | Where-Object { $_.name -eq 'phoenix-x86_64-pc-windows-msvc.zip' } | Select-Object -First 1
+        if ($cliAsset) {
+            $zip = Join-Path $env:TEMP $cliAsset.name
+            $dest = Join-Path $env:LOCALAPPDATA 'phoenix\bin'
+            New-Item -ItemType Directory -Force -Path $dest | Out-Null
+            Set-Status "Downloading $($cliAsset.name)..."
+            Invoke-WebRequest -Uri $cliAsset.browser_download_url -OutFile $zip
+            Expand-Archive -Path $zip -DestinationPath $dest -Force
+            Remove-Item $zip -Force
+            Set-Status 'Starting always-on service + tray icon...'
+            Start-Process -FilePath (Join-Path $dest 'phoenix.exe') -ArgumentList 'service','install','--with-tray' -WindowStyle Hidden
+            Start-Sleep -Seconds 3
+            Start-Process 'http://127.0.0.1:8181'
+            $form.Close()
+            exit 0
+        }
+    }
+
+    # No GitHub Release published yet: use local phoenix.exe if installed, or download main branch & run setup.ps1
+    $cliBin = Get-Command phoenix -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+    if (-not $cliBin) {
+        $cargoBin = Join-Path $env:USERPROFILE '.cargo\bin\phoenix.exe'
+        if (Test-Path $cargoBin) { $cliBin = $cargoBin }
+    }
+    if ($cliBin) {
+        Set-Status 'Starting installed Phoenix agent + tray icon...'
+        Start-Process -FilePath $cliBin -ArgumentList 'service','install','--with-tray' -WindowStyle Hidden
+        Start-Sleep -Seconds 3
+        Start-Process 'http://127.0.0.1:8181'
+        $form.Close()
+        exit 0
+    }
+
+    Set-Status 'No binary release yet — downloading source & running setup...'
+    $srcZip = Join-Path $env:TEMP 'phoenix-main.zip'
+    $srcRoot = Join-Path $env:LOCALAPPDATA 'phoenix\source'
+    New-Item -ItemType Directory -Force -Path $srcRoot | Out-Null
+    Invoke-WebRequest -Uri "https://github.com/$repo/archive/refs/heads/main.zip" -OutFile $srcZip
+    Expand-Archive -Path $srcZip -DestinationPath $srcRoot -Force
+    Remove-Item $srcZip -Force -ErrorAction SilentlyContinue
+    $extracted = Join-Path $srcRoot 'phoenix-main\setup.ps1'
+    if (Test-Path $extracted) {
+        Set-Status 'Running Phoenix setup (this may take a few minutes)...'
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$extracted`"" -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and pnpm are installed."
+        }
+        $form.Close()
+        exit 0
+    }
+    throw 'Could not locate setup.ps1 after downloading repository archive.'
+} catch {
+    $form.Close()
+    [System.Windows.Forms.MessageBox]::Show($_.Exception.Message, 'Phoenix Downloader', 'OK', 'Error') | Out-Null
+    exit 1
 }
 "#;
 
@@ -51,27 +155,18 @@ fn main() {
 
     match cmd.status() {
         Ok(status) if status.success() => {}
-        Ok(status) => {
-            show_error(&format!(
-                "Phoenix installation exited with status {status}. Check your internet connection or install from https://github.com/itsPremkumar/phoenix/releases"
-            ));
-            std::process::exit(1);
-        }
+        Ok(_) => std::process::exit(1),
         Err(err) => {
-            show_error(&format!("Failed to launch PowerShell installer: {err}"));
+            let escaped = format!("Failed to launch installer: {err}").replace('\'', "''");
+            let script = format!(
+                "Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.MessageBox]::Show('{escaped}', 'Phoenix Downloader', 'OK', 'Error') | Out-Null"
+            );
+            let mut m = Command::new("powershell");
+            m.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
+            #[cfg(target_os = "windows")]
+            m.creation_flags(CREATE_NO_WINDOW);
+            let _ = m.status();
             std::process::exit(1);
         }
     }
-}
-
-fn show_error(message: &str) {
-    let escaped = message.replace('\'', "''");
-    let script = format!(
-        "Add-Type -AssemblyName PresentationFramework; [System.Windows.MessageBox]::Show('{escaped}', 'Phoenix Downloader', 'OK', 'Error') | Out-Null"
-    );
-    let mut cmd = Command::new("powershell");
-    cmd.args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script]);
-    #[cfg(target_os = "windows")]
-    cmd.creation_flags(CREATE_NO_WINDOW);
-    let _ = cmd.status();
 }
