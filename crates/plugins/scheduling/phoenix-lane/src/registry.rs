@@ -181,78 +181,88 @@ impl LaneRegistry {
         self.logs_dir().join(format!("{id}.ndjson"))
     }
 
+/// Pluggable backend for durable lane state (SurrealDB `lane_state` in host runtimes).
+pub trait LaneStateBackend: Send + Sync {
+    fn save(&self, record: &LaneRecord) -> Result<()>;
+    fn load(&self, id: &str) -> Result<Option<LaneRecord>>;
+    fn list(&self) -> Result<Vec<LaneRecord>>;
+}
+
+static LANE_STATE_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn LaneStateBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_LANE_RECORDS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, std::collections::HashMap<String, LaneRecord>>>,
+> = std::sync::OnceLock::new();
+static MEMORY_LANE_LOCKS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<std::sync::Mutex<()>>>>,
+> = std::sync::OnceLock::new();
+
+pub fn set_lane_state_backend(backend: std::sync::Arc<dyn LaneStateBackend>) {
+    let _ = LANE_STATE_BACKEND.set(backend);
+}
+
+fn memory_lane_records(
+) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, std::collections::HashMap<String, LaneRecord>>> {
+    MEMORY_LANE_RECORDS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn lock_for_lane(id: &str) -> std::sync::Arc<std::sync::Mutex<()>> {
+    let locks = MEMORY_LANE_LOCKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let mut guard = locks.lock().expect("lane lock table poisoned");
+    guard
+        .entry(id.to_string())
+        .or_insert_with(|| std::sync::Arc::new(std::sync::Mutex::new(())))
+        .clone()
+}
+
     pub fn save(&self, record: &LaneRecord) -> Result<()> {
         checked_lane_id(&record.id)?;
-        let path = self.record_path(&record.id);
-        let json = serde_json::to_string_pretty(record).context("serialize lane record")?;
-        // A fresh, exclusively created temporary: a predictable name could be
-        // pre-placed as a link and written through.
-        let tmp = self.root.join(format!(
-            ".{}.{}.{}.tmp",
-            record.id,
-            std::process::id(),
-            uuid::Uuid::new_v4().simple()
-        ));
-        let written = (|| -> std::io::Result<()> {
-            use std::io::Write as _;
-            let mut options = fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt;
-                options.mode(0o600);
-            }
-            let mut file = options.open(&tmp)?;
-            file.write_all(json.as_bytes())?;
-            file.sync_all()
-        })();
-        if let Err(error) = written {
-            let _ = fs::remove_file(&tmp);
-            return Err(error).with_context(|| format!("write {}", tmp.display()));
+        if let Some(backend) = LANE_STATE_BACKEND.get() {
+            return backend.save(record);
         }
-        if let Err(error) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(error).with_context(|| format!("rename {}", path.display()));
-        }
+        let mut guard = memory_lane_records()
+            .lock()
+            .map_err(|e| anyhow::anyhow!("lane memory store poisoned: {e}"))?;
+        guard
+            .entry(self.root.clone())
+            .or_default()
+            .insert(record.id.clone(), record.clone());
         Ok(())
     }
 
     pub fn load(&self, id: &str) -> Result<LaneRecord> {
         checked_lane_id(id)?;
-        let path = self.record_path(id);
-        let text = fs::read_to_string(&path)
-            .with_context(|| format!("read lane record {}", path.display()))?;
-        serde_json::from_str(&text).with_context(|| format!("parse lane record {}", path.display()))
+        if let Some(backend) = LANE_STATE_BACKEND.get() {
+            return backend
+                .load(id)?
+                .ok_or_else(|| anyhow::anyhow!("lane record {id} not found"));
+        }
+        let guard = memory_lane_records()
+            .lock()
+            .map_err(|e| anyhow::anyhow!("lane memory store poisoned: {e}"))?;
+        guard
+            .get(&self.root)
+            .and_then(|map| map.get(id).cloned())
+            .ok_or_else(|| anyhow::anyhow!("lane record {id} not found"))
     }
 
     pub fn list(&self) -> Result<Vec<LaneRecord>> {
-        let mut records = Vec::new();
-        for entry in fs::read_dir(&self.root)
-            .with_context(|| format!("read lane registry {}", self.root.display()))?
-        {
-            let entry = entry?;
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
-                continue;
-            }
-            let text =
-                fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
-            match serde_json::from_str::<LaneRecord>(&text) {
-                Ok(record) => records.push(record),
-                Err(err) => {
-                    // Skip corrupt records rather than failing the whole list.
-                    eprintln!(
-                        "warning: skip corrupt lane record {}: {err}",
-                        path.display()
-                    );
-                }
-            }
-        }
+        let mut records = if let Some(backend) = LANE_STATE_BACKEND.get() {
+            backend.list()?
+        } else {
+            let guard = memory_lane_records()
+                .lock()
+                .map_err(|e| anyhow::anyhow!("lane memory store poisoned: {e}"))?;
+            guard
+                .get(&self.root)
+                .map(|map| map.values().cloned().collect())
+                .unwrap_or_default()
+        };
         records.sort_by(|a, b| b.started_at.cmp(&a.started_at));
         Ok(records)
     }
 
-    /// Create a pending lane with log file reserved.
+    /// Create a pending lane.
     pub fn create_pending(
         &self,
         workflow: Option<String>,
@@ -264,17 +274,6 @@ impl LaneRegistry {
     ) -> Result<LaneRecord> {
         let id = LaneRecord::new_id();
         let log_path = self.log_path_for(&id);
-        // Touch the log so `lane logs` works immediately.
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
-        options
-            .open(&log_path)
-            .with_context(|| format!("create log {}", log_path.display()))?;
         let record = LaneRecord {
             id,
             workflow,
@@ -325,18 +324,10 @@ impl LaneRegistry {
         Start: FnOnce() -> Result<()>,
         Rollback: FnOnce() -> Result<()>,
     {
-        let lock_path = self.root.join(format!("{}.lock", record.id));
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&lock_path)
-            .with_context(|| format!("open lane lock {}", lock_path.display()))?;
-        let mut lock = fd_lock::RwLock::new(lock_file);
-        let _guard = lock
-            .write()
-            .with_context(|| format!("lock lane record {}", record.id))?;
+        let lane_lock = lock_for_lane(&record.id);
+        let _guard = lane_lock
+            .lock()
+            .map_err(|e| anyhow::anyhow!("lock lane record {}: {e}", record.id))?;
 
         let current = self.load(&record.id)?;
         if current.status != LaneStatus::Pending {
@@ -427,18 +418,10 @@ impl LaneRegistry {
             bail!("terminal lane transition requires a terminal status");
         }
 
-        let lock_path = self.root.join(format!("{}.lock", record.id));
-        let lock_file = OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .read(true)
-            .write(true)
-            .open(&lock_path)
-            .with_context(|| format!("open lane lock {}", lock_path.display()))?;
-        let mut lock = fd_lock::RwLock::new(lock_file);
-        let _guard = lock
-            .write()
-            .with_context(|| format!("lock lane record {}", record.id))?;
+        let lane_lock = lock_for_lane(&record.id);
+        let _guard = lane_lock
+            .lock()
+            .map_err(|e| anyhow::anyhow!("lock lane record {}: {e}", record.id))?;
 
         let mut current = self.load(&record.id)?;
         // Fence first: a mismatched generation must not run backend teardown.

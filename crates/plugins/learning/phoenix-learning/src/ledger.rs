@@ -44,6 +44,28 @@ pub fn content_hash(content: &str) -> String {
     hex::encode(Sha256::digest(content.as_bytes()))
 }
 
+/// Pluggable backend for the skill ledger (SurrealDB `learning_entry` in host runtimes).
+pub trait LedgerBackend: Send + Sync {
+    fn append(&self, entry: &LedgerEntry) -> Result<(), LedgerError>;
+    fn entries(&self) -> Result<Vec<LedgerEntry>, LedgerError>;
+}
+
+static LEDGER_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn LedgerBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_LEDGER: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<LedgerEntry>>>,
+> = std::sync::OnceLock::new();
+
+/// Register the SurrealDB-backed skill ledger backend.
+pub fn set_ledger_backend(backend: std::sync::Arc<dyn LedgerBackend>) {
+    let _ = LEDGER_BACKEND.set(backend);
+}
+
+fn memory_ledger(
+) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<LedgerEntry>>> {
+    MEMORY_LEDGER.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
 /// The append-only skill ledger.
 #[derive(Debug, Clone)]
 pub struct SkillLedger {
@@ -78,47 +100,27 @@ impl SkillLedger {
     /// A failure to write is returned as an error, but it never undoes the skill change that
     /// the caller already made: the ledger records history, it does not authorize it.
     pub fn append(&self, entry: &LedgerEntry) -> Result<(), LedgerError> {
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent)?;
+        if let Some(backend) = LEDGER_BACKEND.get() {
+            return backend.append(entry);
         }
-        let line =
-            serde_json::to_string(entry).map_err(|error| LedgerError::Format(error.to_string()))?;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
-        use std::io::Write;
-        writeln!(file, "{line}")?;
+        let mut guard = memory_ledger()
+            .lock()
+            .map_err(|e| LedgerError::Format(e.to_string()))?;
+        guard.entry(self.path.clone()).or_default().push(entry.clone());
+        drop(guard);
         self.trim()?;
         Ok(())
     }
 
     /// Read every entry, oldest first.
     pub fn entries(&self) -> Result<Vec<LedgerEntry>, LedgerError> {
-        let contents = match std::fs::read_to_string(&self.path) {
-            Ok(contents) => contents,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-            Err(error) => return Err(error.into()),
-        };
-        let mut entries = Vec::new();
-        for (index, line) in contents.lines().enumerate() {
-            if line.trim().is_empty() {
-                continue;
-            }
-            match serde_json::from_str::<LedgerEntry>(line) {
-                Ok(entry) => entries.push(entry),
-                // A truncated last line is expected after a crash mid-append. It is skipped
-                // rather than failing the whole read, because the entries before it are
-                // still valid history.
-                Err(error) => {
-                    if index + 1 == contents.lines().count() {
-                        continue;
-                    }
-                    return Err(LedgerError::Format(error.to_string()));
-                }
-            }
+        if let Some(backend) = LEDGER_BACKEND.get() {
+            return backend.entries();
         }
-        Ok(entries)
+        let guard = memory_ledger()
+            .lock()
+            .map_err(|e| LedgerError::Format(e.to_string()))?;
+        Ok(guard.get(&self.path).cloned().unwrap_or_default())
     }
 
     /// The entries that touched one skill.

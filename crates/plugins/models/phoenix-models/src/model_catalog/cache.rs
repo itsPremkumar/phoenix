@@ -155,13 +155,13 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         }
     }
 
-    /// The scope recorded in the disk snapshot, when one exists: a fresh
+    /// The scope recorded in the snapshot store, when one exists: a fresh
     /// process's first auth-scope observation seeds its comparison from it,
     /// so a credential change that predates the process is detected. `None`
     /// when no snapshot is stored, or it belongs to another source URL.
     pub fn stored_scope(&self) -> Option<String> {
         let path = self.cache_path.as_ref()?;
-        let bytes = std::fs::read(path).ok()?;
+        let bytes = read_cache_bytes(path)?;
         let stored: SnapshotFile = serde_json::from_slice(&bytes).ok()?;
         (stored.url == self.url.as_ref()).then_some(stored.scope)
     }
@@ -179,10 +179,7 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
         }
         state.snapshot = None;
         if let Some(path) = &self.cache_path {
-            if let Err(error) = std::fs::remove_file(path) {
-                // Read-only cache directories do not prevent model discovery.
-                tracing::debug!(path = %path.display(), %error, "catalog cache clear failed");
-            }
+            delete_cache_bytes(path);
         }
     }
 
@@ -366,17 +363,17 @@ impl<T: Clone + Send + Sync + 'static> CatalogCache<T> {
             let Ok(bytes) = serde_json::to_vec(&stored) else {
                 return;
             };
-            if let Err(error) = write_atomic(path, &bytes) {
+            if let Err(error) = write_cache_bytes(path, &bytes) {
                 // Keep the validated in-memory snapshot if persistence fails.
                 tracing::debug!(path = %path.display(), %error, "catalog cache write failed");
             }
         }
     }
 
-    /// Load + validate a disk snapshot through the parse function; only fully
+    /// Load + validate a cached snapshot through the parse function; only fully
     /// validated payloads are ever served.
     fn read_snapshot(&self, path: &Path, scope: &str) -> Result<Snapshot<T>, String> {
-        let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+        let bytes = read_cache_bytes(path).ok_or_else(|| "catalog cache entry missing".to_string())?;
         let stored: SnapshotFile =
             serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
         if stored.url.as_str() != self.url.as_ref() || stored.scope != scope {
@@ -437,10 +434,64 @@ async fn await_inflight<T: Clone>(inflight: Arc<InFlight<T>>) -> Option<T> {
     }
 }
 
+/// Pluggable backend for model catalog snapshot caching (SurrealDB `operator_pref` in host runtimes).
+pub trait ModelCatalogCacheBackend: Send + Sync {
+    fn get(&self, key: &str) -> Option<Vec<u8>>;
+    fn set(&self, key: &str, bytes: &[u8]) -> Result<(), String>;
+    fn delete(&self, key: &str);
+}
+
+static CATALOG_CACHE_BACKEND: std::sync::OnceLock<Arc<dyn ModelCatalogCacheBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_CATALOG_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>>,
+> = std::sync::OnceLock::new();
+
+pub fn set_model_catalog_cache_backend(backend: Arc<dyn ModelCatalogCacheBackend>) {
+    let _ = CATALOG_CACHE_BACKEND.set(backend);
+}
+
+fn memory_catalog_cache(
+) -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Vec<u8>>> {
+    MEMORY_CATALOG_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn read_cache_bytes(path: &Path) -> Option<Vec<u8>> {
+    if let Some(backend) = CATALOG_CACHE_BACKEND.get() {
+        return backend.get(&path.to_string_lossy());
+    }
+    memory_catalog_cache()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).cloned())
+}
+
+fn write_cache_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if let Some(backend) = CATALOG_CACHE_BACKEND.get() {
+        return backend.set(&path.to_string_lossy(), bytes);
+    }
+    let mut map = memory_catalog_cache()
+        .lock()
+        .map_err(|e| e.to_string())?;
+    map.insert(path.to_path_buf(), bytes.to_vec());
+    Ok(())
+}
+
+fn delete_cache_bytes(path: &Path) {
+    if let Some(backend) = CATALOG_CACHE_BACKEND.get() {
+        backend.delete(&path.to_string_lossy());
+        return;
+    }
+    if let Ok(mut map) = memory_catalog_cache().lock() {
+        map.remove(path);
+    }
+}
+
 /// Atomic snapshot write: temp file + rename at mode 0600. The temp file
 /// is unique per writer (`pid` + an in-process counter): one agent dir is
 /// shared by many processes, and a shared temp path would let concurrent
 /// refreshes truncate each other's temp file and publish a malformed snapshot.
+#[cfg(test)]
 fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     static TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if let Some(parent) = path.parent() {

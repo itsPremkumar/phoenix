@@ -20,6 +20,59 @@ use std::{
 
 const WORKING_DIR_HEADER: &str = "agent-working-dir";
 
+/// Pluggable backend for MCP memory server persistence (SurrealDB in host runtimes).
+pub trait McpMemoryStore: Send + Sync {
+    fn get(&self, key: &str) -> Option<String>;
+    fn set(&self, key: &str, value: &str) -> io::Result<()>;
+    fn remove(&self, key: &str);
+    fn list_keys(&self, prefix: &str) -> Vec<String>;
+    fn remove_prefix(&self, prefix: &str);
+}
+
+static MCP_MEMORY_STORE: std::sync::OnceLock<std::sync::Arc<dyn McpMemoryStore>> =
+    std::sync::OnceLock::new();
+static MEMORY_MCP_FALLBACK: std::sync::OnceLock<std::sync::Mutex<HashMap<PathBuf, String>>> =
+    std::sync::OnceLock::new();
+
+pub fn set_mcp_memory_store(store: std::sync::Arc<dyn McpMemoryStore>) {
+    let _ = MCP_MEMORY_STORE.set(store);
+}
+
+fn memory_mcp_store() -> &'static std::sync::Mutex<HashMap<PathBuf, String>> {
+    MEMORY_MCP_FALLBACK.get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+}
+
+fn mcp_read_raw(path: &std::path::Path) -> Option<String> {
+    if let Some(store) = MCP_MEMORY_STORE.get() {
+        return store.get(&path.to_string_lossy());
+    }
+    memory_mcp_store()
+        .lock()
+        .ok()
+        .and_then(|map| map.get(path).cloned())
+}
+
+fn mcp_write_raw(path: &std::path::Path, content: &str) -> io::Result<()> {
+    if let Some(store) = MCP_MEMORY_STORE.get() {
+        return store.set(&path.to_string_lossy(), content);
+    }
+    let mut map = memory_mcp_store()
+        .lock()
+        .map_err(|e| io::Error::new(io::ErrorKind::Other, e.to_string()))?;
+    map.insert(path.to_path_buf(), content.to_string());
+    Ok(())
+}
+
+fn mcp_remove_raw(path: &std::path::Path) {
+    if let Some(store) = MCP_MEMORY_STORE.get() {
+        store.remove(&path.to_string_lossy());
+        return;
+    }
+    if let Ok(mut map) = memory_mcp_store().lock() {
+        map.remove(path);
+    }
+}
+
 fn is_reserved_windows_category(category: &str) -> bool {
     let basename = category
         .split('.')
@@ -229,30 +282,37 @@ impl MemoryServer {
             local_base.join(".goose").join("memory")
         };
         let mut memories = HashMap::new();
-        if base_dir.exists() {
-            for entry in fs::read_dir(&base_dir)? {
-                let entry = entry?;
-                if entry.file_type()?.is_file() {
-                    let file_name = entry.file_name();
-                    let Some(category) = file_name
-                        .to_str()
-                        .and_then(|name| name.strip_suffix(".txt"))
-                    else {
-                        continue;
-                    };
-                    if self
-                        .get_memory_file(category, is_global, working_dir)
-                        .is_err()
-                    {
-                        continue;
-                    }
-                    let category_memories = self.retrieve(category, is_global, working_dir)?;
-                    memories.insert(
-                        category.to_string(),
-                        category_memories.into_values().flatten().collect(),
-                    );
-                }
+        let prefix = base_dir.clone();
+        let keys: Vec<PathBuf> = if let Some(store) = MCP_MEMORY_STORE.get() {
+            store
+                .list_keys(&prefix.to_string_lossy())
+                .into_iter()
+                .map(PathBuf::from)
+                .collect()
+        } else {
+            memory_mcp_store()
+                .lock()
+                .map(|m| m.keys().filter(|p| p.starts_with(&prefix)).cloned().collect())
+                .unwrap_or_default()
+        };
+        for path in keys {
+            let Some(file_name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let Some(category) = file_name.strip_suffix(".txt") else {
+                continue;
+            };
+            if self
+                .get_memory_file(category, is_global, working_dir)
+                .is_err()
+            {
+                continue;
             }
+            let category_memories = self.retrieve(category, is_global, working_dir)?;
+            memories.insert(
+                category.to_string(),
+                category_memories.into_values().flatten().collect(),
+            );
         }
         Ok(memories)
     }
@@ -267,19 +327,18 @@ impl MemoryServer {
         working_dir: Option<&PathBuf>,
     ) -> io::Result<()> {
         let memory_file_path = self.get_memory_file(category, is_global, working_dir)?;
-
-        if let Some(parent) = memory_file_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-
-        let mut file = fs::OpenOptions::new()
-            .append(true)
-            .create(true)
-            .open(&memory_file_path)?;
+        let mut entry = String::new();
         if !tags.is_empty() {
-            writeln!(file, "# {}", tags.join(" "))?;
+            entry.push_str("# ");
+            entry.push_str(&tags.join(" "));
+            entry.push('\n');
         }
-        writeln!(file, "{}\n", data)?;
+        entry.push_str(data);
+        entry.push_str("\n\n");
+
+        let mut existing = mcp_read_raw(&memory_file_path).unwrap_or_default();
+        existing.push_str(&entry);
+        mcp_write_raw(&memory_file_path, &existing)?;
 
         Ok(())
     }
@@ -291,13 +350,9 @@ impl MemoryServer {
         working_dir: Option<&PathBuf>,
     ) -> io::Result<HashMap<String, Vec<String>>> {
         let memory_file_path = self.get_memory_file(category, is_global, working_dir)?;
-        if !memory_file_path.exists() {
+        let Some(content) = mcp_read_raw(&memory_file_path) else {
             return Ok(HashMap::new());
-        }
-
-        let mut file = fs::File::open(memory_file_path)?;
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
+        };
 
         let mut memories = HashMap::new();
         for entry in content.split("\n\n") {
@@ -332,13 +387,9 @@ impl MemoryServer {
         working_dir: Option<&PathBuf>,
     ) -> io::Result<()> {
         let memory_file_path = self.get_memory_file(category, is_global, working_dir)?;
-        if !memory_file_path.exists() {
+        let Some(content) = mcp_read_raw(&memory_file_path) else {
             return Ok(());
-        }
-
-        let mut file = fs::File::open(&memory_file_path)?;
-        let mut content = String::new();
-        file.read_to_string(&mut content)?;
+        };
 
         let memories: Vec<&str> = content.split("\n\n").collect();
         let new_content: Vec<String> = memories
@@ -347,7 +398,7 @@ impl MemoryServer {
             .map(|s| s.to_string())
             .collect();
 
-        fs::write(memory_file_path, new_content.join("\n\n"))?;
+        mcp_write_raw(&memory_file_path, &new_content.join("\n\n"))?;
 
         Ok(())
     }
@@ -359,9 +410,7 @@ impl MemoryServer {
         working_dir: Option<&PathBuf>,
     ) -> io::Result<()> {
         let memory_file_path = self.get_memory_file(category, is_global, working_dir)?;
-        if memory_file_path.exists() {
-            fs::remove_file(memory_file_path)?;
-        }
+        mcp_remove_raw(&memory_file_path);
 
         Ok(())
     }
@@ -380,8 +429,10 @@ impl MemoryServer {
                 .unwrap_or_else(|| PathBuf::from("."));
             local_base.join(".goose").join("memory")
         };
-        if base_dir.exists() {
-            fs::remove_dir_all(&base_dir)?;
+        if let Some(store) = MCP_MEMORY_STORE.get() {
+            store.remove_prefix(&base_dir.to_string_lossy());
+        } else if let Ok(mut map) = memory_mcp_store().lock() {
+            map.retain(|path, _| !path.starts_with(&base_dir));
         }
         Ok(())
     }

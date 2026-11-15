@@ -36,6 +36,14 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
         phoenix_storage_surrealdb::SurrealRepositories::open(&surreal, phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE).await?;
     let engine = repositories.engine.clone();
     let store = repositories.store_for_owner(phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE);
+    let seeded_defaults = phoenix_api::routes::core::unification::wire_surreal_adapters(
+        std::sync::Arc::new(store.repositories().unification.clone()),
+        phoenix_storage_surrealdb::LOCAL_OWNER_SCOPE,
+    )
+    .await;
+    if seeded_defaults > 0 {
+        tracing::info!(count = seeded_defaults, "seeded bundled unification defaults into SurrealDB");
+    }
     let repos = EngineRepos::Surreal(Arc::new(repositories));
     let memory_repository: Arc<dyn phoenix_storage_surrealdb::MemoryRepository> = repos.memory();
     let task_repository: Arc<dyn phoenix_storage_surrealdb::TaskRepository> = repos.tasks();

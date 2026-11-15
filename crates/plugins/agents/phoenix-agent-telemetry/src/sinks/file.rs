@@ -17,9 +17,27 @@ use crate::sink::{SinkOutcome, TelemetrySink};
 pub const DEFAULT_MAX_BYTES: u64 = 5 * 1024 * 1024;
 const FILE_NAME: &str = "telemetry.jsonl";
 
+/// Pluggable backend for telemetry event mirror (SurrealDB in host runtimes).
+pub trait TelemetryFileBackend: Send + Sync {
+    fn record_batch(&self, install_id: &str, payload: &str) -> Result<()>;
+}
+
+static TELEMETRY_FILE_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn TelemetryFileBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_TELEMETRY_LOG: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::VecDeque<String>>,
+> = std::sync::OnceLock::new();
+
+pub fn set_telemetry_file_backend(backend: std::sync::Arc<dyn TelemetryFileBackend>) {
+    let _ = TELEMETRY_FILE_BACKEND.set(backend);
+}
+
+fn memory_telemetry_log() -> &'static std::sync::Mutex<std::collections::VecDeque<String>> {
+    MEMORY_TELEMETRY_LOG.get_or_init(|| std::sync::Mutex::new(std::collections::VecDeque::new()))
+}
+
 /// Appends each event as one JSONL line: `{"name", "timestamp",
-/// "distinct_id", "properties"}`. The transparency mirror: shows exactly
-/// what telemetry would leave the machine.
+/// "distinct_id", "properties"}`.
 #[derive(Debug, Clone)]
 pub struct FileSink {
     path: PathBuf,
@@ -54,7 +72,6 @@ impl FileSink {
         if events.is_empty() {
             return Ok(());
         }
-        self.rotate_if_needed().await?;
         let mut payload = String::new();
         for event in &events {
             let mut value = event.to_value();
@@ -62,37 +79,17 @@ impl FileSink {
             payload.push_str(&value.to_string());
             payload.push('\n');
         }
-        self.append(&payload).await
-    }
-
-    async fn rotate_if_needed(&self) -> Result<()> {
-        let size = match tokio::fs::metadata(&self.path).await {
-            Ok(meta) => meta.len(),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-            Err(err) => return Err(err).with_context(|| format!("stat {}", self.path.display())),
-        };
-        if size < self.max_bytes {
-            return Ok(());
+        if let Some(backend) = TELEMETRY_FILE_BACKEND.get() {
+            return backend.record_batch(install_id, &payload);
         }
-        let rotated = self.path.with_extension("jsonl.1");
-        tokio::fs::rename(&self.path, &rotated)
-            .await
-            .with_context(|| format!("rotate {} -> {}", self.path.display(), rotated.display()))?;
-        tracing::info!(from = %self.path.display(), to = %rotated.display(), "telemetry mirror rotated");
+        let mut guard = memory_telemetry_log()
+            .lock()
+            .map_err(|e| anyhow::anyhow!("telemetry memory log poisoned: {e}"))?;
+        guard.push_back(payload);
+        while guard.len() > 1024 {
+            guard.pop_front();
+        }
         Ok(())
-    }
-
-    async fn append(&self, payload: &str) -> Result<()> {
-        use tokio::io::AsyncWriteExt;
-        let mut options = tokio::fs::OpenOptions::new();
-        options.create(true).append(true);
-        let mut file = options
-            .open(&self.path)
-            .await
-            .with_context(|| format!("open {}", self.path.display()))?;
-        file.write_all(payload.as_bytes()).await?;
-        file.flush().await?;
-        self.set_private().await
     }
 
     /// 0600 on unix; on other platforms the agent dir ACLs apply. The

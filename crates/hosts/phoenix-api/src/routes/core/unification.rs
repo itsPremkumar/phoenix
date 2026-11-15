@@ -787,3 +787,193 @@ async fn list_audit_events(State(state): State<AppState>) -> Response {
     let rows: Vec<Value> = resp.take(0).unwrap_or_default();
     Json(json!({ "ok": true, "data": rows })).into_response()
 }
+
+/// SurrealDB `RecipeStoreBackend` adapter for `phoenix-recipes`.
+#[derive(Debug)]
+pub struct SurrealRecipeStoreBackend {
+    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+    owner_id: String,
+    handle: tokio::runtime::Handle,
+}
+
+impl SurrealRecipeStoreBackend {
+    pub fn new(
+        unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+        owner_id: impl Into<String>,
+        handle: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            unification,
+            owner_id: owner_id.into(),
+            handle,
+        }
+    }
+}
+
+impl phoenix_recipes::loader::RecipeStoreBackend for SurrealRecipeStoreBackend {
+    fn save(&self, slug: &str, yaml: &str) -> std::result::Result<(), phoenix_recipes::RecipeError> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let slug = slug.to_string();
+        let yaml = yaml.to_string();
+        tokio::task::block_in_place(|| {
+            self.handle.block_on(async move {
+                repo.upsert_recipe_doc(&owner, &slug, &slug, "", &yaml, None)
+                    .await
+                    .map(|_| ())
+            })
+        })
+        .map_err(|e| phoenix_recipes::RecipeError::Io {
+            path: std::path::PathBuf::from(format!("surreal://recipe_doc/{slug}")),
+            source: std::io::Error::new(std::io::ErrorKind::Other, e.to_string()),
+        })
+    }
+}
+
+/// SurrealDB `LedgerBackend` adapter for `phoenix-learning::ledger::SkillLedger`.
+#[derive(Debug)]
+pub struct SurrealLedgerBackend {
+    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+    owner_id: String,
+    handle: tokio::runtime::Handle,
+}
+
+impl SurrealLedgerBackend {
+    pub fn new(
+        unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+        owner_id: impl Into<String>,
+        handle: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            unification,
+            owner_id: owner_id.into(),
+            handle,
+        }
+    }
+}
+
+impl phoenix_learning::ledger::LedgerBackend for SurrealLedgerBackend {
+    fn append(
+        &self,
+        entry: &phoenix_learning::ledger::LedgerEntry,
+    ) -> std::result::Result<(), phoenix_learning::ledger::LedgerError> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let id = entry.id.clone();
+        let name = entry.name.clone();
+        let body = serde_json::to_string(entry)
+            .map_err(|e| phoenix_learning::ledger::LedgerError::Format(e.to_string()))?;
+        tokio::task::block_in_place(|| {
+            self.handle.block_on(async move {
+                repo.upsert_learning_entry(&owner, &id, "skill_ledger", &name, &body, None)
+                    .await
+                    .map(|_| ())
+            })
+        })
+        .map_err(|e| phoenix_learning::ledger::LedgerError::Format(e.to_string()))
+    }
+
+    fn entries(
+        &self,
+    ) -> std::result::Result<
+        Vec<phoenix_learning::ledger::LedgerEntry>,
+        phoenix_learning::ledger::LedgerError,
+    > {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let rows = tokio::task::block_in_place(|| {
+            self.handle
+                .block_on(repo.list_learning_entries(&owner, "skill_ledger", 500))
+        })
+        .map_err(|e| phoenix_learning::ledger::LedgerError::Format(e.to_string()))?;
+        let mut entries = Vec::new();
+        for row in rows {
+            if let Ok(parsed) = serde_json::from_str::<phoenix_learning::ledger::LedgerEntry>(&row.body) {
+                entries.push(parsed);
+            }
+        }
+        Ok(entries)
+    }
+}
+
+/// SurrealDB `ModelCatalogCacheBackend` adapter for `phoenix-models::model_catalog::cache`.
+#[derive(Debug)]
+pub struct SurrealModelCatalogCacheBackend {
+    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+    owner_id: String,
+    handle: tokio::runtime::Handle,
+}
+
+impl SurrealModelCatalogCacheBackend {
+    pub fn new(
+        unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+        owner_id: impl Into<String>,
+        handle: tokio::runtime::Handle,
+    ) -> Self {
+        Self {
+            unification,
+            owner_id: owner_id.into(),
+            handle,
+        }
+    }
+}
+
+impl phoenix_models::model_catalog::cache::ModelCatalogCacheBackend
+    for SurrealModelCatalogCacheBackend
+{
+    fn get(&self, key: &str) -> Option<Vec<u8>> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let ns = format!("models.catalog_cache.{key}");
+        let rec = tokio::task::block_in_place(|| {
+            self.handle.block_on(repo.get_operator_pref(&owner, &ns))
+        })
+        .ok()??;
+        let text = rec.payload.as_str()?;
+        Some(text.as_bytes().to_vec())
+    }
+
+    fn set(&self, key: &str, bytes: &[u8]) -> std::result::Result<(), String> {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let ns = format!("models.catalog_cache.{key}");
+        let text = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+        tokio::task::block_in_place(|| {
+            self.handle
+                .block_on(repo.upsert_operator_pref(&owner, &ns, Value::String(text)))
+        })
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+    }
+
+    fn delete(&self, key: &str) {
+        let repo = self.unification.clone();
+        let owner = self.owner_id.clone();
+        let ns = format!("models.catalog_cache.{key}");
+        let _ = tokio::task::block_in_place(|| {
+            self.handle
+                .block_on(repo.upsert_operator_pref(&owner, &ns, Value::Null))
+        });
+    }
+}
+
+/// Wire all SurrealDB unification adapters and seed bundled defaults at host startup.
+pub async fn wire_surreal_adapters(
+    unification: std::sync::Arc<phoenix_storage_surrealdb::SurrealUnificationRepository>,
+    owner_id: &str,
+) -> usize {
+    let handle = tokio::runtime::Handle::current();
+    phoenix_plugins::registry::set_default_plugin_state_store(std::sync::Arc::new(
+        SurrealPluginStateStore::new(unification.clone(), owner_id, handle.clone()),
+    ));
+    phoenix_recipes::loader::set_recipe_store_backend(std::sync::Arc::new(
+        SurrealRecipeStoreBackend::new(unification.clone(), owner_id, handle.clone()),
+    ));
+    phoenix_learning::ledger::set_ledger_backend(std::sync::Arc::new(
+        SurrealLedgerBackend::new(unification.clone(), owner_id, handle.clone()),
+    ));
+    phoenix_models::model_catalog::cache::set_model_catalog_cache_backend(std::sync::Arc::new(
+        SurrealModelCatalogCacheBackend::new(unification.clone(), owner_id, handle),
+    ));
+    seed_phase2_defaults(&unification, owner_id).await
+}

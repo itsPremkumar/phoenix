@@ -387,6 +387,15 @@ impl PluginStateStore for MemoryPluginStateStore {
     }
 }
 
+static DEFAULT_STATE_STORE: std::sync::OnceLock<std::sync::Arc<dyn PluginStateStore>> =
+    std::sync::OnceLock::new();
+
+/// Register a process-wide default [`PluginStateStore`] (e.g. SurrealDB `plugin_state`)
+/// used by all newly constructed [`Registry::new`] instances.
+pub fn set_default_plugin_state_store(store: std::sync::Arc<dyn PluginStateStore>) {
+    let _ = DEFAULT_STATE_STORE.set(store);
+}
+
 /// A directory of plugin packages.
 #[derive(Debug, Clone)]
 pub struct Registry {
@@ -397,9 +406,13 @@ pub struct Registry {
 impl Registry {
     /// Open a registry at the given root.
     pub fn new(root: impl Into<PathBuf>) -> Self {
+        let state_store = DEFAULT_STATE_STORE
+            .get()
+            .cloned()
+            .unwrap_or_else(|| std::sync::Arc::new(MemoryPluginStateStore::default()));
         Self {
             root: root.into(),
-            state_store: std::sync::Arc::new(MemoryPluginStateStore::default()),
+            state_store,
         }
     }
 

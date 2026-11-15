@@ -5,16 +5,35 @@
 //! the rollout, so a rollout from a different configuration is never reused as if it were one
 //! of ours.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-/// The marker file written beside a finished rollout's artefacts.
+/// The marker key suffix beside a finished rollout's artefacts.
 pub const MARK: &str = ".adapt_complete";
 
 /// The marker schema version. A marker with a different version is not reusable.
 pub const VERSION: u32 = 1;
+
+/// Pluggable backend for rollout completion marks (SurrealDB in host runtimes).
+pub trait RunmarkBackend: Send + Sync {
+    fn save_mark(&self, key: &str, mark: &Mark) -> std::io::Result<()>;
+    fn load_mark(&self, key: &str) -> Option<Mark>;
+}
+
+static RUNMARK_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn RunmarkBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_MARKS: std::sync::OnceLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, Mark>>,
+> = std::sync::OnceLock::new();
+
+pub fn set_runmark_backend(backend: std::sync::Arc<dyn RunmarkBackend>) {
+    let _ = RUNMARK_BACKEND.set(backend);
+}
+
+fn memory_marks() -> &'static std::sync::Mutex<std::collections::HashMap<PathBuf, Mark>> {
+    MEMORY_MARKS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
 
 /// The recorded completion of one rollout.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,15 +62,12 @@ pub fn harness_identity(harness_dir: Option<&Path>) -> String {
 }
 
 /// Record that `run_id` finished at `where`. Call only after the runner returned normally.
-///
-/// The write is atomic: a partial marker must never look like a completion.
 pub fn mark_complete(
     where_: &Path,
     run_id: &str,
     harness_dir: Option<&Path>,
     extra: Option<serde_json::Value>,
 ) -> std::io::Result<PathBuf> {
-    std::fs::create_dir_all(where_)?;
     let payload = Mark {
         version: VERSION,
         run_id: run_id.to_string(),
@@ -62,33 +78,28 @@ pub fn mark_complete(
         harness: harness_identity(harness_dir),
         extra: extra.unwrap_or(serde_json::Value::Null),
     };
-    let mut temporary = tempfile_name(where_);
-    {
-        let mut file = std::fs::File::create(&temporary)?;
-        file.write_all(
-            serde_json::to_string_pretty(&payload)
-                .unwrap_or_default()
-                .as_bytes(),
-        )?;
-        file.flush()?;
-    }
     let final_ = where_.join(MARK);
-    std::fs::rename(&temporary, &final_)?;
+    if let Some(backend) = RUNMARK_BACKEND.get() {
+        backend.save_mark(&final_.to_string_lossy(), &payload)?;
+        return Ok(final_);
+    }
+    let mut guard = memory_marks()
+        .lock()
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e.to_string()))?;
+    guard.insert(final_.clone(), payload);
     Ok(final_)
-}
-
-fn tempfile_name(where_: &Path) -> PathBuf {
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.subsec_nanos())
-        .unwrap_or(0);
-    where_.join(format!("{MARK}.{unique}.tmp"))
 }
 
 /// The recorded completion of the rollout at `where`, when there is one.
 pub fn read_mark(where_: &Path) -> Option<Mark> {
-    let body = std::fs::read_to_string(where_.join(MARK)).ok()?;
-    serde_json::from_str(&body).ok()
+    let final_ = where_.join(MARK);
+    if let Some(backend) = RUNMARK_BACKEND.get() {
+        return backend.load_mark(&final_.to_string_lossy());
+    }
+    memory_marks()
+        .lock()
+        .ok()
+        .and_then(|guard| guard.get(&final_).cloned())
 }
 
 /// Whether the artefacts at `where` may be reused: a current marker naming the same harness.
