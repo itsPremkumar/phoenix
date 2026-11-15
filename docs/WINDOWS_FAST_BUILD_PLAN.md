@@ -18,19 +18,37 @@ This document captures the compile-speed, linking, and low-RAM workflow setup fo
 
 ## 2. One-Time Local PowerShell Setup (`windows-msvc` + `rust-lld.exe`)
 
+> **Status: DONE on this host.** VS Build Tools `VCTools` is installed
+> (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`, MSVC
+> 14.44.35207, `cl.exe` 19.44.35230), and `rust-toolchain.toml` pins
+> `stable-x86_64-pc-windows-msvc` so `rust-lld.exe` is the active linker.
+
 Because `vs_BuildTools.exe` and `rustversion`'s build script (`0xC0000142` in restricted agent runners) require a regular local PowerShell session, run these steps from `C:\Users\PREM KUMAR\Videos\phoenix`:
 
 ### Step 1: Install Visual Studio 2022 Build Tools (`VCTools`)
 Provides `kernel32.lib`, `msvcrt.lib`, Windows SDK libraries, and `cl.exe` (~4–6 GB on disk; required so `rust-lld.exe` can link on `windows-msvc`):
 
 ```powershell
-Start-Process -Wait -FilePath "C:\Users\PREM KUMAR\Videos\phoenix\.tmp\vs_BuildTools.exe" -ArgumentList "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --norestart --wait"
+Invoke-WebRequest -Uri 'https://aka.ms/vs/17/release/vs_BuildTools.exe' -OutFile "$env:USERPROFILE\Downloads\vs_BuildTools.exe"
+Start-Process -Wait -FilePath "$env:USERPROFILE\Downloads\vs_BuildTools.exe" -ArgumentList "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive --norestart --wait"
 ```
+
+> **Gotcha — "cannot be installed to a nonempty directory".** A partial or
+> aborted earlier install leaves
+> `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools` populated
+> (often just `Common7`), and the installer then refuses to run with exit
+> code 1. Move the leftover aside before installing:
+> ```powershell
+> Move-Item "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools" `
+>           "C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools.stale"
+> ```
 
 ### Step 2: Switch Rust Default Host Toolchain to `windows-msvc`
 ```powershell
 rustup default stable-x86_64-pc-windows-msvc
 ```
+`rust-toolchain.toml` in the repository also pins the channel, so it overrides
+the rustup default for this workspace.
 
 ### Step 3: Warm `sccache` and Build `phoenix.exe`
 ```powershell
@@ -38,6 +56,7 @@ cd "C:\Users\PREM KUMAR\Videos\phoenix"
 $env:TEMP = 'C:\Users\PREM KUMAR\Videos\phoenix\.tmp'
 $env:TMP = $env:TEMP
 $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+sccache --start-server      # the server dies silently in some runners; without it the cache is never consulted
 cargo build -p phoenix-cli --bin phoenix --offline -j 1
 ```
 
@@ -45,7 +64,16 @@ cargo build -p phoenix-cli --bin phoenix --offline -j 1
 ```powershell
 sccache --show-stats
 ```
-Use `sccache --zero-stats` anytime to reset counters.
+Use `sccache --zero-stats` anytime to reset counters. If the output says
+*"the server looks like it shut down unexpectedly"*, the cache is not being
+consulted and every rebuild pays full price.
+
+### Step 5: Confirm rust-lld is the driver
+```powershell
+& "$env:USERPROFILE\.rustup\toolchains\stable-x86_64-pc-windows-msvc\lib\rustlib\x86_64-pc-windows-msvc\bin\rust-lld.exe" --version
+```
+The linker banner in a build log (`lld-link: LLD ...`) is the proof that
+rust-lld, not `link.exe`, performed the link.
 
 ---
 

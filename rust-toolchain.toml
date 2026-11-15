@@ -1,9 +1,15 @@
 [toolchain]
-# TEMPORARILY gnu: the msvc switch (docs/WINDOWS_FAST_BUILD_PLAN.md) is pending
-# the VCTools workload install, which needs an interactive elevated run of
-# .tmp/vs_BuildTools.exe with `--add Microsoft.VisualStudio.Workload.VCTools
-# --includeRecommended --passive --norestart` from a local PowerShell.
-# Once VC/Tools/MSVC is populated under the BuildTools install, flip this
-# back to `stable-x86_64-pc-windows-msvc` for fast rust-lld links.
-channel = "stable-x86_64-pc-windows-gnu"
+# `windows-msvc` with the `rust-lld.exe` linker.
+#
+# The VS Build Tools `VCTools` workload is installed
+# (`C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools`,
+# MSVC 14.44.35207), so the MSVC CRT and compiler import libraries are
+# present and `rust-lld.exe` can link. The linker itself is configured in
+# `%USERPROFILE%\.cargo\config.toml` under
+# `[target.x86_64-pc-windows-msvc]`.
+#
+# Do NOT set `linker = "rust-lld.exe"` on the `windows-gnu` target: it
+# breaks MinGW CRT/stdio initialisation (see
+# docs/WINDOWS_FAST_BUILD_PLAN.md).
+channel = "stable-x86_64-pc-windows-msvc"
 profile = "minimal"
