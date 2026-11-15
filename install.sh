@@ -47,6 +47,18 @@ done
 
 echo ""
 echo "Phoenix ${TAG} installed to ${INSTALL_DIR}/phoenix"
-echo "Ensure ${INSTALL_DIR} is in your PATH, then run:"
-echo "  phoenix onboard   # auto-detects Ollama or API keys"
-echo "  phoenix           # starts local UI at http://127.0.0.1:8181"
+echo "==> Installing & starting always-on self-healing service..."
+"${INSTALL_DIR}/phoenix" service install || true
+
+for _ in $(seq 1 30); do
+  if curl -fsS http://127.0.0.1:8181/api/health >/dev/null 2>&1; then
+    echo "Phoenix is running at http://127.0.0.1:8181"
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+    elif command -v open >/dev/null 2>&1; then
+      open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+    fi
+    break
+  fi
+  sleep 1
+done

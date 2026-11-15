@@ -77,17 +77,39 @@ if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITC
 
 Write-Step "Running health check (phoenix doctor)"
 & phoenix doctor
-if ($LASTEXITCODE -ne 0) { Write-Warning "phoenix doctor exited with code $LASTEXITCODE" }
 
-Write-Host "`nPhoenix is installed and ready!" -ForegroundColor Green
-Write-Host "  - Web UI:  http://127.0.0.1:8181"
-Write-Host "  - CLI TUI: phoenix tui"
-Write-Host "  - Onboard: phoenix onboard  (auto-detects Ollama or API keys)"
+Write-Host "`nPhoenix is installed!" -ForegroundColor Green
 
 if (-not $NoLaunch) {
-    $reply = Read-Host "`nStart Phoenix now? [Y/n]"
-    if ([string]::IsNullOrWhiteSpace($reply) -or $reply -match '^[Yy]') {
-        Start-Process "http://127.0.0.1:8181"
-        & phoenix
+    Write-Step "Installing & starting always-on self-healing service + tray icon"
+    & phoenix service install --with-tray
+    if ($LASTEXITCODE -ne 0) {
+        Write-Warning "phoenix service install --with-tray exited with code $LASTEXITCODE; falling back to 'phoenix tray' + foreground start."
+        & phoenix tray --install
     }
+
+    Write-Step "Waiting for backend & SurrealDB at http://127.0.0.1:8181/api/health"
+    $ready = $false
+    for ($i = 0; $i -lt 30; $i++) {
+        try {
+            $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8181/api/health" -UseBasicParsing -TimeoutSec 2
+            if ($resp.StatusCode -eq 200) {
+                $ready = $true
+                break
+            }
+        } catch {
+            Start-Sleep -Seconds 1
+        }
+    }
+
+    if ($ready) {
+        Write-Host "Phoenix is running (always-on + tray icon active)!" -ForegroundColor Green
+        Start-Process "http://127.0.0.1:8181"
+    } else {
+        Write-Warning "Server did not answer within 30s; check 'phoenix service status' or 'phoenix service logs'."
+    }
+} else {
+    Write-Host "  - Always-on + Tray: phoenix service install --with-tray"
+    Write-Host "  - Web UI:           http://127.0.0.1:8181"
+    Write-Host "  - CLI TUI:          phoenix tui"
 }

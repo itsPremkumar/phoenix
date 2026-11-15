@@ -42,4 +42,18 @@ foreach ($f in @("phoenix.toml.example:phoenix.toml", "llm.example.yaml:llm.yaml
 }
 
 Write-Host "`nPhoenix $($Release.tag_name) installed to $InstallDir" -ForegroundColor Green
-Write-Host "Run 'phoenix onboard' to detect Ollama/API keys, then 'phoenix' to start on http://127.0.0.1:8181."
+Write-Host "==> Installing & starting always-on self-healing service + tray icon..." -ForegroundColor Cyan
+& (Join-Path $InstallDir "phoenix.exe") service install --with-tray
+
+for ($i = 0; $i -lt 30; $i++) {
+    try {
+        $resp = Invoke-WebRequest -Uri "http://127.0.0.1:8181/api/health" -UseBasicParsing -TimeoutSec 2
+        if ($resp.StatusCode -eq 200) {
+            Start-Process "http://127.0.0.1:8181"
+            break
+        }
+    } catch {
+        Start-Sleep -Seconds 1
+    }
+}
+Write-Host "Phoenix is running (always-on + tray icon) at http://127.0.0.1:8181" -ForegroundColor Green

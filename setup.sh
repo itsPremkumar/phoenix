@@ -62,15 +62,33 @@ cargo install --path crates/hosts/phoenix-cli --features embedded-db --locked --
 step "Running health check (phoenix doctor)"
 phoenix doctor || true
 
-printf '\n\033[32mPhoenix is installed and ready!\033[0m\n'
-printf '  - Web UI:  http://127.0.0.1:8181\n'
-printf '  - CLI TUI: phoenix tui\n'
-printf '  - Onboard: phoenix onboard  (auto-detects Ollama or API keys)\n'
-
 if [ "$NO_LAUNCH" -eq 0 ]; then
-  printf '\nStart Phoenix now? [Y/n] '
-  read -r reply || reply="n"
-  if [ -z "$reply" ] || [[ "$reply" =~ ^[Yy]$ ]]; then
-    exec phoenix
+  step "Installing & starting always-on self-healing service"
+  phoenix service install || true
+
+  step "Waiting for backend & SurrealDB at http://127.0.0.1:8181/api/health"
+  ready=0
+  for _ in $(seq 1 30); do
+    if curl -fsS http://127.0.0.1:8181/api/health >/dev/null 2>&1; then
+      ready=1
+      break
+    fi
+    sleep 1
+  done
+
+  if [ "$ready" -eq 1 ]; then
+    printf '\n\033[32mPhoenix is running (always-on service active) at http://127.0.0.1:8181\033[0m\n'
+    if command -v xdg-open >/dev/null 2>&1; then
+      xdg-open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+    elif command -v open >/dev/null 2>&1; then
+      open "http://127.0.0.1:8181" >/dev/null 2>&1 || true
+    fi
+  else
+    printf '\033[33mServer did not answer within 30s; run "phoenix service status" or "phoenix".\033[0m\n'
   fi
+else
+  printf '\n\033[32mPhoenix is installed and ready!\033[0m\n'
+  printf '  - Always-on service: phoenix service install\n'
+  printf '  - Web UI:            http://127.0.0.1:8181\n'
+  printf '  - CLI TUI:           phoenix tui\n'
 fi
