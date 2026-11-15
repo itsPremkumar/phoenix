@@ -240,6 +240,22 @@ impl ChannelManager {
     /// Register an adapter.
     pub fn register(&mut self, adapter: Arc<dyn ChannelAdapter>, config: ChannelConfig) {
         let id = adapter.id().to_string();
+        self.register_as(&id, adapter, config);
+    }
+
+    /// Register an adapter under an explicit channel key.
+    ///
+    /// `ChannelAdapter::id` cannot always carry the channel it serves: the
+    /// generic webhook adapter is shared by every webhook channel and reports
+    /// the placeholder `"webhook"`. The outbox, the bindings and the inbound
+    /// route all address a channel by its own key, so the registration has to
+    /// name it.
+    pub fn register_as(
+        &mut self,
+        channel: &str,
+        adapter: Arc<dyn ChannelAdapter>,
+        config: ChannelConfig,
+    ) {
         let mut governor = self
             .governor
             .lock()
@@ -254,8 +270,38 @@ impl ChannelManager {
         if let Ok(mut guard) = self.governor.lock() {
             *guard = governor;
         }
-        self.configs.insert(id.clone(), config);
-        self.adapters.insert(id, adapter);
+        // An allowlist the operator already set is kept unless the new
+        // configuration names one of its own. Registering an adapter must not
+        // silently open a channel the operator restricted, nor close one they
+        // opened: the channel's policy is owned by the binding route, not by
+        // the adapter that happens to be attached.
+        let config = match self.configs.get(channel) {
+            Some(existing)
+                if config.allowed_users.is_empty() && config.allowed_chats.is_empty() =>
+            {
+                ChannelConfig {
+                    allowed_users: existing.allowed_users.clone(),
+                    allowed_chats: existing.allowed_chats.clone(),
+                    respond_to: config
+                        .respond_to
+                        .clone()
+                        .or_else(|| existing.respond_to.clone()),
+                    ..config
+                }
+            }
+            _ => config,
+        };
+        self.configs.insert(channel.to_string(), config);
+        self.adapters.insert(channel.to_string(), adapter);
+    }
+
+    /// Replace a channel's configuration.
+    ///
+    /// The allowlist is policy the operator changes after the channel is
+    /// registered — through the channel-binding route — so it cannot be
+    /// frozen at registration time.
+    pub fn set_config(&mut self, channel: &str, config: ChannelConfig) {
+        self.configs.insert(channel.to_string(), config);
     }
 
     /// The store the manager reads and writes.

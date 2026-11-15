@@ -1038,10 +1038,12 @@ async fn post_message(
             .unwrap_or("auto")
             .to_string();
         if let Ok(members) = state.groups().list_group_members(&group.id).await {
+            // The roster is read again below (to find the lead), so it is
+            // borrowed here rather than consumed.
             let candidates: Vec<String> = members
-                .into_iter()
+                .iter()
                 .filter(|m| m.bot_name != message.from_bot)
-                .map(|m| m.bot_name)
+                .map(|m| m.bot_name.clone())
                 .collect();
             match routing.as_str() {
                 "lead" => {
@@ -2840,17 +2842,23 @@ async fn vote_poll(
         Ok(polls) => polls,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
-    let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
-        return api_error(StatusCode::NOT_FOUND, "poll not found");
+    // The mutable borrow of the poll ends before the polls are saved: the
+    // save needs the whole list, and the borrow of one element and the borrow
+    // of the list cannot be alive at the same time.
+    let voter = body.voter.clone().unwrap_or_else(|| "operator".into());
+    let voted_poll = {
+        let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
+            return api_error(StatusCode::NOT_FOUND, "poll not found");
+        };
+        if poll.closed {
+            return api_error(StatusCode::CONFLICT, "this poll is closed");
+        }
+        if body.choice >= poll.options.len() {
+            return api_error(StatusCode::BAD_REQUEST, "choice is not one of the options");
+        }
+        poll.votes.insert(voter.clone(), body.choice);
+        poll.clone()
     };
-    if poll.closed {
-        return api_error(StatusCode::CONFLICT, "this poll is closed");
-    }
-    if body.choice >= poll.options.len() {
-        return api_error(StatusCode::BAD_REQUEST, "choice is not one of the options");
-    }
-    let voter = body.voter.unwrap_or_else(|| "operator".into());
-    poll.votes.insert(voter.clone(), body.choice);
     if let Err(error) = save_polls(&state, &group.id, &polls).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
@@ -2860,7 +2868,7 @@ async fn vote_poll(
         &voter,
         json!({ "poll_id": poll_id, "choice": body.choice }),
     );
-    Json(json!({ "poll": poll })).into_response()
+    Json(json!({ "poll": voted_poll })).into_response()
 }
 
 #[derive(Debug, Deserialize)]
@@ -2881,10 +2889,15 @@ async fn close_poll(
         Ok(polls) => polls,
         Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error),
     };
-    let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
-        return api_error(StatusCode::NOT_FOUND, "poll not found");
+    // The mutable borrow of the poll ends before the polls are saved: the
+    // save needs the whole list.
+    let closed_poll = {
+        let Some(poll) = polls.iter_mut().find(|poll| poll.id == poll_id) else {
+            return api_error(StatusCode::NOT_FOUND, "poll not found");
+        };
+        poll.closed = true;
+        poll.clone()
     };
-    poll.closed = true;
     if let Err(error) = save_polls(&state, &group.id, &polls).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error);
     }
@@ -2895,7 +2908,7 @@ async fn close_poll(
         &actor,
         json!({ "poll_id": poll_id }),
     );
-    Json(json!({ "poll": poll })).into_response()
+    Json(json!({ "poll": closed_poll })).into_response()
 }
 
 /// Put a room into (or out of) broadcast mode. The mode rides the group's
@@ -3186,14 +3199,13 @@ async fn pin_message_link(
     if links.len() > 100 {
         links.truncate(100);
     }
-    let serialized = serde_json::to_string(&links).map_err(|error| {
-        api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string())
-    })?;
-    state
-        .store
-        .kv_set(&key, &serialized)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+    let serialized = match serde_json::to_string(&links) {
+        Ok(serialized) => serialized,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
+    if let Err(error) = state.store.kv_set(&key, &serialized).await {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
+    }
     crate::routes::collaboration::live::publish_room_event(
         &group.name,
         "link",

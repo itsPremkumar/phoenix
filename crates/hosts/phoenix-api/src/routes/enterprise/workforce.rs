@@ -989,19 +989,22 @@ async fn run_bot_routine(
     let Some(bot) = state.bots().get_bot(&bot_id).await.ok().flatten() else {
         return api_error(StatusCode::NOT_FOUND, "bot not found");
     };
-    let routine = state
+    let routine = match state
         .bot_config()
         .list_routines(&bot.name)
         .await
         .unwrap_or_default()
         .into_iter()
         .find(|routine| routine.name == routine_name)
-        .ok_or_else(|| {
-            api_error(
+    {
+        Some(routine) => routine,
+        None => {
+            return api_error(
                 StatusCode::NOT_FOUND,
                 format!("routine '{routine_name}' not found for this bot"),
             )
-        })?;
+        }
+    };
     if routine.state != "active" {
         return api_error(
             StatusCode::CONFLICT,
@@ -1009,7 +1012,7 @@ async fn run_bot_routine(
         );
     }
     let steps: Value = serde_json::from_str(&routine.steps).unwrap_or(json!([]));
-    let delivered = state
+    let delivered = match state
         .store
         .send_agent_message(
             None,
@@ -1022,11 +1025,14 @@ async fn run_bot_routine(
                 routine.name,
                 serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
             ),
-            Some(&json!({ "routine": routine.name, "steps": steps }).to_string()),
+            Some(&json!({ "routine": routine.name, "steps": steps })),
             None,
         )
         .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+    {
+        Ok(delivered) => delivered,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
     let ran_at = chrono::Utc::now().to_rfc3339();
     if let Err(error) = state
         .bot_config()
@@ -1345,7 +1351,7 @@ async fn bot_evolve(
     );
     let evidence_text = serde_json::to_string(&evidence).ok();
 
-    let proposal = state
+    let proposal = match state
         .store
         .create_bot_profile_proposal(
             &bot.id,
@@ -1356,7 +1362,10 @@ async fn bot_evolve(
             "evolution-engine",
         )
         .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()))?;
+    {
+        Ok(proposal) => proposal,
+        Err(error) => return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string()),
+    };
 
     Json(json!({
         "bot_id": bot.id,
@@ -4356,7 +4365,11 @@ async fn bot_screen_status(State(state): State<AppState>, Path(bot_id): Path<Str
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default();
     if screen.active_thread_id.is_none() {
-        let meta: Value = serde_json::from_str(&bot.metadata).unwrap_or(Value::Null);
+        let meta: Value = bot
+            .metadata
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or(Value::Null);
         screen.active_thread_id = meta
             .get("active_thread_id")
             .and_then(Value::as_str)
@@ -4397,7 +4410,7 @@ async fn bot_screen_takeover(
         .and_then(|raw| serde_json::from_str(&raw).ok())
         .unwrap_or_default();
     screen.takeover_active = true;
-    screen.takeover_by = Some(principal.id.clone());
+    screen.takeover_by = Some(principal.id.to_string());
     screen.takeover_at = Some(chrono::Utc::now().to_rfc3339());
     if let Err(error) = state
         .store

@@ -1,14 +1,13 @@
 //! Kanban business service.
 
-use chrono::{DateTime, Utc};
+use chrono::Utc;
 use phoenix_core::{PhoenixError, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::Arc;
 
 use crate::domain::{
-    BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard, MetricsSnapshot,
-    WorkSession,
+    BoardEvent, BoardMetrics, CardPriority, CardStatus, KanbanBoard, KanbanCard,
 };
 use crate::storage::KanbanRepository;
 
@@ -291,7 +290,6 @@ impl KanbanService {
         }
         Ok(count)
     }
-}
 
     // ------------------------------------------------------------ work time
 

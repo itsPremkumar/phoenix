@@ -31,6 +31,28 @@ pub fn company_board(company_id: &str) -> String {
     format!("company:{company_id}")
 }
 
+/// The card's rich data (dependencies, history, attachments, work sessions,
+/// time) as one JSON document inside the task row.
+#[derive(serde::Deserialize)]
+struct CardPayload {
+    #[serde(default)]
+    dependencies: Vec<String>,
+    #[serde(default)]
+    files: Vec<String>,
+    #[serde(default)]
+    tests: Option<String>,
+    #[serde(default)]
+    history: Vec<crate::domain::HistoryEntry>,
+    #[serde(default)]
+    attachments: Vec<crate::domain::CardAttachment>,
+    #[serde(default)]
+    estimate_hours: Option<f64>,
+    #[serde(default)]
+    time_spent_seconds: u64,
+    #[serde(default)]
+    work_sessions: Vec<crate::domain::WorkSession>,
+}
+
 /// Storage adapter for Kanban board and cards backed by SurrealDB.
 pub struct SurrealKanbanStore {
     store: Store,
@@ -163,28 +185,6 @@ impl SurrealKanbanStore {
     }
 
     /// A task row, as a card.
-    /// The card's rich data (dependencies, history, attachments, work
-    /// sessions, time) as one JSON document inside the task row.
-    #[derive(serde::Deserialize)]
-    struct CardPayload {
-        #[serde(default)]
-        dependencies: Vec<String>,
-        #[serde(default)]
-        files: Vec<String>,
-        #[serde(default)]
-        tests: Option<String>,
-        #[serde(default)]
-        history: Vec<crate::domain::HistoryEntry>,
-        #[serde(default)]
-        attachments: Vec<crate::domain::CardAttachment>,
-        #[serde(default)]
-        estimate_hours: Option<f64>,
-        #[serde(default)]
-        time_spent_seconds: u64,
-        #[serde(default)]
-        work_sessions: Vec<crate::domain::WorkSession>,
-    }
-
     fn card(row: TaskRow) -> KanbanCard {
         let status = crate::domain::CardStatus::of_column(&row.column_id);
         let now = chrono::Utc::now();

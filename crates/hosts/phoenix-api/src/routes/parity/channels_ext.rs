@@ -1243,6 +1243,44 @@ async fn disconnect_channel(
     }
 }
 
+/// The bot a binding names, by id or by name.
+///
+/// An operator reads a bot's name off its profile and types it; requiring the
+/// internal row id made the binding route unusable from the surface it is
+/// meant for.
+pub(crate) async fn resolve_bot_by_id_or_name(
+    state: &AppState,
+    bot_id: &str,
+) -> Option<phoenix_storage_surrealdb::BotRow> {
+    if let Ok(Some(bot)) = state.bots().get_bot(bot_id).await {
+        return Some(bot);
+    }
+    state
+        .store
+        .list_bots(None, None, 500)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .find(|bot| bot.name == bot_id)
+}
+
+/// The signing secret a channel's webhook adapter uses.
+///
+/// The secret is operator-provided per channel through the environment:
+/// `PHOENIX_WEBHOOK_SECRET_<CHANNEL>` when set, otherwise the shared
+/// `PHOENIX_WEBHOOK_SECRET`. The inbound route and the adapter that posts
+/// replies must agree on it, so both read it here.
+pub(crate) fn channel_webhook_secret(channel: &str) -> Option<String> {
+    let key = format!(
+        "PHOENIX_WEBHOOK_SECRET_{}",
+        channel.to_uppercase().replace('-', "_")
+    );
+    std::env::var(&key)
+        .ok()
+        .or_else(|| std::env::var("PHOENIX_WEBHOOK_SECRET").ok())
+        .filter(|secret| !secret.trim().is_empty())
+}
+
 /// Canonical per-channel bot binding + IM slash-command permission policy.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, Default)]
 pub(crate) struct ChannelBotBinding {
@@ -1255,10 +1293,33 @@ pub(crate) struct ChannelBotBinding {
     pub admin_principals: Vec<String>,
     #[serde(default)]
     pub user_allowed_commands: Vec<String>,
+    /// The identities the channel answers at all.
+    ///
+    /// The channel manager treats an empty allowlist as "nobody": a channel
+    /// with no allowlist is silent, not open. So a binding that did not carry
+    /// one left the channel unable to receive anything.
+    #[serde(default)]
+    pub allowed_users: Vec<String>,
+    /// The chats the channel answers.
+    #[serde(default)]
+    pub allowed_chats: Vec<String>,
+    /// Where the channel's replies are posted back to.
+    #[serde(default)]
+    pub callback_url: Option<String>,
     #[serde(default)]
     pub updated_at: String,
 }
 
+/// The commands a regular (non-admin) channel participant may run.
+///
+/// The kanban family is in here on purpose: a bot bound to a channel is a
+/// kanban bot, and "ask the bot to raise a card" is the primary thing a
+/// channel is for. Leaving `card:*` out meant every kanban command was
+/// refused with "not permitted for your channel role" before the command was
+/// ever looked at, so Bot Mode's kanban path could not run at all.
+///
+/// A family entry (`card`) covers every command in that family; an exact entry
+/// (`card:create`) covers only that one.
 pub(crate) fn default_user_allowed_commands() -> Vec<String> {
     vec![
         "help".into(),
@@ -1267,7 +1328,31 @@ pub(crate) fn default_user_allowed_commands() -> Vec<String> {
         "say".into(),
         "board".into(),
         "rooms".into(),
+        "card".into(),
     ]
+}
+
+/// Whether one command is covered by an allow-list entry.
+///
+/// An entry matches the canonical command name exactly (`card:create`), its
+/// family (`card` covers every `card:*`), or the platform spelling with the
+/// separator swapped (`card_create`, which is how an IM platform names the
+/// menu entry).
+pub(crate) fn command_matches_allow_list(allowed: &[String], canonical_command: &str) -> bool {
+    let canonical = canonical_command.trim().to_ascii_lowercase();
+    let family = canonical
+        .split(':')
+        .next()
+        .unwrap_or(canonical.as_str())
+        .to_string();
+    let platform = canonical.replace(':', "_");
+    allowed.iter().any(|entry| {
+        let entry = entry.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            return false;
+        }
+        entry == canonical || entry == family || entry.replace(':', "_") == platform
+    })
 }
 
 async fn get_channel_bot_binding(
@@ -1302,15 +1387,19 @@ async fn bind_channel_bot(
         Ok(ledger) => ledger,
         Err(response) => return response,
     };
-    let bot_id = body
+    // The binding stores the bot's own id, not the spelling the operator
+    // typed: the inbound route resolves the bound bot by id, so a name would
+    // leave the channel talking to nobody.
+    let mut bot_id = body
         .get("bot_id")
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
     if let Some(ref bid) = bot_id {
-        if state.bots().get_bot(bid).await.ok().flatten().is_none() {
-            return not_found(format!("bot `{bid}`"));
+        match resolve_bot_by_id_or_name(&state, bid).await {
+            Some(bot) => bot_id = Some(bot.id),
+            None => return not_found(format!("bot `{bid}`")),
         }
     }
     let default_thread_id = body
@@ -1331,18 +1420,51 @@ async fn bind_channel_bot(
                 .collect()
         })
         .unwrap_or_default();
-    let user_allowed_commands: Vec<String> = body
-        .get("user_allowed_commands")
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
+    let user_allowed_commands: Vec<String> = match body.get("user_allowed_commands") {
+        // Absent: the default set.
+        None => default_user_allowed_commands(),
+        // Present but empty: the default set too. "Allow nothing" is a state
+        // the authoriser cannot express (it reads an empty list as "the
+        // defaults"), so the binding stores the defaults rather than a list
+        // the authoriser would silently override.
+        Some(Value::Array(arr)) => {
+            let parsed: Vec<String> = arr
+                .iter()
                 .filter_map(Value::as_str)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_else(default_user_allowed_commands);
+                .collect();
+            if parsed.is_empty() {
+                default_user_allowed_commands()
+            } else {
+                parsed
+            }
+        }
+        Some(_) => default_user_allowed_commands(),
+    };
+
+    let string_list = |field: &str| -> Vec<String> {
+        body.get(field)
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let allowed_users = string_list("allowed_users");
+    let allowed_chats = string_list("allowed_chats");
+    let callback_url = body
+        .get("callback_url")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .map(str::to_string);
 
     let binding = ChannelBotBinding {
         channel: channel.clone(),
@@ -1350,6 +1472,9 @@ async fn bind_channel_bot(
         default_thread_id,
         admin_principals,
         user_allowed_commands,
+        allowed_users: allowed_users.clone(),
+        allowed_chats: allowed_chats.clone(),
+        callback_url: callback_url.clone(),
         updated_at: crate::routes::iso_now(),
     };
     let key = format!("channel.bot_binding.v1:{channel}");
@@ -1359,6 +1484,40 @@ async fn bind_channel_bot(
         .await
     {
         return map_error(error);
+    }
+    // Apply the binding to the live channel policy.
+    //
+    // The channel manager answers nobody until the channel carries an
+    // allowlist, so a binding that only wrote a durable record left the
+    // channel silent: the message never reached the bot at all. The allowlist
+    // belongs to the binding, and it is applied here so a bound channel can
+    // actually receive.
+    {
+        use phoenix_channels::manager::ChannelConfig;
+        let config = ChannelConfig {
+            enabled: true,
+            allowed_users,
+            allowed_chats,
+            ..ChannelConfig::default()
+        };
+        let mut manager = state.channels.write().await;
+        match callback_url {
+            Some(callback) => {
+                // A callback URL is how the channel's replies get back to the
+                // platform. Without one the reply is queued but cannot be
+                // delivered, so the generic webhook adapter is registered here
+                // with the channel's own signing secret.
+                let adapter = std::sync::Arc::new(
+                    phoenix_channels::adapters::WebhookAdapter::new(
+                        channel.clone(),
+                        channel_webhook_secret(&channel).unwrap_or_default(),
+                        Some(callback),
+                    ),
+                );
+                manager.register_as(&channel, adapter, config);
+            }
+            None => manager.set_config(&channel, config),
+        }
     }
     if let Some(ref bid) = bot_id {
         let bot_channels_key = format!("bot.channels.v1:{bid}");
@@ -1386,7 +1545,20 @@ async fn bind_channel_bot(
         json!({ "channel": channel, "bot_id": bot_id }),
     )
     .await;
-    ok(json!({ "channel": channel, "binding": binding }))
+    // The channel answers nobody until it carries an allowlist, so the
+    // effective policy is reported back: a binding with no allowlist is a
+    // closed channel, and the operator must be able to see that.
+    let accepts_anything = !binding.allowed_users.is_empty() || !binding.allowed_chats.is_empty();
+    ok(json!({
+        "channel": channel,
+        "binding": binding,
+        "channel_open": accepts_anything,
+        "note": if accepts_anything {
+            "the channel answers the listed users and chats"
+        } else {
+            "the channel has no allowlist, so it answers nobody; add `allowed_users` or `allowed_chats`"
+        },
+    }))
 }
 
 /// Build platform-ready native slash-command menu entries from Phoenix's
@@ -1402,7 +1574,9 @@ pub(crate) fn build_channel_slash_menu(
         .filter(|cmd| !cmd.review_gate)
         .filter(|cmd| {
             allowed_filter.is_none_or(|allowed| {
-                allowed.iter().any(|name| name.eq_ignore_ascii_case(&cmd.name))
+                allowed.iter().any(|name| {
+                    command_matches_allow_list(std::slice::from_ref(name), &cmd.name)
+                })
             })
         })
         .take(100)

@@ -111,7 +111,7 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
         aliases: aliases.iter().map(|alias| (*alias).to_string()).collect(),
         built_in: true,
     };
-    CommandCatalog {
+    let mut catalog = CommandCatalog {
         commands: vec![
             system(
                 "skill:create",
@@ -300,10 +300,14 @@ pub(crate) fn alpha_system_catalog() -> CommandCatalog {
                 "Diagnose self-healing state; apply nothing.",
                 &[],
             ),
-
-        super::command_handlers_fleet::fleet_catalog().commands,
         ],
-    }
+    };
+    // The fleet families are part of the same catalog, so one lookup finds
+    // them: a command is either here or nowhere.
+    catalog
+        .commands
+        .extend(super::command_handlers_fleet::fleet_catalog().commands);
+    catalog
 }
 
 /// Whether Phoenix dispatches this catalog entry natively.
@@ -583,7 +587,7 @@ pub(crate) async fn execute(
 // ---- shared result helpers ---------------------------------------------------
 
 /// Alpha's success shape, delivered with HTTP 200 and the verdict in the body.
-fn success(command: &str, output: String, data: Value) -> Result<Value, Response> {
+pub(crate) fn success(command: &str, output: String, data: Value) -> Result<Value, Response> {
     Ok(json!({
         "status": "success",
         "verdict": "succeeded",
@@ -596,7 +600,7 @@ fn success(command: &str, output: String, data: Value) -> Result<Value, Response
 
 /// Alpha's error shape: the command ran, the request was wrong, and the body
 /// says so rather than the status code alone.
-fn failure(command: &str, output: String, data: Value) -> Result<Value, Response> {
+pub(crate) fn failure(command: &str, output: String, data: Value) -> Result<Value, Response> {
     Ok(json!({
         "status": "error",
         "verdict": "failed",

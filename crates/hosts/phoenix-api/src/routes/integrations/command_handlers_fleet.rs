@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use phoenix_security::identity::Principal;
 use phoenix_security::PathJail;
 use phoenix_storage_surrealdb::TaskRepository;
@@ -262,6 +262,14 @@ pub(crate) async fn execute_fleet(
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    // The bot this command arrived for. In Bot Mode the channel is bound to a
+    // bot, and a card raised there is that bot's work — so the card is owned
+    // by it instead of floating unassigned on the board.
+    let bot_name = context
+        .and_then(|value| value.get("bot_name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty());
 
     let response = match name {
         // ── fleet / bots ────────────────────────────────────────────────────
@@ -279,7 +287,7 @@ pub(crate) async fn execute_fleet(
         "fleet:resume" => fleet_resume(state).await,
         // ── board / kanban ──────────────────────────────────────────────────
         "board" => board_metrics(state).await,
-        "card:create" => card_create(state, arguments).await,
+        "card:create" => card_create(state, arguments, bot_name).await,
         "card:move" => card_move(state, arguments, "in_progress", false).await,
         "card:list" => card_list(state, first).await,
         "card:done" => card_move(state, arguments, "done", true).await,
@@ -527,7 +535,7 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
                     routine.name,
                     serde_json::to_string(&steps).unwrap_or_else(|_| "[]".into())
                 ),
-                Some(&json!({ "routine": routine.name, "steps": steps }).to_string()),
+                Some(&json!({ "routine": routine.name, "steps": steps })),
                 None,
             )
             .await
@@ -553,7 +561,7 @@ async fn bot_routines_cmd(state: &AppState, arguments: &str) -> Response {
     ok(
         "bot:routines",
         format!("{} routine(s) for '{name}'", routines.len()),
-        json!({ "routines": routines }),
+        json!({ "routines": routines.iter().map(routine_json).collect::<Vec<_>>() }),
     )
 }
 
@@ -682,11 +690,11 @@ fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::D
             .deadline
             .as_deref()
             .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
-            .map(|deadline| deadline.with_timezone(&now) < now)
+            .map(|deadline| deadline.with_timezone(&chrono::Utc) < now)
             .unwrap_or(false);
     let stale = not_done
         && chrono::DateTime::parse_from_rfc3339(&row.updated_at.clone().unwrap_or_else(|| row.created_at.clone()))
-            .map(|stamp| now.signed_duration_since(stamp.with_timezone(&now)).num_days() >= 7)
+            .map(|stamp| now.signed_duration_since(stamp.with_timezone(&chrono::Utc)).num_days() >= 7)
             .unwrap_or(false);
     json!({
         "id": row.id,
@@ -697,6 +705,45 @@ fn task_row_json(row: &phoenix_storage_surrealdb::store::TaskRow, now: chrono::D
         "deadline": row.deadline,
         "overdue": overdue,
         "stale": stale,
+    })
+}
+
+/// A task row, as the card the board shows.
+///
+/// The durable row is not a serde type, so a card is projected field by field
+/// rather than serialized whole.
+fn task_row_card_json(row: &phoenix_storage_surrealdb::store::TaskRow) -> Value {
+    json!({
+        "id": row.id,
+        "title": row.title,
+        "description": row.description,
+        "board": row.board_id,
+        "column": row.column_id,
+        "status": row.state,
+        "assignee": row.owner_agent,
+        "priority": row.priority,
+        "project_id": row.project_id,
+        "project_name": row.project_name,
+        "company_id": row.company_id,
+        "deadline": row.deadline,
+        "progress": row.progress,
+        "created_at": row.created_at,
+        "updated_at": row.updated_at,
+    })
+}
+
+/// A bot's routine, as the command reports it.
+fn routine_json(routine: &phoenix_storage_surrealdb::BotRoutineRow) -> Value {
+    json!({
+        "id": routine.id,
+        "bot_name": routine.bot_name,
+        "name": routine.name,
+        "steps": routine.steps,
+        "trigger": routine.trigger,
+        "state": routine.state,
+        "runs": routine.runs,
+        "created_at": routine.created_at,
+        "updated_at": routine.updated_at,
     })
 }
 
@@ -717,7 +764,12 @@ async fn board_metrics(state: &AppState) -> Response {
     )
 }
 
-async fn card_create(state: &AppState, arguments: &str) -> Response {
+/// Create a card on the default board.
+///
+/// `assignee` is the bot the card is being raised for — the channel-bound bot
+/// in the Bot Mode path, so a card raised from a chat is owned by the bot that
+/// will work it rather than left unowned.
+async fn card_create(state: &AppState, arguments: &str, assignee: Option<&str>) -> Response {
     let title = arguments.trim();
     if title.is_empty() {
         return fail("card:create", "usage: /card create <title>".into(), json!({}));
@@ -744,7 +796,10 @@ async fn card_create(state: &AppState, arguments: &str) -> Response {
         tokens_in: 0,
         tokens_out: 0,
         cost_micros: 0,
-        owner_agent: None,
+        owner_agent: assignee
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string),
         board_id: "default".into(),
         column_id: "todo".into(),
         project_id: None,
@@ -757,7 +812,7 @@ async fn card_create(state: &AppState, arguments: &str) -> Response {
         payload: None,
     };
     match state.store.insert_task(&row).await {
-        Ok(()) => ok("card:create", format!("Created card '{}'", title), json!({ "card": row })),
+        Ok(()) => ok("card:create", format!("Created card '{}'", title), json!({ "card": task_row_card_json(&row) })),
         Err(error) => fail("card:create", error.to_string(), json!({ "title": title })),
     }
 }
@@ -800,7 +855,7 @@ async fn card_move(
         other => other,
     };
     let audit_note: String = tokens.collect::<Vec<_>>().join(" ");
-    let mut row = match state.store.get_task(card_id).await {
+    let mut row = match state.store.get_task_by_record_id(card_id).await {
         Ok(Some(row)) => row,
         Ok(None) => return fail(cmd_name, format!("card '{card_id}' not found"), json!({ "id": card_id })),
         Err(error) => return fail(cmd_name, error.to_string(), json!({ "id": card_id })),
@@ -821,7 +876,7 @@ async fn card_move(
             .unwrap_or_default();
         for dep in deps {
             if let Some(dep_id) = dep.as_str() {
-                if let Ok(Some(dep_task)) = state.store.get_task(dep_id).await {
+                if let Ok(Some(dep_task)) = state.store.get_task_by_record_id(dep_id).await {
                     if dep_task.state != "completed" && dep_task.column_id != "done" {
                         return fail(
                             cmd_name,
@@ -902,7 +957,7 @@ async fn card_time(state: &AppState, arguments: &str) -> Response {
     let Some(minutes) = tokens.next().and_then(|value| value.parse::<i64>().ok()) else {
         return fail("card:time", "minutes must be a number".into(), json!({ "id": card_id }));
     };
-    match state.store.get_task(card_id).await {
+    match state.store.get_task_by_record_id(card_id).await {
         Ok(Some(mut row)) => {
             let payload: Value = row
                 .payload
@@ -1035,7 +1090,7 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
             .kv_set("plugin.kanban.recurring.v1:default", &serde_json::to_string(&defs).unwrap_or_default())
             .await,
     ) {
-        (Ok(()), Ok(())) => ok("recurring:instantiate", format!("Instantiated '{title}'"), json!({ "card": row })),
+        (Ok(()), Ok(())) => ok("recurring:instantiate", format!("Instantiated '{title}'"), json!({ "card": task_row_card_json(&row) })),
         (Err(error), _) | (_, Err(error)) => fail("recurring:instantiate", error.to_string(), json!({ "def_id": def_id })),
     }
 }
@@ -1043,7 +1098,7 @@ async fn recurring_instantiate(state: &AppState, def_id: Option<&str>) -> Respon
 // ── rooms / messages ───────────────────────────────────────────────────────
 
 async fn rooms(state: &AppState) -> Response {
-    let groups = state.store.list_groups(50).await.unwrap_or_default();
+    let groups = state.store.list_groups(None, 50).await.unwrap_or_default();
     let rows: Vec<Value> = groups
         .iter()
         .map(|group| json!({ "name": group.name, "state": group.state, "description": group.description }))
@@ -1066,7 +1121,7 @@ async fn room_create(state: &AppState, arguments: &str) -> Response {
         .filter(|m| !m.is_empty())
         .map(str::to_string)
         .collect();
-    let group = crate::groups::GroupRow {
+    let group = phoenix_storage_surrealdb::GroupRow {
         id: format!("grp_{}", uuid::Uuid::now_v7().simple()),
         name: name.to_string(),
         parent_id: None,
@@ -1419,7 +1474,8 @@ async fn company_overview(state: &AppState, owner: &str, slug: Option<&str>) -> 
                 "archetype": doc.archetype,
                 "state": doc.state,
                 "charter": doc.charter,
-                "departments": doc.departments.len(),
+                // A company's departments are its org units.
+                "departments": doc.units.len(),
                 "roles": doc.roles.len(),
             }),
         ),
@@ -1507,7 +1563,7 @@ async fn work(state: &AppState, owner: &str, arguments: &str) -> Response {
         payload: None,
     };
     match state.store.insert_task(&row).await {
-        Ok(()) => ok("work", format!("Work item '{}' created", title), json!({ "card": row })),
+        Ok(()) => ok("work", format!("Work item '{}' created", title), json!({ "card": task_row_card_json(&row) })),
         Err(error) => fail("work", error.to_string(), json!({ "title": title })),
     }
 }
@@ -1620,7 +1676,7 @@ async fn undo_session(state: &AppState, owner: &str, thread_raw: &str) -> Respon
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     match repo.append_thread_history(&undo_row).await {
-        Ok(()) => ok(
+        Ok(_) => ok(
             "undo",
             format!("Reverted latest turn ({})", latest.id),
             json!({
@@ -1706,7 +1762,9 @@ async fn context_budget(state: &AppState, owner: &str, thread_raw: &str) -> Resp
         .iter()
         .find(|m| Some(m.id.as_str()) == state.config.default_model.as_deref())
         .or_else(|| state.config.models.first());
-    let context_window = active_model.and_then(|m| m.context_window).unwrap_or(128_000);
+    let context_window = active_model
+        .and_then(|m| m.context_window)
+        .unwrap_or(128_000) as usize;
     let model_name = active_model
         .map(|m| m.id.clone())
         .unwrap_or_else(|| "default".to_string());
@@ -1766,7 +1824,7 @@ async fn clear_session(state: &AppState, owner: &str, thread_raw: &str) -> Respo
         created_at: chrono::Utc::now().to_rfc3339(),
     };
     match repo.append_thread_history(&clear_row).await {
-        Ok(()) => ok(
+        Ok(_) => ok(
             "clear",
             format!("Cleared visible thread {thread_id} (durable history preserved)"),
             json!({
@@ -1849,7 +1907,7 @@ async fn permissions(state: &AppState, owner: &str) -> Response {
         .unwrap_or_default();
     let pending_rows: Vec<Value> = pending
         .iter()
-        .map(|p| json!({ "id": p.id, "tool": p.tool_name, "reason": p.reason }))
+        .map(|p| json!({ "id": p.id, "tool": p.tool, "reason": p.reason }))
         .collect();
     ok(
         "permissions",

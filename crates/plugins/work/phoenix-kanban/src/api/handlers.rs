@@ -8,7 +8,7 @@ use axum::{
 };
 use futures_util::StreamExt;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::sync::Arc;
 
 use crate::domain::{default_columns, CardPriority, CardStatus, KanbanCard};
@@ -162,7 +162,7 @@ pub async fn list_cards(
                             .deadline
                             .as_deref()
                             .and_then(|deadline| chrono::DateTime::parse_from_rfc3339(deadline).ok())
-                            .map(|deadline| deadline.with_timezone(&now) < *now)
+                            .map(|deadline| deadline.with_timezone(&chrono::Utc) < now)
                             .unwrap_or(false);
                     let stale = not_done
                         && now.signed_duration_since(card.updated_at).num_days() >= 7;
@@ -457,7 +457,7 @@ pub async fn get_wip(
     State(state): State<KanbanApiState>,
     Query(board): Query<BoardScope>,
 ) -> Response {
-    match state.service.wip_limits("default").await {
+    match state.service.wip_limits(board.board_id()).await {
         Ok(limits) => Json(json!({ "limits": limits })).into_response(),
         Err(err) => (
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -470,11 +470,11 @@ pub async fn get_wip(
 pub async fn put_wip(
     State(state): State<KanbanApiState>,
     Query(board): Query<BoardScope>,
-)    Json(payload): Json<WipLimitsRequest>,
+    Json(payload): Json<WipLimitsRequest>,
 ) -> Response {
     match state
         .service
-        .set_wip_limits("default", payload.limits, "operator")
+        .set_wip_limits(board.board_id(), payload.limits, "operator")
         .await
     {
         Ok(limits) => Json(json!({ "limits": limits })).into_response(),
@@ -511,21 +511,26 @@ pub async fn metrics_history(
 /// subscriber that falls behind gets a `resync` hint and refetches.
 pub async fn events_stream(State(state): State<KanbanApiState>) -> Response {
     let rx = state.service.subscribe();
-    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|result| match result {
-        Ok(event) => {
-            let data = serde_json::to_string(&event).ok()?;
-            Some(Ok::<_, std::convert::Infallible>(
-                axum::response::sse::Event::default()
-                    .event("board_event")
-                    .data(data),
-            ))
-        }
-        Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
-            Some(Ok::<_, std::convert::Infallible>(
-                axum::response::sse::Event::default()
-                    .event("resync")
-                    .data("lagged"),
-            ))
+    // `futures_util`'s `filter_map` takes an async closure; the event and the
+    // lag hint both become SSE frames, and a lagged subscriber is told to
+    // resync rather than being silently dropped.
+    let stream = tokio_stream::wrappers::BroadcastStream::new(rx).filter_map(|result| async move {
+        match result {
+            Ok(event) => {
+                let data = serde_json::to_string(&event).ok()?;
+                Some(Ok::<_, std::convert::Infallible>(
+                    axum::response::sse::Event::default()
+                        .event("board_event")
+                        .data(data),
+                ))
+            }
+            Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                Some(Ok::<_, std::convert::Infallible>(
+                    axum::response::sse::Event::default()
+                        .event("resync")
+                        .data("lagged"),
+                ))
+            }
         }
     });
     Sse::new(stream)
@@ -549,15 +554,16 @@ pub struct CreateRecurringRequest {
     pub trigger: Value,
 }
 
-fn board_of(query: &BoardScope) -> String {
-    query.board_id.as_deref().unwrap_or("default").to_string()
+/// The board a request addresses, defaulting to the operator's own board.
+fn board_of(board_id: Option<&str>) -> String {
+    board_id.unwrap_or("default").to_string()
 }
 
 pub async fn list_recurring(
     State(state): State<KanbanApiState>,
     Query(query): Query<RecurringBoardQuery>,
 ) -> Response {
-    let board = board_of(&query);
+    let board = board_of(query.board_id.as_deref());
     match state.service.recurring_definitions(&board).await {
         Ok(defs) => Json(json!({ "recurring": defs, "count": defs.len() })).into_response(),
         Err(err) => (
@@ -573,7 +579,7 @@ pub async fn create_recurring(
     Query(query): Query<BoardScope>,
     Json(mut def): Json<crate::domain::RecurringCardDef>,
 ) -> Response {
-    let board = board_of(&query);
+    let board = board_of(query.board_id.as_deref());
     if def.title.trim().is_empty() {
         return (
             StatusCode::UNPROCESSABLE_ENTITY,
@@ -616,7 +622,7 @@ pub async fn delete_recurring(
     Path(def_id): Path<String>,
     Query(query): Query<BoardScope>,
 ) -> Response {
-    let board = board_of(&query);
+    let board = board_of(query.board_id.as_deref());
     let defs = match state.service.recurring_definitions(&board).await {
         Ok(defs) => defs,
         Err(err) => {
@@ -649,7 +655,7 @@ pub async fn recurring_due(
     State(state): State<KanbanApiState>,
     Query(query): Query<RecurringBoardQuery>,
 ) -> Response {
-    let board = board_of(&query);
+    let board = board_of(query.board_id.as_deref());
     match state.service.recurring_definitions(&board).await {
         Ok(defs) => {
             let now = chrono::Utc::now();
@@ -689,7 +695,7 @@ pub async fn instantiate_recurring(
     Path(def_id): Path<String>,
     Query(query): Query<BoardScope>,
 ) -> Response {
-    let board = board_of(&query);
+    let board = board_of(query.board_id.as_deref());
     match state
         .service
         .instantiate_recurring(&board, &def_id, "operator")

@@ -126,6 +126,9 @@ impl PhoenixTool for KanbanServiceTool {
     async fn execute(&self, arguments: &Value) -> ToolOutput {
         let action = arguments["action"].as_str().unwrap_or("list");
         let board_id = arguments["board_id"].as_str().unwrap_or("default");
+        // Who is acting on the board. The tool has no operator identity of its
+        // own, so every mutation is recorded against the agent that ran it.
+        let actor = "agent";
         match action {
             "list" => {
                 let status = arguments["status"].as_str();
@@ -340,7 +343,7 @@ impl PhoenixTool for KanbanServiceTool {
                     assignee: arguments["assignee"].as_str().map(str::to_string),
                     trigger,
                     last_instantiated: None,
-                    created_by: actor.clone(),
+                    created_by: actor.to_string(),
                 };
                 let mut defs = self.service.recurring_definitions(board_id).await.unwrap_or_default();
                 defs.push(def.clone());
@@ -349,7 +352,7 @@ impl PhoenixTool for KanbanServiceTool {
                 }
                 match self
                     .service
-                    .set_recurring_definitions(board_id, defs, &actor)
+                    .set_recurring_definitions(board_id, defs, actor)
                     .await
                 {
                     Ok(_) => ToolOutput::ok(format!(
@@ -395,7 +398,7 @@ impl PhoenixTool for KanbanServiceTool {
                 };
                 match self
                     .service
-                    .instantiate_recurring(board_id, def_id, &actor)
+                    .instantiate_recurring(board_id, def_id, actor)
                     .await
                 {
                     Ok(card) => ToolOutput::ok(format!(

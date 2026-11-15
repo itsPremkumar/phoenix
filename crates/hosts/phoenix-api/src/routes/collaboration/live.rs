@@ -42,23 +42,30 @@ pub async fn room_stream(
 ) -> axum::response::Response {
     let rx = hub().subscribe();
     let room = name;
+    // `futures_util`'s `filter_map` takes an async closure; the room filter and
+    // the lag hint both decide whether a frame is emitted.
     let stream = tokio_stream::wrappers::BroadcastStream::new(rx)
         .filter_map(move |result| {
-            match result {
-                Ok(event) => {
-                    if event.get("room").and_then(Value::as_str) != Some(room.as_str()) {
-                        return None;
+            // The room name is cloned into the frame's own future: the closure
+            // runs once per event, so it may not move the name out.
+            let room = room.clone();
+            async move {
+                match result {
+                    Ok(event) => {
+                        if event.get("room").and_then(Value::as_str) != Some(room.as_str()) {
+                            return None;
+                        }
+                        let data = event.to_string();
+                        Some(Ok::<_, Infallible>(
+                            Event::default().event("room_event").data(data),
+                        ))
                     }
-                    let data = event.to_string();
-                    Some(Ok::<_, Infallible>(
-                        Event::default().event("room_event").data(data),
-                    ))
-                }
-                Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
-                    // The subscriber fell behind: tell the client to refetch.
-                    Some(Ok::<_, Infallible>(
-                        Event::default().event("resync").data("lagged"),
-                    ))
+                    Err(tokio_stream::wrappers::errors::BroadcastStreamRecvError::Lagged(_)) => {
+                        // The subscriber fell behind: tell the client to refetch.
+                        Some(Ok::<_, Infallible>(
+                            Event::default().event("resync").data("lagged"),
+                        ))
+                    }
                 }
             }
         });

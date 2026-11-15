@@ -554,6 +554,7 @@ impl KanbanTool {
             evidence: None,
             deadline: optional_str(arguments, "deadline").map(str::to_string),
             progress: None,
+            payload: None,
         };
         match self.store.insert_task(&task).await {
             Ok(()) => ToolOutput::ok(format!("created card `{id}`"))

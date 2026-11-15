@@ -11,8 +11,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use phoenix_core::{RiskLevel, ToolOutput, ToolSpec};
-use phoenix_plugins::{PhoenixTool, PhoenixToolContext};
+use phoenix_core::{RiskLevel, ToolSpec};
+use phoenix_plugin_sdk::{PhoenixTool, PhoenixToolContext};
 use phoenix_security::PathJail;
 use serde_json::{json, Value};
 
@@ -45,7 +45,7 @@ impl ProjectFilesTool {
     }
 
     fn spec() -> ToolSpec {
-        let mut spec = ToolSpec::new(
+        ToolSpec::new(
             PROJECT_FILES_TOOL,
             "List, read, write, move, or delete files inside a project's bound local folder. The project must have a folder bound (set at creation or edit), and every path stays inside the host's allowed workspace roots.",
             json!({
@@ -67,8 +67,7 @@ impl ProjectFilesTool {
         )
         .with_timeout_ms(15_000)
         .with_max_output_bytes(512 * 1024)
-        .with_categories(&["projects", "files"]);
-        spec
+        .with_categories(&["projects", "files"])
     }
 
     fn jail(&self) -> Result<PathJail, String> {
@@ -90,7 +89,8 @@ impl ProjectFilesTool {
         let project = self
             .service
             .get_project(&self.owner_id, project_id)
-            .await?;
+            .await
+            .map_err(|error| error.to_string())?;
         let folder = project.folder.clone().unwrap_or_default();
         if folder.trim().is_empty() {
             return Err(format!(

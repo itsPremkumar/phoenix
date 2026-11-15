@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use phoenix_channels::adapters::WebhookAdapter;
 use phoenix_channels::manager::ChannelPrincipal;
 use phoenix_channels::ChannelTarget;
+use phoenix_security::identity::Principal;
 
 use crate::AppState;
 
@@ -188,16 +189,10 @@ async fn webhook_inbound(
 ) -> Response {
     // The webhook secret is operator-provided per channel through the environment:
     // `PHOENIX_WEBHOOK_SECRET_<CHANNEL>` when set, otherwise the shared
-    // `PHOENIX_WEBHOOK_SECRET`.
-    let channel_key = format!(
-        "PHOENIX_WEBHOOK_SECRET_{}",
-        channel_id.to_uppercase().replace('-', "_")
-    );
-    let secret = std::env::var(&channel_key)
-        .ok()
-        .or_else(|| std::env::var("PHOENIX_WEBHOOK_SECRET").ok())
-        .filter(|secret| !secret.is_empty());
-    let Some(secret) = secret else {
+    // `PHOENIX_WEBHOOK_SECRET`. The adapter that posts replies back reads the
+    // same secret, so both sides of the conversation sign with one value.
+    let Some(secret) = crate::routes::parity::channels_ext::channel_webhook_secret(&channel_id)
+    else {
         return (
             StatusCode::NOT_FOUND,
             Json(json!({"error": "no such webhook channel"})),
@@ -297,6 +292,14 @@ async fn webhook_inbound(
     };
 
     if let Some(ref bot) = bound_bot {
+        // The inbound text is recorded on the bot's own message row so the
+        // message survives a restart and shows up in the bot's inbox, not just
+        // in the channel transcript.
+        let payload = json!({
+            "channel": channel_id,
+            "chat_id": message.chat_id,
+            "thread_id": thread_id.to_string(),
+        });
         let _ = state
             .store
             .send_agent_message(
@@ -306,7 +309,7 @@ async fn webhook_inbound(
                 Some(&bot.name),
                 Some("channel_inbound"),
                 &message.text,
-                Some(&json!({ "channel": channel_id, "chat_id": message.chat_id, "thread_id": thread_id.to_string() }).to_string()),
+                Some(&payload),
                 None,
             )
             .await;
@@ -443,9 +446,7 @@ pub(crate) fn authorize_channel_command(
     } else {
         binding.user_allowed_commands.clone()
     };
-    allowed
-        .iter()
-        .any(|c| c.eq_ignore_ascii_case(canonical_command))
+    crate::routes::parity::channels_ext::command_matches_allow_list(&allowed, canonical_command)
 }
 
 #[cfg(test)]
@@ -461,6 +462,9 @@ mod tests {
             default_thread_id: None,
             admin_principals: vec!["admin-42".into()],
             user_allowed_commands: vec!["help".into(), "bots".into()],
+            allowed_users: vec![],
+            allowed_chats: vec![],
+            callback_url: None,
             updated_at: String::new(),
         };
         assert!(authorize_channel_command("user-1", "help", Some(&binding)));
@@ -469,5 +473,41 @@ mod tests {
         assert!(!authorize_channel_command("user-1", "bot:delete", Some(&binding)));
         assert!(authorize_channel_command("admin-42", "fleet:pause", Some(&binding)));
         assert!(authorize_channel_command("admin-42", "bot:delete", Some(&binding)));
+    }
+
+    #[test]
+    fn a_family_entry_covers_every_command_in_that_family() {
+        let binding = ChannelBotBinding {
+            channel: "telegram".into(),
+            bot_id: Some("bot-1".into()),
+            default_thread_id: None,
+            admin_principals: vec![],
+            user_allowed_commands: vec!["card".into()],
+            allowed_users: vec![],
+            allowed_chats: vec![],
+            callback_url: None,
+            updated_at: String::new(),
+        };
+        // The kanban family is what a kanban bot is for: "card" covers every
+        // card command, and it does not open the rest of the catalogue.
+        assert!(authorize_channel_command("user-1", "card:create", Some(&binding)));
+        assert!(authorize_channel_command("user-1", "card:move", Some(&binding)));
+        assert!(authorize_channel_command("user-1", "card:done", Some(&binding)));
+        assert!(!authorize_channel_command("user-1", "fleet:pause", Some(&binding)));
+        assert!(!authorize_channel_command("user-1", "bot:delete", Some(&binding)));
+    }
+
+    #[test]
+    fn the_default_allow_list_covers_the_kanban_family() {
+        let defaults = crate::routes::parity::channels_ext::default_user_allowed_commands();
+        for command in ["card:create", "card:move", "card:list", "card:done"] {
+            assert!(
+                crate::routes::parity::channels_ext::command_matches_allow_list(
+                    &defaults,
+                    command
+                ),
+                "`{command}` must be allowed by default, or a kanban bot in a chat can do nothing"
+            );
+        }
     }
 }

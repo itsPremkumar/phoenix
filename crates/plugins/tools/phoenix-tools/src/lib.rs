@@ -8071,7 +8071,7 @@ impl PhoenixTool for WorkforceMessagingTool {
                 "loop guard: this exchange has already hopped 4 times — end the chain (reply with kind 'no_reply')",
             );
         }
-        let payload = json!({ "hop_count": hop_count + 1 }).to_string();
+        let payload = json!({ "hop_count": hop_count + 1 });
         let result = self
             .store
             .send_agent_message(
