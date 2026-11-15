@@ -127,6 +127,28 @@ paths; do not claim migration or restore safety without exercising them.
 Do not change Cargo optimization settings for SurrealDB as a compile-speed fix.
 Avoid broad workspace builds when a targeted check gives useful feedback sooner.
 
+## Local-first trust boundary
+
+Phoenix is a local-first agent. It binds the loopback interface and the
+operator is whoever is at the keyboard, so **authentication is off by
+design**: `[auth] enabled = false` serves every `/api/*` route to the local
+operator with full access, with no sign-in, sign-up or account. This is the
+intended posture, not a gap to close. Do not enable it, add a login screen,
+or gate routes behind a principal unless the installation's listener is
+reachable by someone other than the operator — that is a deliberate
+deployment decision, and the operator makes it.
+
+The trust boundary this relies on is the listener: keep `server.bind` on
+`127.0.0.1`. A local process is inside the boundary by definition, so a
+secret stored in the operator's own keychain is not what protects anything
+here — the loopback bind is.
+
+Do not run a heavy build while the service is serving. The box has ~6 GB of
+RAM and a build will starve the server: its health probe starts reporting
+`unreachable`, and the frontend's own reads time out. Stop the service (or
+wait for the build) before measuring anything against a running instance.
+
+
 ## Plugin change checklist
 
 For a new or migrated capability, account for:
