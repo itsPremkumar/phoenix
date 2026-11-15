@@ -512,7 +512,7 @@ macro_rules! impl_swarm_store_for {
                     .db
                     .query(
                         format!("BEGIN TRANSACTION;
-                         LET $m = SELECT VALUE max(seq) FROM {event};
+                         LET $m = SELECT VALUE seq FROM {event} ORDER BY seq DESC LIMIT 1;
                          LET $seq = IF array::len($m) = 0 OR $m[0] IS NONE THEN 1 ELSE $m[0] + 1 END;
                          CREATE {event} CONTENT {{
                              seq: $seq, id: $id, swarm_id: $swarm_id, task_id: $task_id,
@@ -566,7 +566,7 @@ macro_rules! impl_swarm_store_for {
             async fn next_event_seq(&self) -> Result<EventSeq> {
                 let resp = self
                     .db
-                    .query(format!("SELECT VALUE max(seq) FROM {}", self.table("swarm_event")))
+                    .query(format!("SELECT VALUE seq FROM {} ORDER BY seq DESC LIMIT 1", self.table("swarm_event")))
                     .await
                     .map_err(surr)?;
                 let v: Vec<u64> = many::<u64>(resp).await?;
