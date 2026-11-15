@@ -6,6 +6,10 @@ edition = "2021"
 rust-version = "1.82"
 license = "MIT"
 
+[features]
+default = []
+embedded-db = ["surrealdb/kv-surrealkv", "surrealdb/kv-mem", "surrealdb/parse", "surrealdb/cjk"]
+
 [dependencies]
 anyhow.workspace = true
 aes-gcm.workspace = true

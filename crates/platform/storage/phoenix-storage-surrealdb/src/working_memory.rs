@@ -5,13 +5,25 @@
 //! amplification on local consumer hardware, while allowing selective promotion
 //! of finalized insights into the durable [`MemorySubstrate`].
 
+#[cfg(not(feature = "embedded-db"))]
+use std::collections::HashMap;
+#[cfg(not(feature = "embedded-db"))]
+use std::sync::Arc;
+
+#[cfg(not(feature = "embedded-db"))]
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "embedded-db")]
 use surrealdb::engine::any::Any;
 use surrealdb::types::{Datetime, SurrealValue};
+#[cfg(feature = "embedded-db")]
 use surrealdb::Surreal;
 
+#[cfg(feature = "embedded-db")]
 use crate::engine::{record_id, value};
-use crate::error::{SurrealError, SurrealResult};
+use crate::error::SurrealResult;
+#[cfg(feature = "embedded-db")]
+use crate::error::SurrealError;
 use crate::memory_substrate::{MemorySubstrate, RememberRequest};
 
 #[derive(Debug, Clone, Serialize, Deserialize, SurrealValue)]
@@ -25,12 +37,16 @@ pub struct ScratchpadEntry {
     pub updated_at: Datetime,
 }
 
-/// Pure in-memory SurrealDB working-memory store (zero disk I/O).
+/// Pure in-memory working-memory store (zero disk I/O).
 #[derive(Clone)]
 pub struct WorkingMemoryStore {
+    #[cfg(feature = "embedded-db")]
     db: Surreal<Any>,
+    #[cfg(not(feature = "embedded-db"))]
+    entries: Arc<RwLock<HashMap<String, ScratchpadEntry>>>,
 }
 
+#[cfg(feature = "embedded-db")]
 impl WorkingMemoryStore {
     /// Open an isolated in-memory SurrealDB working-memory instance.
     pub async fn open() -> SurrealResult<Self> {
@@ -174,7 +190,95 @@ impl WorkingMemoryStore {
     }
 }
 
-#[cfg(test)]
+#[cfg(not(feature = "embedded-db"))]
+impl WorkingMemoryStore {
+    /// Open an isolated in-memory working-memory instance.
+    pub async fn open() -> SurrealResult<Self> {
+        Ok(Self {
+            entries: Arc::new(RwLock::new(HashMap::new())),
+        })
+    }
+
+    /// Write or update a hot working-memory scratchpad entry.
+    pub async fn put(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        agent_id: &str,
+        key: &str,
+        content: &str,
+        step: u32,
+    ) -> SurrealResult<()> {
+        let map_key = format!("{owner_id}::{scope}::{agent_id}::{key}");
+        let entry = ScratchpadEntry {
+            key: key.to_string(),
+            owner_id: owner_id.to_string(),
+            agent_id: agent_id.to_string(),
+            scope: scope.to_string(),
+            content: content.to_string(),
+            step,
+            updated_at: Datetime::default(),
+        };
+        self.entries.write().insert(map_key, entry);
+        Ok(())
+    }
+
+    /// Read all hot scratchpad entries for an agent in a scope.
+    pub async fn list_for_agent(
+        &self,
+        owner_id: &str,
+        scope: &str,
+        agent_id: &str,
+    ) -> SurrealResult<Vec<ScratchpadEntry>> {
+        let mut rows: Vec<ScratchpadEntry> = self
+            .entries
+            .read()
+            .values()
+            .filter(|e| e.owner_id == owner_id && e.scope == scope && e.agent_id == agent_id)
+            .cloned()
+            .collect();
+        rows.sort_by_key(|e| e.step);
+        Ok(rows)
+    }
+
+    /// Clear ephemeral working memory for an agent once a task/turn finishes.
+    pub async fn clear_agent(&self, owner_id: &str, scope: &str, agent_id: &str) -> SurrealResult<()> {
+        self.entries
+            .write()
+            .retain(|_, e| !(e.owner_id == owner_id && e.scope == scope && e.agent_id == agent_id));
+        Ok(())
+    }
+
+    /// Promote a specific hot working-memory entry into durable [`MemorySubstrate`].
+    pub async fn promote_to_durable(
+        &self,
+        substrate: &MemorySubstrate,
+        owner_id: &str,
+        scope: &str,
+        agent_id: &str,
+        key: &str,
+        confidence: f32,
+    ) -> SurrealResult<Option<String>> {
+        let entries = self.list_for_agent(owner_id, scope, agent_id).await?;
+        let Some(entry) = entries.into_iter().find(|e| e.key == key) else {
+            return Ok(None);
+        };
+        let mut req = RememberRequest::new(owner_id, &entry.content);
+        req.scope = Some(scope.to_string());
+        req.pillar = "experiential".to_string();
+        req.category = "episodic".to_string();
+        req.confidence = confidence as f64;
+        req.trust = confidence as f64;
+        req.salience = 0.7;
+        req.about = Some(key.to_string());
+        req.source_ref = Some(agent_id.to_string());
+        req.source_kind = Some("working_memory_promotion".to_string());
+        let id = substrate.remember(&req).await?;
+        Ok(Some(id))
+    }
+}
+
+#[cfg(all(test, feature = "embedded-db"))]
 mod tests {
     use super::*;
     use crate::config::SurrealConfig;

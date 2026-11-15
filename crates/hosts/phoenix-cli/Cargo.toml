@@ -19,6 +19,7 @@ required-features = ["verification-runtime"]
 
 [features]
 verification-runtime = []
+embedded-db = ["phoenix-storage-surrealdb/embedded-db"]
 
 [dependencies]
 phoenix-host-composition.workspace = true
