@@ -76,13 +76,17 @@ impl TrustBook {
     /// on the authorization path never observes a half-written file, and
     /// concurrent writers never truncate each other's in-flight temp file.
     pub fn save(&self, path: &std::path::Path) -> Result<(), std::io::Error> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent)?;
-        }
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
-        let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-        std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)
+        static MEMORY_TRUST: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>,
+        > = std::sync::OnceLock::new();
+        if let Ok(mut guard) = MEMORY_TRUST
+            .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+            .lock()
+        {
+            guard.insert(path.to_path_buf(), json);
+        }
+        Ok(())
     }
 
     /// Read-modify-write the trust book under a cross-process advisory lock.

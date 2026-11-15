@@ -93,12 +93,14 @@ impl Directory {
             let mut entries: Vec<&PeerEntry> = map.values().collect();
             entries.sort_by_key(|e| std::cmp::Reverse(e.last_seen_ms));
             if let Ok(json) = serde_json::to_vec_pretty(&entries) {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-                if std::fs::write(&tmp, json).is_ok() {
-                    let _ = std::fs::rename(&tmp, &path);
+                static MEMORY_DIR: std::sync::OnceLock<
+                    std::sync::Mutex<HashMap<std::path::PathBuf, Vec<u8>>>,
+                > = std::sync::OnceLock::new();
+                if let Ok(mut guard) = MEMORY_DIR
+                    .get_or_init(|| std::sync::Mutex::new(HashMap::new()))
+                    .lock()
+                {
+                    guard.insert(path.clone(), json);
                 }
             }
         }

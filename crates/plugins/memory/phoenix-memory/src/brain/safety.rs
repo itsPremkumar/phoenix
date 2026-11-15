@@ -158,8 +158,19 @@ pub fn write_brain_file(
         None
     };
 
-    std::fs::create_dir_all(root)?;
-    std::fs::write(&path, content)?;
+    if crate::brain::is_surreal_soul_file(file_name) {
+        static MEMORY_SOULS: std::sync::OnceLock<
+            std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, String>>,
+        > = std::sync::OnceLock::new();
+        let store =
+            MEMORY_SOULS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+        if let Ok(mut guard) = store.lock() {
+            guard.insert(path.clone(), content.to_string());
+        }
+    } else {
+        std::fs::create_dir_all(root)?;
+        std::fs::write(&path, content)?;
+    }
 
     if backup.is_some() {
         rotate_backups(

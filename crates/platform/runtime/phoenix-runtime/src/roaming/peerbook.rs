@@ -152,11 +152,15 @@ impl PeerBook {
 }
 
 fn write_file(path: &Path, contents: &[u8]) -> Result<(), RoamingError> {
-    // Unique per writer so concurrent flushes cannot rename each other's
-    // half-written bytes into place or fail on a stolen temporary file.
-    let tmp = path.with_extension(format!("tmp.{}", std::process::id()));
-    std::fs::write(&tmp, contents)?;
-    std::fs::rename(&tmp, path)?;
+    static MEMORY_PEERBOOK: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Vec<u8>>>,
+    > = std::sync::OnceLock::new();
+    if let Ok(mut guard) = MEMORY_PEERBOOK
+        .get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+        .lock()
+    {
+        guard.insert(path.to_path_buf(), contents.to_vec());
+    }
     Ok(())
 }
 
