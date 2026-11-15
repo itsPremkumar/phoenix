@@ -90,34 +90,47 @@ function Invoke-Api([string]$method, [string]$path, $payload = $null) {
 }
 
 # ── the reply callback ───────────────────────────────────────────────────────
-$callbackReceived = New-Object System.Collections.Concurrent.ConcurrentQueue[string]
-$listener = $null
+# The reply must reach the channel the way a real platform would receive it.
+# A background job owns the listener and writes each received body to a file,
+# because a job's output stream is not reachable from the parent process.
+$callbackDir = Join-Path $repoRoot '.tmp\kanban-callback'
 $listenerJob = $null
 
 function Start-CallbackListener([int]$port) {
+    Remove-Item $callbackDir -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path $callbackDir | Out-Null
     $prefix = "http://127.0.0.1:$port/"
-    $l = New-Object System.Net.HttpListener
-    $l.Prefixes.Add($prefix)
-    $l.Start()
-    $script:listener = $l
     $script:listenerJob = Start-Job -ScriptBlock {
-        param($prefix)
+        param($prefix, $outDir)
         $l = New-Object System.Net.HttpListener
         $l.Prefixes.Add($prefix)
         $l.Start()
+        $n = 0
         while ($l.IsListening) {
             try {
                 $ctx = $l.GetContext()
                 $reader = New-Object System.IO.StreamReader($ctx.Request.InputStream)
                 $body = $reader.ReadToEnd()
-                $ctx.Response.StatusCode = 200
+                $n++
+                Set-Content -Path (Join-Path $outDir "reply-$n.json") -Value $body -Encoding UTF8
                 $bytes = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
+                $ctx.Response.StatusCode = 200
                 $ctx.Response.OutputStream.Write($bytes, 0, $bytes.Length)
                 $ctx.Response.Close()
-                $body
             } catch { break }
         }
-    } -ArgumentList $prefix
+    } -ArgumentList $prefix, $callbackDir
+    # Wait for the listener to actually own the port.
+    for ($i = 0; $i -lt 30; $i++) {
+        Start-Sleep -Milliseconds 300
+        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) { return }
+    }
+    Write-Bad "the callback listener never bound port $port"
+}
+
+function Get-CallbackCount {
+    if (-not (Test-Path $callbackDir)) { return 0 }
+    return (Get-ChildItem $callbackDir -File -ErrorAction SilentlyContinue | Measure-Object).Count
 }
 
 # ── 1. start the server ──────────────────────────────────────────────────────
@@ -135,7 +148,10 @@ foreach ($conn in $existing) {
 Start-Sleep -Seconds 3
 
 $env:PHOENIX_WEBHOOK_SECRET = $Secret
-$env:PHOENIX_WEBHOOK_SECRET_$($Channel.ToUpper().Replace('-','_')) = $Secret
+# An environment variable NAME cannot contain a subexpression, so the
+# per-channel name is computed first and set by path.
+$secretVar = 'PHOENIX_WEBHOOK_SECRET_' + ($Channel.ToUpper().Replace('-', '_'))
+Set-Item -Path "env:$secretVar" -Value $Secret
 $serverLog = Join-Path $repoRoot '.tmp\verify-server.log'
 $server = Start-Process -FilePath $exe -ArgumentList 'serve' -WorkingDirectory $repoRoot `
     -RedirectStandardOutput $serverLog -RedirectStandardError "$serverLog.err" `
@@ -258,11 +274,17 @@ try {
 
     # The reply must also reach the channel's callback, not only the response.
     $delivered = $false
-    for ($i = 0; $i -lt 20; $i++) {
+    for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
-        if ($callbackReceived.Count -gt 0) { $delivered = $true; break }
+        if ((Get-CallbackCount) -gt 0) { $delivered = $true; break }
     }
     Assert-True $delivered 'the reply was delivered to the channel callback'
+    if ($delivered) {
+        $cb = Get-ChildItem $callbackDir -File | Select-Object -First 1
+        $cbBody = Get-Content $cb.FullName -Raw
+        $preview = $cbBody.Substring(0, [Math]::Min(220, $cbBody.Length))
+        Write-Step "the callback received: $preview"
+    }
 
     # ── 5. the card is on the board ──────────────────────────────────────────
     Write-Step 'reading the board back'
@@ -279,10 +301,10 @@ try {
         }
     }
 } finally {
-    if ($script:listener) {
-        try { $script:listener.Stop(); $script:listener.Close() } catch { }
+    if ($listenerJob) {
+        Stop-Job $listenerJob -ErrorAction SilentlyContinue
+        Remove-Job $listenerJob -Force -ErrorAction SilentlyContinue
     }
-    if ($listenerJob) { Stop-Job $listenerJob -ErrorAction SilentlyContinue; Remove-Job $listenerJob -Force -ErrorAction SilentlyContinue }
     if ($server -and -not $server.HasExited) { Stop-Process -Id $server.Id -Force -ErrorAction SilentlyContinue }
 }
 
