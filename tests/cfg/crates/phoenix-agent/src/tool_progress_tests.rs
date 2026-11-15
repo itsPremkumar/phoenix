@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent\src\tool_progress.rs
+// extracted from crates\phoenix-agent\src\tool_progress.rs
 // original inline module name: tests
 
     use super::*;

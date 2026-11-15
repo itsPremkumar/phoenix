@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-swarm\src\storage\sqlite.rs
+// extracted from crates\phoenix-swarm\src\storage\sqlite.rs
 // original inline module name: persisted_enum_tests
 
     use super::{

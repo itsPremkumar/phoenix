@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-core\src\cost.rs
+// extracted from crates\phoenix-core\src\cost.rs
 // original inline module name: tests
 
     use super::*;

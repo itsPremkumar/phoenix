@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-orchestrator\src\parallel.rs
+// extracted from crates\phoenix-orchestrator\src\parallel.rs
 // original inline module name: tests
 
     use super::*;

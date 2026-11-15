@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-apply-patch\src\parser.rs
+// extracted from crates\phoenix-apply-patch\src\parser.rs
 // original inline module name: tests
 
     use super::*;

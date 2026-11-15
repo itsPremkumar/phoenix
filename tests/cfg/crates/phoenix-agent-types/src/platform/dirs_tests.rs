@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent-types\src\platform\dirs.rs
+// extracted from crates\phoenix-agent-types\src\platform\dirs.rs
 // original inline module name: tests
 
     use super::*;

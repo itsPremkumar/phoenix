@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-secrets\src\apply.rs
+// extracted from crates\phoenix-secrets\src\apply.rs
 // original inline module name: tests
 
     use super::*;

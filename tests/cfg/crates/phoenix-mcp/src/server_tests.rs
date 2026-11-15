@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-mcp\src\server.rs
+// extracted from crates\phoenix-mcp\src\server.rs
 // original inline module name: tests
 
     use super::*;

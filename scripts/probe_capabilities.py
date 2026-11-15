@@ -12,6 +12,7 @@ or off on purpose with a named reason.
 """
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -19,7 +20,9 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-PHOENIX = r"C:\Users\PREM KUMAR\AppData\Roaming\phoenix\bin\phoenix.exe"
+PHOENIX = os.environ.get("PHOENIX_BIN") or str(
+    Path.home() / "AppData" / "Roaming" / "phoenix" / "bin" / "phoenix.exe"
+)
 BASE = "http://127.0.0.1:8181"
 
 CLI_PROBES = [

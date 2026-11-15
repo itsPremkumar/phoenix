@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-graphrag\src\plugin.rs
+// extracted from crates\phoenix-graphrag\src\plugin.rs
 // original inline module name: tests
 
     use std::collections::{BTreeMap, BTreeSet};

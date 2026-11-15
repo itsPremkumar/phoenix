@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-swarm\src\lease\claim.rs
+// extracted from crates\phoenix-swarm\src\lease\claim.rs
 // original inline module name: scoped_reclaim_tests
 
     use super::*;

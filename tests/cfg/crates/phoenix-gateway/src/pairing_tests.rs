@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-gateway\src\pairing.rs
+// extracted from crates\phoenix-gateway\src\pairing.rs
 // original inline module name: tests
 
     use super::*;

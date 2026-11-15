@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-sanitization\src\sanitize.rs
+// extracted from crates\phoenix-sanitization\src\sanitize.rs
 // original inline module name: tests
 
     use super::*;

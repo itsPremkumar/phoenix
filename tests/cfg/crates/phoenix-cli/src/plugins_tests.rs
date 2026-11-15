@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cli\src\plugins.rs
+// extracted from crates\phoenix-cli\src\plugins.rs
 // original inline module name: tests
 
     use super::{plugin_status_details, plugin_status_json};

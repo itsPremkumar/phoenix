@@ -96,7 +96,8 @@ namespace Phoenix.Desktop
             // Locate phoenix.exe
             string roamingBin = Path.Combine(appDataDir, "bin", "phoenix.exe");
             string localTarget = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "target", "debug", "phoenix.exe");
-            string devWorkspace = @"C:\Users\PREM KUMAR\Videos\phoenix\target\debug\phoenix.exe";
+            string workspaceRoot = Environment.GetEnvironmentVariable("PHOENIX_WORKSPACE") ?? Environment.CurrentDirectory;
+            string devWorkspace = Path.Combine(workspaceRoot, "target", "debug", "phoenix.exe");
 
             if (File.Exists(roamingBin))
                 phoenixExePath = roamingBin;

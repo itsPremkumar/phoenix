@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cli\src\memory.rs
+// extracted from crates\phoenix-cli\src\memory.rs
 // original inline module name: tests
 
     use super::*;

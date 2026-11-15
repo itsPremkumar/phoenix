@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-storage-surrealdb\src\config.rs
+// extracted from crates\phoenix-storage-surrealdb\src\config.rs
 // original inline module name: tests
 
     use super::*;

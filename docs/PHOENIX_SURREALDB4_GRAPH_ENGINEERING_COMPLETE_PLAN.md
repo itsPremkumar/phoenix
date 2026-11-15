@@ -49,9 +49,9 @@
 * **Goal:** Confirm all existing worktree changes compile cleanly and pass embedded SurrealDB 4.0.1 DDL checks before adding new wiring.
 * **Commands (from local PowerShell in `.phoenix-worktrees/surrealdb4-agentic`):**
   ```powershell
-  $env:TEMP = 'C:\Users\PREM KUMAR\Videos\phoenix\.tmp'
+  $env:TEMP = '.tmp'
   $env:TMP = $env:TEMP
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   cargo check -p phoenix-storage-surrealdb -p phoenix-memory -p phoenix-graph-engine -p phoenix-mcp -p phoenix-cli --offline -j 1
   cargo test -p phoenix-storage-surrealdb --offline -j 1
   ```

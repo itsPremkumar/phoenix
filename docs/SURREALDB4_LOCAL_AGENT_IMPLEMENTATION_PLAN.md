@@ -159,9 +159,9 @@ This plan upgrades Phoenix into a **local-first, multi-agent powerhouse** where 
 Run targeted checks after each phase on Windows (`x86_64-pc-windows-gnu`, ~6 GB RAM):
 
 ```powershell
-$env:TEMP = 'C:\Users\PREM KUMAR\Videos\phoenix\.tmp'
+$env:TEMP = '.tmp'
 $env:TMP = $env:TEMP
-$env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+$env:CARGO_TARGET_DIR = 'target'
 
 cargo check -p phoenix-storage-surrealdb --offline -j 1
 cargo test -p phoenix-storage-surrealdb --offline -j 1

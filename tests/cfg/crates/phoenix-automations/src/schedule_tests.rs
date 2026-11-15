@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-automations\src\schedule.rs
+// extracted from crates\phoenix-automations\src\schedule.rs
 // original inline module name: tests
 
     use super::*;

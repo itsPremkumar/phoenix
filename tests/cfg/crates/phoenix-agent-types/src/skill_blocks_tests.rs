@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent-types\src\skill_blocks.rs
+// extracted from crates\phoenix-agent-types\src\skill_blocks.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-execpolicy\src\rule.rs
+// extracted from crates\phoenix-execpolicy\src\rule.rs
 // original inline module name: tests
 
     use super::*;

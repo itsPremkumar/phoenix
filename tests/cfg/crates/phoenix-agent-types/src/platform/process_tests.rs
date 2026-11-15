@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent-types\src\platform\process.rs
+// extracted from crates\phoenix-agent-types\src\platform\process.rs
 // original inline module name: executable_path_tests
 
     use super::*;

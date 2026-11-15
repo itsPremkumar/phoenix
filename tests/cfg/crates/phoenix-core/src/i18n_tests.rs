@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-core\src\i18n.rs
+// extracted from crates\phoenix-core\src\i18n.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-tools\src\repo_map.rs
+// extracted from crates\phoenix-tools\src\repo_map.rs
 // original inline module name: tests
 
     use super::*;

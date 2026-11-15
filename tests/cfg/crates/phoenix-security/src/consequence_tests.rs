@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-security\src\consequence.rs
+// extracted from crates\phoenix-security\src\consequence.rs
 // original inline module name: tests
 
     use super::*;

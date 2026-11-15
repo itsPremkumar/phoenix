@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-memory\src\plugins\plugin.rs
+// extracted from crates\phoenix-memory\src\plugins\plugin.rs
 // original inline module name: tests
 
     use std::sync::Arc;

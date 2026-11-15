@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-contracts\src\console.rs
+// extracted from crates\phoenix-contracts\src\console.rs
 // original inline module name: tests
 
     use super::*;

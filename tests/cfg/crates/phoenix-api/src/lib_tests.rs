@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\lib.rs
+// extracted from crates\phoenix-api\src\lib.rs
 // original inline module name: plugin_api_route_tests
 
     use super::{Extras, PluginApiRoutes};

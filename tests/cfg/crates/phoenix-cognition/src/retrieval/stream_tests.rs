@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cognition\src\retrieval\stream.rs
+// extracted from crates\phoenix-cognition\src\retrieval\stream.rs
 // original inline module name: tests
 
     use super::*;

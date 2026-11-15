@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-arch-tests\src\affected.rs
+// extracted from crates\phoenix-arch-tests\src\affected.rs
 // original inline module name: tests
 
     use super::*;

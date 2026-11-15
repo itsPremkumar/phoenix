@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-channels\src\manager.rs
+// extracted from crates\phoenix-channels\src\manager.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-core\src\redact.rs
+// extracted from crates\phoenix-core\src\redact.rs
 // original inline module name: tests
 
     use super::*;

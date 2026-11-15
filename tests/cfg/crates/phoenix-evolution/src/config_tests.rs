@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-evolution\src\config.rs
+// extracted from crates\phoenix-evolution\src\config.rs
 // original inline module name: tests
 
     use super::*;

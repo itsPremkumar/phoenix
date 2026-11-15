@@ -94,7 +94,7 @@ if (-not $trayRunning -and (Test-Path $trayScript)) {
         '-Port', "$backendPort",
         '-UiUrl', "http://127.0.0.1:$backendPort",
         '-StateDir', (Join-Path $appDataDir 'tray'),
-        '-WorkingDir', "C:\Users\PREM KUMAR\Videos\phoenix",
+        '-WorkingDir', (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)),
         '-LogDir', $logsDir,
         '-Quiet'
     ) -WindowStyle Hidden

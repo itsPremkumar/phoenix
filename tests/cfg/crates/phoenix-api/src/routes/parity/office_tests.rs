@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\routes\parity\office.rs
+// extracted from crates\phoenix-api\src\routes\parity\office.rs
 // original inline module name: multimodal_contract_tests
 
     use super::{

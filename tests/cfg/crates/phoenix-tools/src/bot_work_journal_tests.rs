@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-tools\src\bot_work_journal.rs
+// extracted from crates\phoenix-tools\src\bot_work_journal.rs
 // original inline module name: tests
 
     use super::{apply_blocker_lifecycle, content_terms, stable_entry_id, PRIVATE_REASONING_PATTERN, SECRET_PATTERN};

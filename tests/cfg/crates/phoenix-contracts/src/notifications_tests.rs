@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-contracts\src\notifications.rs
+// extracted from crates\phoenix-contracts\src\notifications.rs
 // original inline module name: tests
 
     use super::*;

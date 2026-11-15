@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\routes\commands.rs
+// extracted from crates\phoenix-api\src\routes\commands.rs
 // original inline module name: autonomous_trigger_tests
 
     use super::{

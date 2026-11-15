@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cognition\src\plugins\plugin.rs
+// extracted from crates\phoenix-cognition\src\plugins\plugin.rs
 // original inline module name: tests
 
     use phoenix_plugins::{PluginActivation, PluginHost, PluginSet};

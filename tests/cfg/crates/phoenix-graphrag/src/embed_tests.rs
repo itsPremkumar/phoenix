@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-graphrag\src\embed.rs
+// extracted from crates\phoenix-graphrag\src\embed.rs
 // original inline module name: tests
 
     use super::*;

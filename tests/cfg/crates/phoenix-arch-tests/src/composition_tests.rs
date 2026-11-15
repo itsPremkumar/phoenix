@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-arch-tests\src\composition.rs
+// extracted from crates\phoenix-arch-tests\src\composition.rs
 // original inline module name: tests
 
     use super::*;

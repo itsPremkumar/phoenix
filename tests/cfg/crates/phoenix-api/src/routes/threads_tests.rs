@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\routes\threads.rs
+// extracted from crates\phoenix-api\src\routes\threads.rs
 // original inline module name: run_event_tests
 
     use super::*;

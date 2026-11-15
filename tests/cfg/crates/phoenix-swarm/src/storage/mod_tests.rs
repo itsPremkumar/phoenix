@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-swarm\src\storage\mod.rs
+// extracted from crates\phoenix-swarm\src\storage\mod.rs
 // original inline module name: event_scope_tests
 
     use super::{MemorySwarmStore, SwarmStore};

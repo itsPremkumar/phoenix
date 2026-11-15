@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cli\src\tui.rs
+// extracted from crates\phoenix-cli\src\tui.rs
 // original inline module name: tests
 
     use super::*;

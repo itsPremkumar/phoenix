@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-learning\src\curator.rs
+// extracted from crates\phoenix-learning\src\curator.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-sandbox\src\denial.rs
+// extracted from crates\phoenix-sandbox\src\denial.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cli\src\ide_context.rs
+// extracted from crates\phoenix-cli\src\ide_context.rs
 // original inline module name: tests
 
     use super::*;

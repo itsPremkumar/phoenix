@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-recipes\src\schema.rs
+// extracted from crates\phoenix-recipes\src\schema.rs
 // original inline module name: tests
 
     use super::*;

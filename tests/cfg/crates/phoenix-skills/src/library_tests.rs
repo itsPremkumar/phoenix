@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-skills\src\library.rs
+// extracted from crates\phoenix-skills\src\library.rs
 // original inline module name: tests
 
     use super::*;

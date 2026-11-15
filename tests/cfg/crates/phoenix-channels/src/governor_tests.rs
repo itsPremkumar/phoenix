@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-channels\src\governor.rs
+// extracted from crates\phoenix-channels\src\governor.rs
 // original inline module name: tests
 
     use super::*;

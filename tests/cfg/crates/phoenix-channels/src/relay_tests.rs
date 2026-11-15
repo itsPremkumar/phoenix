@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-channels\src\relay.rs
+// extracted from crates\phoenix-channels\src\relay.rs
 // original inline module name: tests
 
     use super::*;

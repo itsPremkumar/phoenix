@@ -2,7 +2,7 @@
 
 ## Repo & current state
 
-- Repo: `C:\Users\PREM KUMAR\Videos\phoenix` (Windows, Git Bash shell)
+- Repo: `<repo-root>` (Windows, Git Bash shell)
 - Branch: `feat/superagent-advanced-features` — do NOT switch branches, do NOT push
 - Commit ladder (all work lives here):
   - `1150815` docs: V2 architecture + advanced-features plan
@@ -10,7 +10,7 @@
   - `53d8e40` Wave 1: durable spine + authorization core + Source SPI
   - `572b6ad` Wave 2: engine integration + 11 tools + GitHub WorkSource
 - Tests are green: `cargo test -p phoenix-superagent` → **207 lib + 18 integration, 0 failures**; arch gates 5/5.
-- Build (mandatory — shared cache): `export CARGO_TARGET_DIR='C:\Users\PREM KUMAR\Videos\phoenix\target'`
+- Build (mandatory — shared cache): `export CARGO_TARGET_DIR='target'`
 
 ## Read first, in order
 

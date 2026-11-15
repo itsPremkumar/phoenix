@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-supervisor\src\health.rs
+// extracted from crates\phoenix-supervisor\src\health.rs
 // original inline module name: unit
 
     use super::*;

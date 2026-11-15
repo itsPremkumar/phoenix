@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-letta\src\git.rs
+// extracted from crates\phoenix-letta\src\git.rs
 // original inline module name: tests
 
     use super::*;

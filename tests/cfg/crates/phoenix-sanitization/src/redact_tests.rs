@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-sanitization\src\redact.rs
+// extracted from crates\phoenix-sanitization\src\redact.rs
 // original inline module name: model_bound_json_tests
 
     use super::*;

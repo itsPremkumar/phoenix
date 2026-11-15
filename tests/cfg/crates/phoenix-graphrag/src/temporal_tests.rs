@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-graphrag\src\temporal.rs
+// extracted from crates\phoenix-graphrag\src\temporal.rs
 // original inline module name: tests
 
     use super::*;

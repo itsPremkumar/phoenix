@@ -6,7 +6,7 @@ This document captures the compile-speed, linking, and low-RAM workflow setup fo
 
 | Component | Location / Setting | Purpose |
 | :--- | :--- | :--- |
-| **Compiler Cache** | `C:\Users\PREM KUMAR\.cargo\bin\sccache.exe` (`0.19.0`) | Caches compiled Rust crates across rebuilds and branch switches (`10 GiB` max disk cache at `%LOCALAPPDATA%\Mozilla\sccache\cache`). |
+| **Compiler Cache** | `%USERPROFILE%\.cargo\bin\sccache.exe` (`0.19.0`) | Caches compiled Rust crates across rebuilds and branch switches (`10 GiB` max disk cache at `%LOCALAPPDATA%\Mozilla\sccache\cache`). |
 | **Cargo Global Config** | `%USERPROFILE%\.cargo\config.toml` | Enables `rustc-wrapper = sccache.exe`, `protocol = "sparse"`, `[profile.dev] debug = "line-tables-only"`, and `[target.x86_64-pc-windows-msvc] linker = "rust-lld.exe"`. |
 | **Workspace Scope** | `Cargo.toml` | Sets `default-members = ["crates/hosts/phoenix-cli", "crates/hosts/phoenix-api"]` and excludes `crates/compat` and `crates/test-fixtures` from default workspace builds. |
 | **Frontend Bundling** | `frontend/vite.config.ts` | Uses `manualChunks` (`react`, `markdown`, `icons`) for cleaner incremental Vite builds. |
@@ -23,7 +23,7 @@ This document captures the compile-speed, linking, and low-RAM workflow setup fo
 > 14.44.35207, `cl.exe` 19.44.35230), and `rust-toolchain.toml` pins
 > `stable-x86_64-pc-windows-msvc` so `rust-lld.exe` is the active linker.
 
-Because `vs_BuildTools.exe` and `rustversion`'s build script (`0xC0000142` in restricted agent runners) require a regular local PowerShell session, run these steps from `C:\Users\PREM KUMAR\Videos\phoenix`:
+Because `vs_BuildTools.exe` and `rustversion`'s build script (`0xC0000142` in restricted agent runners) require a regular local PowerShell session, run these steps from `<repo-root>`:
 
 ### Step 1: Install Visual Studio 2022 Build Tools (`VCTools`)
 Provides `kernel32.lib`, `msvcrt.lib`, Windows SDK libraries, and `cl.exe` (~4–6 GB on disk; required so `rust-lld.exe` can link on `windows-msvc`):
@@ -52,10 +52,10 @@ the rustup default for this workspace.
 
 ### Step 3: Warm `sccache` and Build `phoenix.exe`
 ```powershell
-cd "C:\Users\PREM KUMAR\Videos\phoenix"
-$env:TEMP = 'C:\Users\PREM KUMAR\Videos\phoenix\.tmp'
+cd "<repo-root>"
+$env:TEMP = '.tmp'
 $env:TMP = $env:TEMP
-$env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+$env:CARGO_TARGET_DIR = 'target'
 sccache --start-server      # the server dies silently in some runners; without it the cache is never consulted
 cargo build -p phoenix-cli --bin phoenix --offline -j 1
 ```

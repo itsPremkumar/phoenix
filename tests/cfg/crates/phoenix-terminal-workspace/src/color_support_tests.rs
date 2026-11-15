@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-terminal-workspace\src\color_support.rs
+// extracted from crates\phoenix-terminal-workspace\src\color_support.rs
 // original inline module name: tests
 
     use super::*;

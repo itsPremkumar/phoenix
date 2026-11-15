@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-recipes\src\validate.rs
+// extracted from crates\phoenix-recipes\src\validate.rs
 // original inline module name: tests
 
     use super::*;

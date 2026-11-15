@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-cognition\src\retrieval\zettel.rs
+// extracted from crates\phoenix-cognition\src\retrieval\zettel.rs
 // original inline module name: tests
 
     use super::*;

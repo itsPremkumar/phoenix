@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-security\src\capture.rs
+// extracted from crates\phoenix-security\src\capture.rs
 // original inline module name: tests
 
     use super::*;

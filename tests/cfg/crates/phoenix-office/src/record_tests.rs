@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-office\src\record.rs
+// extracted from crates\phoenix-office\src\record.rs
 // original inline module name: tests
 
     use super::*;

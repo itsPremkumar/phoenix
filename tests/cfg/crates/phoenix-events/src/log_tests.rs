@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-events\src\log.rs
+// extracted from crates\phoenix-events\src\log.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\routes\parity\peer_github.rs
+// extracted from crates\phoenix-api\src\routes\parity\peer_github.rs
 // original inline module name: tests
 
     use super::*;

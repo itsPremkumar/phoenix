@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-observability\src\metrics.rs
+// extracted from crates\phoenix-observability\src\metrics.rs
 // original inline module name: tests
 
     use super::*;

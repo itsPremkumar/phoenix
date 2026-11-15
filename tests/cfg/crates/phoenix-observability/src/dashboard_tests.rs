@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-observability\src\dashboard.rs
+// extracted from crates\phoenix-observability\src\dashboard.rs
 // original inline module name: tests
 
     use super::*;

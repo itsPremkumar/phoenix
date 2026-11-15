@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-acp\src\protocol.rs
+// extracted from crates\phoenix-acp\src\protocol.rs
 // original inline module name: tests
 
     use super::*;

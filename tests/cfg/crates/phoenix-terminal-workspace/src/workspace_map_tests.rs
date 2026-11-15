@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-terminal-workspace\src\workspace_map.rs
+// extracted from crates\phoenix-terminal-workspace\src\workspace_map.rs
 // original inline module name: tests
 
     use super::{WorkspaceMapModel, WorkspaceSessionTile, WorkspaceSessionVisualState};

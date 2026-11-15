@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-plugins\src\catalog.rs
+// extracted from crates\phoenix-plugins\src\catalog.rs
 // original inline module name: tests
 
     use super::*;

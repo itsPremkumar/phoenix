@@ -22,7 +22,7 @@ const RUNTIME_URL: &str = "http://127.0.0.1:8181";
 /// Fallback locations for the runtime binary when `phoenix` is not on PATH.
 const RUNTIME_BIN_CANDIDATES: &[&str] = &[
     "phoenix",
-    "C:/Users/PREM KUMAR/Videos/phoenix/target/debug/phoenix.exe",
+    concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/debug/phoenix.exe"),
 ];
 
 fn runtime_is_live() -> bool {

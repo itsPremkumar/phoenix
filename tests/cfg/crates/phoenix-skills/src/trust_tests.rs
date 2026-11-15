@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-skills\src\trust.rs
+// extracted from crates\phoenix-skills\src\trust.rs
 // original inline module name: tests
 
     use super::*;

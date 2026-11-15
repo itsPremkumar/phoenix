@@ -1,6 +1,6 @@
 # Superagent Wave 3 — implementation and verification
 
-Worktree: `C:\Users\PREM KUMAR\Videos\phoenix-main-merge`, branch `main`.
+Worktree: `<repo-root>-main-merge`, branch `main`.
 Starting commit: `0d1279a` (already includes `4e8717a` and Waves 1–2).
 No commits, staging, pushes, or branch resets were performed.
 
@@ -142,7 +142,7 @@ per-ticket cost ledger, E4 decision reuse/epistemics, and E5 delegation ladder.
 Baseline on this `main`: **271 library + 18 integration tests**, zero failures.
 This supersedes the older 207-library-test handoff count.
 
-All Cargo commands use `C:\Users\PREM KUMAR\Videos\phoenix\target` and have a
+All Cargo commands use `target` and have a
 ten-minute per-command limit. A separate `phoenix-company-workspace` Cargo job
 also used this cache during verification; it was not stopped or modified.
 Some compile attempts reached the time limit while rebuilding or waiting for
@@ -215,14 +215,14 @@ approved location, forwards all arguments and the working directory, and
 preserves the exit code; no test assertions or OS policies are altered.
 
 The runner files used for verification are
-`C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\phoenix-wave3-cargo-runner.ps1`
+`%USERPROFILE%\AppData\Local\Temp\opencode\phoenix-wave3-cargo-runner.ps1`
 and `phoenix-wave3-cargo-runner.toml`. With those files present:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
-$env:TEMP = 'C:\Users\PREM KUMAR\AppData\Local\Temp\opencode'
+$env:CARGO_TARGET_DIR = 'target'
+$env:TEMP = '%USERPROFILE%\AppData\Local\Temp\opencode'
 $env:TMP = $env:TEMP
-$runner = 'C:\Users\PREM KUMAR\AppData\Local\Temp\opencode\phoenix-wave3-cargo-runner.toml'
+$runner = '%USERPROFILE%\AppData\Local\Temp\opencode\phoenix-wave3-cargo-runner.toml'
 cargo test -p phoenix-superagent --lib --no-run --locked --config $runner
 cargo test -p phoenix-superagent --test superagent_tests --no-run --locked --config $runner
 cargo test -p phoenix-superagent --locked --config $runner -- --test-threads=2

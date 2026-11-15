@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-models\src\smart_routing.rs
+// extracted from crates\phoenix-models\src\smart_routing.rs
 // original inline module name: tests
 
     use super::*;

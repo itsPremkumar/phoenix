@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-brain\src\safety.rs
+// extracted from crates\phoenix-brain\src\safety.rs
 // original inline module name: tests
 
     use super::*;

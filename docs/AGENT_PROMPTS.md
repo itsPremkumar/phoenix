@@ -16,19 +16,19 @@ motivated it is `scripts/probe_capabilities.py`.
 
 ```powershell
 # 1. Work in your own worktree. Never on main.
-cd C:\Users\PREM KUMAR\Videos\phoenix
+cd <repo-root>
 phoenix worktree create <your-name>          # -> .phoenix-worktrees\<your-name>
-cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\<your-name>
+cd .phoenix-worktrees\<your-name>
 
 # 2. The build directory is shared; the lock serialises the builds. That is fine.
-$env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+$env:CARGO_TARGET_DIR = 'target'
 
 # 3. The tests need a writable TEMP. The default one is not writable here.
 New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
 $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
 
 # 4. The operator's configuration is untracked and shared. Point at it; do not edit it.
-$env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+$env:PHOENIX_CONFIG = 'phoenix.toml'
 
 # 5. The always-on service (127.0.0.1:8181) and the shared datastore server
 #    (127.0.0.1:8000) are live and other agents are using them. Do not stop them,
@@ -48,20 +48,20 @@ git commit -m "feat(scope): what changed and why"
 
 ```text
 You are working on Phoenix, a local-first AI agent platform in Rust. The repository
-is C:\Users\PREM KUMAR\Videos\phoenix. Four other agents are working on it in
+is <repo-root>. Four other agents are working on it in
 parallel, each in its own git worktree. Your work item is the capability harness:
 the command that proves, rather than assumes, that every feature of the agent works.
 
 WORK IN YOUR OWN WORKTREE (never on main):
-  cd C:\Users\PREM KUMAR\Videos\phoenix
+  cd <repo-root>
   phoenix worktree create agent-harness
-  cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\agent-harness
+  cd .phoenix-worktrees\agent-harness
 
 ENVIRONMENT (do this in every shell you use):
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
   $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
-  $env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+  $env:PHOENIX_CONFIG = 'phoenix.toml'
   The always-on service on 127.0.0.1:8181 and the shared datastore on
   127.0.0.1:8000 are live and other agents use them. Do not stop them, do not
   repoint the store, do not change the ports.
@@ -144,20 +144,20 @@ COMMIT:
 
 ```text
 You are working on Phoenix, a local-first AI agent platform in Rust. The repository
-is C:\Users\PREM KUMAR\Videos\phoenix. Four other agents are working on it in
+is <repo-root>. Four other agents are working on it in
 parallel, each in its own git worktree. Your work item is the live web: the
 capabilities that let the agent read the web like a modern assistant does.
 
 WORK IN YOUR OWN WORKTREE (never on main):
-  cd C:\Users\PREM KUMAR\Videos\phoenix
+  cd <repo-root>
   phoenix worktree create agent-web
-  cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\agent-web
+  cd .phoenix-worktrees\agent-web
 
 ENVIRONMENT (do this in every shell you use):
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
   $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
-  $env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+  $env:PHOENIX_CONFIG = 'phoenix.toml'
   The always-on service on 127.0.0.1:8181 and the shared datastore on
   127.0.0.1:8000 are live and other agents use them. Do not stop them, do not
   repoint the store, do not change the ports.
@@ -232,21 +232,21 @@ COMMIT:
 
 ```text
 You are working on Phoenix, a local-first AI agent platform in Rust. The repository
-is C:\Users\PREM KUMAR\Videos\phoenix. Four other agents are working on it in
+is <repo-root>. Four other agents are working on it in
 parallel, each in its own git worktree. Your work item is the agent's tool surface:
 the tools the model can call, and the contract between what a tool returns and what
 the model reads.
 
 WORK IN YOUR OWN WORKTREE (never on main):
-  cd C:\Users\PREM KUMAR\Videos\phoenix
+  cd <repo-root>
   phoenix worktree create agent-tools
-  cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\agent-tools
+  cd .phoenix-worktrees\agent-tools
 
 ENVIRONMENT (do this in every shell you use):
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
   $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
-  $env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+  $env:PHOENIX_CONFIG = 'phoenix.toml'
   The always-on service on 127.0.0.1:8181 and the shared datastore on
   127.0.0.1:8000 are live and other agents use them. Do not stop them, do not
   repoint the store, do not change the ports.
@@ -327,21 +327,21 @@ COMMIT:
 
 ```text
 You are working on Phoenix, a local-first AI agent platform in Rust. The repository
-is C:\Users\PREM KUMAR\Videos\phoenix. Four other agents are working on it in
+is <repo-root>. Four other agents are working on it in
 parallel, each in its own git worktree. Your work item is the state: the shared
 datastore every Phoenix process uses, and the always-on loop that works while
 nobody is watching.
 
 WORK IN YOUR OWN WORKTREE (never on main):
-  cd C:\Users\PREM KUMAR\Videos\phoenix
+  cd <repo-root>
   phoenix worktree create agent-store
-  cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\agent-store
+  cd .phoenix-worktrees\agent-store
 
 ENVIRONMENT (do this in every shell you use):
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
   $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
-  $env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+  $env:PHOENIX_CONFIG = 'phoenix.toml'
   The always-on service on 127.0.0.1:8181 and the shared datastore server on
   127.0.0.1:8000 are live and other agents use them. Do not stop them, do not
   repoint the store, do not change the ports. Read them; do not restart them.
@@ -418,21 +418,21 @@ COMMIT:
 
 ```text
 You are working on Phoenix, a local-first AI agent platform in Rust. The repository
-is C:\Users\PREM KUMAR\Videos\phoenix. Four other agents are working on it in
+is <repo-root>. Four other agents are working on it in
 parallel, each in its own git worktree. Your work item is the model layer: the
 providers, the routing between them, and what happens when one of them is tired,
 busy, slow or gone.
 
 WORK IN YOUR OWN WORKTREE (never on main):
-  cd C:\Users\PREM KUMAR\Videos\phoenix
+  cd <repo-root>
   phoenix worktree create agent-models
-  cd C:\Users\PREM KUMAR\Videos\phoenix\.phoenix-worktrees\agent-models
+  cd .phoenix-worktrees\agent-models
 
 ENVIRONMENT (do this in every shell you use):
-  $env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+  $env:CARGO_TARGET_DIR = 'target'
   New-Item -ItemType Directory -Force -Path "$env:CARGO_TARGET_DIR\tmp" | Out-Null
   $env:TEMP = "$env:CARGO_TARGET_DIR\tmp"; $env:TMP = $env:TEMP
-  $env:PHOENIX_CONFIG = 'C:\Users\PREM KUMAR\Videos\phoenix\phoenix.toml'
+  $env:PHOENIX_CONFIG = 'phoenix.toml'
   The always-on service on 127.0.0.1:8181 and the shared datastore on
   127.0.0.1:8000 are live and other agents use them. Do not stop them, do not
   repoint the store, do not change the ports.

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent-runtime\src\agent_loop\tool_call.rs
+// extracted from crates\phoenix-agent-runtime\src\agent_loop\tool_call.rs
 // original inline module name: tests
 
     use super::*;

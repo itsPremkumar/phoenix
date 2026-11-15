@@ -1,8 +1,8 @@
 # Company OS Integration Plan — Alpha reference → Phoenix
 
 Status: proposal / plan only. No implementation has been started from this document.
-Reference source of truth: `C:\Users\PREM KUMAR\Videos\alpha` (read-only reference).
-Target: `C:\Users\PREM KUMAR\Videos\phoenix` (`main`).
+Reference source of truth: `<reference-repo>` (read-only reference).
+Target: `<repo-root>` (`main`).
 
 This document answers one question:
 
@@ -415,7 +415,7 @@ first).
 Shared target dir:
 
 ```powershell
-$env:CARGO_TARGET_DIR = 'C:\Users\PREM KUMAR\Videos\phoenix\target'
+$env:CARGO_TARGET_DIR = 'target'
 ```
 
 Per touched crate:

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-terminal-workspace\src\workspace_map_widget.rs
+// extracted from crates\phoenix-terminal-workspace\src\workspace_map_widget.rs
 // original inline module name: tests
 
     use super::{compute_workspace_tile_placements, render_workspace_map};

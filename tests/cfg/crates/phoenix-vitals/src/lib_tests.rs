@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-vitals\src\lib.rs
+// extracted from crates\phoenix-vitals\src\lib.rs
 // original inline module name: unit
 
     use std::path::PathBuf;

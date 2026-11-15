@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-apply-patch\src\seek.rs
+// extracted from crates\phoenix-apply-patch\src\seek.rs
 // original inline module name: tests
 
     use super::seek_sequence;

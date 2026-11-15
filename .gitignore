@@ -1,30 +1,52 @@
 # Build output
 /target/
+/target-e2e/
 # The writable TEMP the tests use on this machine
 /.tmp/
 /dist/
 /frontend/dist/
 /frontend/node_modules/
+/.npm-cache/
 /apps/.npm-cache/
 /frontend/.pnpm-store/
+/frontend/playwright/.auth/
+coverage/
 
 # Downloaded installer artifact (re-downloadable, 14 MB)
 rustup-init.exe
 
-# Local runtime state and secrets — never commit
+# Local runtime state, SurrealDB stores, and secrets — never commit
 phoenix.toml
+!phoenix.toml.example
+llm.yaml
+!llm.example.yaml
+keys.toml
+!keys.toml.example
+.phoenix/
+.phoenix-agent-run.toml
 *.db
 *.db-shm
 *.db-wal
 *.sqlite
 *.sqlite3
+*.surrealdb/
+phoenix.surrealdb/
+phoenix.surrealdb.v3_backup/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.secrets.*
 
 # Downloaded upstream/reference repositories and archives (local analysis only)
 /agensh-reference/
 /graphrag-reference/
+/goose-reference/
 /harness2-reference/
 /jcode-reference/
 /jcode-upstream/
+/letta-reference/
 /jcode-master.tar.gz
 /jcode-repo.json
 
@@ -36,34 +58,27 @@ phoenix.toml
 .env.*
 !.env.example
 !.env.*.example
-.env
-phoenix.surrealdb/
-phoenix.surrealdb.v3_backup/
 
-# Logs and editor noise
+# Logs, OS files, and editor noise
 *.log
+.DS_Store
+Thumbs.db
+desktop.ini
+*.swp
+*.swo
 .vscode/
 .idea/
 
-# Local git worktrees and reference checkouts — never commit
+# Local git worktrees and agent workspaces — never commit
 /.worktrees/
 /.phoenix-worktrees/
-/goose-reference/
-# The service's own workspace root: the agent's deliverables land here, not in
-# the repository.
 /agent-workspace/
+
 # Local test-runner output
 test-*.txt
 run-workspace.cmd
 run-tests*.cmd
 history.txt
-
-# Local git worktrees and upstream reference checkouts
-/.worktrees/
-/goose-reference/
-/letta-reference/
-/harness2-reference/
-target-e2e/
 
 # Local E2E runtime data (live datastore, never commit)
 runs/e2e/

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-agent-types\src\daemon\update_flow\budget.rs
+// extracted from crates\phoenix-agent-types\src\daemon\update_flow\budget.rs
 // original inline module name: tests
 
     use std::collections::HashMap;

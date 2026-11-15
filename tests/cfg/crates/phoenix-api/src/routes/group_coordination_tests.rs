@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-api\src\routes\group_coordination.rs
+// extracted from crates\phoenix-api\src\routes\group_coordination.rs
 // original inline module name: tests
 
     use super::*;

@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-tools\src\wake_word.rs
+// extracted from crates\phoenix-tools\src\wake_word.rs
 // original inline module name: tests
 
     use super::*;

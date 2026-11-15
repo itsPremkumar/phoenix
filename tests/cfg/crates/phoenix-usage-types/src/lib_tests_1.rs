@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-usage-types\src\lib.rs
+// extracted from crates\phoenix-usage-types\src\lib.rs
 // original inline module name: model_usage_tests
 
     use super::*;

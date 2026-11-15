@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-events\src\coalesce.rs
+// extracted from crates\phoenix-events\src\coalesce.rs
 // original inline module name: tests
 
     use super::*;

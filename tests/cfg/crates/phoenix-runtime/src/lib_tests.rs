@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-runtime\src\lib.rs
+// extracted from crates\phoenix-runtime\src\lib.rs
 // original inline module name: lifecycle_tests
 
     use super::*;

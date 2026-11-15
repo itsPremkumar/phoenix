@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-extensions\src\manifest.rs
+// extracted from crates\phoenix-extensions\src\manifest.rs
 // original inline module name: tests
 
     use super::*;

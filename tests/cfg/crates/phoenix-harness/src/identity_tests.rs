@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-harness\src\identity.rs
+// extracted from crates\phoenix-harness\src\identity.rs
 // original inline module name: tests
 
     use super::*;

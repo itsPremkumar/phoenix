@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-secrets\src\plan.rs
+// extracted from crates\phoenix-secrets\src\plan.rs
 // original inline module name: tests
 
     use super::*;

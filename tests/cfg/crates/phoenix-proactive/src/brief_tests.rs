@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-proactive\src\brief.rs
+// extracted from crates\phoenix-proactive\src\brief.rs
 // original inline module name: tests
 
     use super::*;

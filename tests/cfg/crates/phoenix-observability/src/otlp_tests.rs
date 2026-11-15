@@ -1,4 +1,4 @@
-// extracted from C:\Users\PREM KUMAR\Videos\phoenix\crates\phoenix-observability\src\otlp.rs
+// extracted from crates\phoenix-observability\src\otlp.rs
 // original inline module name: tests
 
     use super::*;
