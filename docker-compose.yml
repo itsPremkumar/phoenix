@@ -18,9 +18,9 @@ services:
     security_opt: [no-new-privileges:true]
     tmpfs:
       - /tmp:rw,nosuid,size=128m
-    logging:
+   logging:
       driver: json-file
-      options:
+      options:z
         max-size: "10m"
         max-file: "3"
     environment:
