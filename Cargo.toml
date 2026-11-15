@@ -331,6 +331,13 @@ opt-level = 0
 
 [profile.dev]
 opt-level = 0
-debug = 1
+debug = "line-tables-only"
 incremental = true
 codegen-units = 256
+split-debuginfo = "off"
+strip = "debuginfo"
+panic = "abort"
+
+[profile.dev.package."*"]
+debug = false
+opt-level = 1
