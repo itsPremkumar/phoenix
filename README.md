@@ -28,11 +28,11 @@ curl -fsSL https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.s
 
 Prerequisites: Rust (`cargo`), Node.js 24+, and `pnpm` (or `corepack`).
 
-**Windows (PowerShell):**
+**Windows (Command Prompt or PowerShell — no execution-policy prompt):**
 ```powershell
 git clone https://github.com/itsPremkumar/phoenix.git
 cd phoenix
-.\setup.ps1
+.\setup.cmd
 ```
 
 **macOS / Linux:**
