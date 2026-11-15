@@ -116,16 +116,41 @@ try {
         exit 0
     }
 
+    $exeDir = [System.IO.Path]::GetDirectoryName([System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName)
+    $localCandidates = @(
+        (Join-Path $exeDir 'setup.ps1'),
+        (Join-Path (Get-Location) 'setup.ps1'),
+        (Join-Path $env:USERPROFILE 'Videos\phoenix\setup.ps1'),
+        (Join-Path $env:USERPROFILE 'phoenix\setup.ps1'),
+        (Join-Path $env:USERPROFILE 'source\repos\phoenix\setup.ps1')
+    )
+    $localSetup = $localCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if ($localSetup) {
+        Set-Status 'Found local Phoenix repository — running setup...'
+        $form.Hide()
+        $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$localSetup`"" -PassThru -Wait
+        if ($proc.ExitCode -ne 0) {
+            throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and pnpm are installed."
+        }
+        $form.Close()
+        exit 0
+    }
+
     Set-Status 'No binary release yet — downloading source & running setup...'
     $srcZip = Join-Path $env:TEMP 'phoenix-main.zip'
     $srcRoot = Join-Path $env:LOCALAPPDATA 'phoenix\source'
     New-Item -ItemType Directory -Force -Path $srcRoot | Out-Null
-    Invoke-WebRequest -Uri "https://github.com/$repo/archive/refs/heads/main.zip" -OutFile $srcZip
+    try {
+        Invoke-WebRequest -Uri "https://github.com/$repo/archive/refs/heads/main.zip" -OutFile $srcZip
+    } catch {
+        throw "No published GitHub release or public main branch was found at https://github.com/$repo (404). Push main and tag a release on GitHub, or run setup.cmd inside your cloned phoenix folder."
+    }
     Expand-Archive -Path $srcZip -DestinationPath $srcRoot -Force
     Remove-Item $srcZip -Force -ErrorAction SilentlyContinue
     $extracted = Join-Path $srcRoot 'phoenix-main\setup.ps1'
     if (Test-Path $extracted) {
         Set-Status 'Running Phoenix setup (this may take a few minutes)...'
+        $form.Hide()
         $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File',"`"$extracted`"" -PassThru -Wait
         if ($proc.ExitCode -ne 0) {
             throw "Setup exited with code $($proc.ExitCode). Ensure Rust, Node.js, and pnpm are installed."
