@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# One-line binary installer for Phoenix on macOS and Linux.
+# Usage: curl -fsSL https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.sh | sh
+set -euo pipefail
+
+REPO="itsPremkumar/phoenix"
+INSTALL_DIR="${HOME}/.local/bin"
+CONFIG_DIR="${HOME}/.config/phoenix"
+
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH="$(uname -m)"
+
+case "${OS}-${ARCH}" in
+  linux-x86_64)   TARGET="x86_64-unknown-linux-gnu" ;;
+  darwin-arm64)   TARGET="aarch64-apple-darwin" ;;
+  darwin-x86_64)  TARGET="x86_64-apple-darwin" ;;
+  *)
+    echo "Unsupported platform: ${OS}-${ARCH}. Build from source using ./setup.sh" >&2
+    exit 1
+    ;;
+esac
+
+ASSET="phoenix-${TARGET}.tar.gz"
+mkdir -p "$INSTALL_DIR" "$CONFIG_DIR"
+
+echo "==> Fetching latest Phoenix release for ${TARGET}..."
+TAG="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)"
+if [ -z "$TAG" ]; then
+  echo "Could not determine latest release. Build from source with ./setup.sh" >&2
+  exit 1
+fi
+
+URL="https://github.com/${REPO}/releases/download/${TAG}/${ASSET}"
+TMP_TAR="$(mktemp)"
+curl -fsSL "$URL" -o "$TMP_TAR"
+tar -xzf "$TMP_TAR" -C "$INSTALL_DIR"
+rm -f "$TMP_TAR"
+chmod +x "${INSTALL_DIR}/phoenix" || true
+
+for pair in "phoenix.toml.example:phoenix.toml" "llm.example.yaml:llm.yaml" ".env.example:.env"; do
+  src="${pair%%:*}"
+  dst="${pair##*:}"
+  if [ ! -f "${CONFIG_DIR}/${dst}" ]; then
+    curl -fsSL "https://raw.githubusercontent.com/${REPO}/main/${src}" -o "${CONFIG_DIR}/${dst}"
+  fi
+done
+
+echo ""
+echo "Phoenix ${TAG} installed to ${INSTALL_DIR}/phoenix"
+echo "Ensure ${INSTALL_DIR} is in your PATH, then run:"
+echo "  phoenix onboard   # auto-detects Ollama or API keys"
+echo "  phoenix           # starts local UI at http://127.0.0.1:8181"

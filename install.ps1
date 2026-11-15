@@ -1,0 +1,45 @@
+#!/usr/bin/env pwsh
+<#
+.SYNOPSIS
+  One-line binary installer for Phoenix on Windows.
+.EXAMPLE
+  irm https://raw.githubusercontent.com/itsPremkumar/phoenix/main/install.ps1 | iex
+#>
+$ErrorActionPreference = 'Stop'
+
+$Repo = "itsPremkumar/phoenix"
+$InstallDir = Join-Path $env:LOCALAPPDATA "phoenix\bin"
+$ConfigDir = Join-Path $env:APPDATA "phoenix"
+$AssetName = "phoenix-x86_64-pc-windows-msvc.zip"
+
+Write-Host "==> Installing Phoenix for Windows..." -ForegroundColor Cyan
+New-Item -ItemType Directory -Force -Path $InstallDir, $ConfigDir | Out-Null
+
+$Release = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -Headers @{ "User-Agent" = "phoenix-installer" }
+$Asset = $Release.assets | Where-Object { $_.name -eq $AssetName } | Select-Object -First 1
+if (-not $Asset) {
+    throw "Release asset '$AssetName' not found in $($Release.tag_name). You can build from source with .\setup.ps1."
+}
+
+$TmpZip = Join-Path $env:TEMP $AssetName
+Invoke-WebRequest -Uri $Asset.browser_download_url -OutFile $TmpZip
+Expand-Archive -Path $TmpZip -DestinationPath $InstallDir -Force
+Remove-Item $TmpZip -Force
+
+$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if ($UserPath -notlike "*$InstallDir*") {
+    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$InstallDir", "User")
+    $env:Path = "$env:Path;$InstallDir"
+    Write-Host "Added $InstallDir to user PATH." -ForegroundColor Green
+}
+
+foreach ($f in @("phoenix.toml.example:phoenix.toml", "llm.example.yaml:llm.yaml", ".env.example:.env")) {
+    $parts = $f -split ":"
+    $target = Join-Path $ConfigDir $parts[1]
+    if (-not (Test-Path $target)) {
+        Invoke-WebRequest -Uri "https://raw.githubusercontent.com/$Repo/main/$($parts[0])" -OutFile $target
+    }
+}
+
+Write-Host "`nPhoenix $($Release.tag_name) installed to $InstallDir" -ForegroundColor Green
+Write-Host "Run 'phoenix onboard' to detect Ollama/API keys, then 'phoenix' to start on http://127.0.0.1:8181."
