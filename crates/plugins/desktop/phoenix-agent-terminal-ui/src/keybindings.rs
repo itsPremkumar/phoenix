@@ -229,11 +229,32 @@ fn to_keybindings_config(value: &serde_json::Value) -> Option<Vec<String>> {
     }
 }
 
-/// Read the raw config object at `path` (TS `loadRawConfig`): a missing
-/// file, malformed JSON, or a non-object document read as absent.
-fn load_raw_config(path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
-    let bytes = std::fs::read(path).ok()?;
-    let parsed: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+pub trait KeybindingsStore: Send + Sync {
+    fn load(&self) -> Option<String>;
+    fn save(&self, json: &str) -> Result<()>;
+}
+
+static KEYBINDINGS_STORE: std::sync::OnceLock<std::sync::Arc<dyn KeybindingsStore>> =
+    std::sync::OnceLock::new();
+static MEMORY_KEYBINDINGS: std::sync::OnceLock<std::sync::Mutex<Option<String>>> =
+    std::sync::OnceLock::new();
+
+pub fn set_keybindings_store(store: std::sync::Arc<dyn KeybindingsStore>) {
+    let _ = KEYBINDINGS_STORE.set(store);
+}
+
+fn memory_keybindings() -> &'static std::sync::Mutex<Option<String>> {
+    MEMORY_KEYBINDINGS.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Read the raw config object from the configured SurrealDB-backed store (or in-memory fallback).
+fn load_raw_config(_path: &Path) -> Option<serde_json::Map<String, serde_json::Value>> {
+    let raw = if let Some(store) = KEYBINDINGS_STORE.get() {
+        store.load()?
+    } else {
+        memory_keybindings().lock().ok()?.clone()?
+    };
+    let parsed: serde_json::Value = serde_json::from_str(&raw).ok()?;
     parsed.as_object().cloned()
 }
 
@@ -276,7 +297,11 @@ fn write_json_object(path: &Path, entries: &OrderedConfig) -> Result<()> {
         out.push('}');
         out.push('\n');
     }
-    std::fs::write(path, out)?;
+    if let Some(store) = KEYBINDINGS_STORE.get() {
+        store.save(&out)?;
+    } else if let Ok(mut guard) = memory_keybindings().lock() {
+        *guard = Some(out);
+    }
     Ok(())
 }
 

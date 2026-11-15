@@ -51,13 +51,50 @@ export function isSwarmModeShape(value: unknown): value is string {
   return typeof value === "string" && ALWAYS_VALID_MODES.has(value);
 }
 
+import { getServerPreference, saveServerPreference } from "./preferences";
+
+const SWARM_PREF_NS = "composer.swarm";
+let cachedSwarmRaw: string | null = null;
+let swarmHydrated = false;
+
+export async function hydrateSwarmPreference(): Promise<string | null> {
+  swarmHydrated = true;
+  const pref = await getServerPreference<SwarmModePreference>(SWARM_PREF_NS);
+  cachedSwarmRaw = pref && typeof pref === "object" ? JSON.stringify(pref) : null;
+  return cachedSwarmRaw;
+}
+
+const serverBackedSwarmStorage: StorageLike = {
+  getItem(key: string): string | null {
+    if (key !== SWARM_MODE_STORAGE_KEY) return null;
+    if (!swarmHydrated && typeof window !== "undefined") {
+      swarmHydrated = true;
+      void hydrateSwarmPreference();
+    }
+    return cachedSwarmRaw;
+  },
+  setItem(key: string, value: string): void {
+    if (key !== SWARM_MODE_STORAGE_KEY) return;
+    cachedSwarmRaw = value;
+    swarmHydrated = true;
+    try {
+      const parsed = JSON.parse(value) as Record<string, unknown>;
+      void saveServerPreference(SWARM_PREF_NS, parsed);
+    } catch {
+      /* ignore malformed JSON */
+    }
+  },
+  removeItem(key: string): void {
+    if (key !== SWARM_MODE_STORAGE_KEY) return;
+    cachedSwarmRaw = null;
+    swarmHydrated = true;
+    void saveServerPreference(SWARM_PREF_NS, { enabled: false, mode: "auto", concurrency: 4 });
+  },
+};
+
 export function defaultStorage(): StorageLike | null {
-  try {
-    if (typeof window === "undefined") return null;
-    return window.localStorage ?? null;
-  } catch {
-    return null;
-  }
+  if (typeof window === "undefined") return null;
+  return serverBackedSwarmStorage;
 }
 
 export function readStoredSwarmPreference(storage: StorageLike | null | undefined): SwarmModePreference | null {

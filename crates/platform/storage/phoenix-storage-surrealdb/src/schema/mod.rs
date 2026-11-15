@@ -4117,6 +4117,7 @@ pub fn all_statements() -> Vec<&'static str> {
     out.extend_from_slice(PROACTIVE_SCHEMA);
     out.extend_from_slice(crate::execution_schema::EXECUTION_SCHEMA);
     out.extend_from_slice(SURREALDB4_AGENTIC_SCHEMA);
+    out.extend_from_slice(UNIFICATION_SCHEMA);
     out
 }
 
@@ -4701,4 +4702,67 @@ const ARTIFACT_SCHEMA: &[&str] = &[r#"
     DEFINE FIELD IF NOT EXISTS at ON TABLE capability_doc_event TYPE datetime;
     DEFINE INDEX IF NOT EXISTS capability_doc_event_event ON TABLE capability_doc_event FIELDS event_id UNIQUE;
     DEFINE INDEX IF NOT EXISTS capability_doc_event_seq ON TABLE capability_doc_event FIELDS owner_id, collection, record_id, seq UNIQUE;
+"#];
+
+/// Unified SurrealDB 4.0 tables for skills, souls/personas, prompt history, and operator preferences.
+pub const UNIFICATION_SCHEMA: &[&str] = &[r#"
+    DEFINE TABLE IF NOT EXISTS skill_doc SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id       ON TABLE skill_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS slug           ON TABLE skill_doc TYPE string ASSERT string::len($value) > 0;
+    DEFINE FIELD IF NOT EXISTS name           ON TABLE skill_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS description    ON TABLE skill_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS body_md        ON TABLE skill_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS tier           ON TABLE skill_doc TYPE string ASSERT $value IN ['bundled', 'curated', 'custom', 'proposed'];
+    DEFINE FIELD IF NOT EXISTS active_version ON TABLE skill_doc TYPE int DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS source_hash    ON TABLE skill_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS embedding      ON TABLE skill_doc TYPE option<array<float>>;
+    DEFINE FIELD IF NOT EXISTS updated_at     ON TABLE skill_doc TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS skill_doc_unique_idx ON TABLE skill_doc FIELDS owner_id, slug UNIQUE;
+    DEFINE INDEX IF NOT EXISTS skill_doc_name_bm25  ON TABLE skill_doc FIELDS name FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS skill_doc_desc_bm25  ON TABLE skill_doc FIELDS description FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS skill_doc_body_bm25  ON TABLE skill_doc FIELDS body_md FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS skill_doc_vec_idx    ON TABLE skill_doc FIELDS embedding DISKANN DIMENSION 384 DIST COSINE TYPE F16;
+
+    DEFINE TABLE IF NOT EXISTS uses_skill TYPE RELATION IN phoenix_project|bot OUT skill_doc SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE uses_skill TYPE datetime DEFAULT time::now();
+
+    DEFINE TABLE IF NOT EXISTS soul_doc SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE soul_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS kind       ON TABLE soul_doc TYPE string ASSERT $value IN ['soul', 'user'];
+    DEFINE FIELD IF NOT EXISTS scope_id   ON TABLE soul_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS body_md    ON TABLE soul_doc TYPE string;
+    DEFINE FIELD IF NOT EXISTS version    ON TABLE soul_doc TYPE int DEFAULT 1;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE soul_doc TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS soul_doc_unique_idx ON TABLE soul_doc FIELDS owner_id, kind, scope_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS prompt_history SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE prompt_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS session_id ON TABLE prompt_history TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS text       ON TABLE prompt_history TYPE string;
+    DEFINE FIELD IF NOT EXISTS created_at ON TABLE prompt_history TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS prompt_history_bm25_idx ON TABLE prompt_history FIELDS text FULLTEXT ANALYZER phoenix_prose BM25;
+    DEFINE INDEX IF NOT EXISTS prompt_history_time_idx ON TABLE prompt_history FIELDS owner_id, created_at;
+
+    DEFINE TABLE IF NOT EXISTS operator_pref SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE operator_pref TYPE string;
+    DEFINE FIELD IF NOT EXISTS namespace  ON TABLE operator_pref TYPE string;
+    DEFINE FIELD IF NOT EXISTS payload    ON TABLE operator_pref TYPE object;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE operator_pref TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS operator_pref_unique_idx ON TABLE operator_pref FIELDS owner_id, namespace UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS read_cursor SCHEMAFULL PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE read_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS channel    ON TABLE read_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS scope_id   ON TABLE read_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS seen_at    ON TABLE read_cursor TYPE string;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE read_cursor TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS read_cursor_unique_idx ON TABLE read_cursor FIELDS owner_id, channel, scope_id UNIQUE;
+
+    DEFINE TABLE IF NOT EXISTS plugin_state SCHEMAFULL CHANGEFEED 30d PERMISSIONS NONE;
+    DEFINE FIELD IF NOT EXISTS owner_id   ON TABLE plugin_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS plugin_id  ON TABLE plugin_state TYPE string;
+    DEFINE FIELD IF NOT EXISTS enabled    ON TABLE plugin_state TYPE bool DEFAULT true;
+    DEFINE FIELD IF NOT EXISTS config_json ON TABLE plugin_state TYPE option<string>;
+    DEFINE FIELD IF NOT EXISTS updated_at ON TABLE plugin_state TYPE datetime DEFAULT time::now();
+    DEFINE INDEX IF NOT EXISTS plugin_state_unique_idx ON TABLE plugin_state FIELDS owner_id, plugin_id UNIQUE;
 "#];

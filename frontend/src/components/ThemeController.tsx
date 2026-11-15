@@ -1,28 +1,40 @@
 "use client";
 
 import { useEffect } from "react";
-import { applyThemeMode, isThemeMode, THEME_STORAGE_KEY } from "@/lib/theme";
+import { getServerPreference } from "@/lib/preferences";
+import { applyThemeMode, isThemeMode } from "@/lib/theme";
 
-/** Keeps light/dark/system preferences synchronized after the initial paint. */
+/** Keeps light/dark/system preferences synchronized with SurrealDB after initial paint. */
 export function ThemeController() {
   useEffect(() => {
     const media = window.matchMedia?.("(prefers-color-scheme: dark)");
-    const sync = () => {
-      let stored: string | null = null;
-      try {
-        stored = localStorage.getItem(THEME_STORAGE_KEY);
-      } catch {
-        // Storage can be unavailable in hardened/private browser contexts.
-      }
-      applyThemeMode(isThemeMode(stored) ? stored : "system");
+    let currentMode: string = "system";
+
+    const applyCurrent = () => {
+      applyThemeMode(isThemeMode(currentMode) ? currentMode : "system");
     };
 
-    sync();
-    window.addEventListener("storage", sync);
-    media?.addEventListener?.("change", sync);
+    const onThemeEvent = (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: string }>).detail;
+      if (detail?.mode && isThemeMode(detail.mode)) {
+        currentMode = detail.mode;
+      }
+      applyCurrent();
+    };
+
+    void getServerPreference<{ mode?: string }>("ui.theme").then((pref) => {
+      if (pref?.mode && isThemeMode(pref.mode)) {
+        currentMode = pref.mode;
+        applyCurrent();
+      }
+    });
+
+    applyCurrent();
+    window.addEventListener("phoenix:theme-changed", onThemeEvent);
+    media?.addEventListener?.("change", applyCurrent);
     return () => {
-      window.removeEventListener("storage", sync);
-      media?.removeEventListener?.("change", sync);
+      window.removeEventListener("phoenix:theme-changed", onThemeEvent);
+      media?.removeEventListener?.("change", applyCurrent);
     };
   }, []);
 

@@ -59,6 +59,7 @@ pub mod swarm_repository;
 pub(crate) mod task_dispatch;
 pub mod task_repository;
 pub mod tool_ledger;
+pub mod unification;
 pub mod usage_repository;
 pub mod war_room_repository;
 pub mod workflow_repository;

@@ -34,22 +34,48 @@ export type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 /** The mode used when nothing valid is stored. Matches the server's own posture. */
 export const DEFAULT_DELEGATION_MODE = "off";
 
+import { getServerPreference, saveServerPreference } from "./preferences";
+
+const DELEGATION_PREF_NS = "composer.delegation";
+let cachedDelegationMode: string | null = null;
+let delegationHydrated = false;
+
+export async function hydrateDelegationMode(): Promise<string | null> {
+  delegationHydrated = true;
+  const pref = await getServerPreference<{ mode?: string | null }>(DELEGATION_PREF_NS);
+  cachedDelegationMode = isDelegationModeShape(pref?.mode) ? pref.mode : null;
+  return cachedDelegationMode;
+}
+
+const serverBackedStorage: StorageLike = {
+  getItem(key: string): string | null {
+    if (key !== DELEGATION_MODE_STORAGE_KEY) return null;
+    if (!delegationHydrated && typeof window !== "undefined") {
+      delegationHydrated = true;
+      void hydrateDelegationMode();
+    }
+    return cachedDelegationMode;
+  },
+  setItem(key: string, value: string): void {
+    if (key !== DELEGATION_MODE_STORAGE_KEY) return;
+    cachedDelegationMode = value;
+    delegationHydrated = true;
+    void saveServerPreference(DELEGATION_PREF_NS, { mode: value });
+  },
+  removeItem(key: string): void {
+    if (key !== DELEGATION_MODE_STORAGE_KEY) return;
+    cachedDelegationMode = null;
+    delegationHydrated = true;
+    void saveServerPreference(DELEGATION_PREF_NS, { mode: null });
+  },
+};
+
 /**
- * The browser's `localStorage`, or `null` where there is none.
- *
- * Reads the global **inside the function** rather than at module scope: this
- * module is imported by a server-rendered tree, and touching `window` at import
- * time would throw before React ever renders. Returns `null` rather than a
- * throwaway object so callers get one code path for "no storage".
+ * SurrealDB-backed `StorageLike` adapter (no `localStorage`).
  */
 export function defaultStorage(): StorageLike | null {
-  try {
-    if (typeof window === "undefined") return null;
-    return window.localStorage ?? null;
-  } catch {
-    // Some browsers throw on the *access* to localStorage, not just its use.
-    return null;
-  }
+  if (typeof window === "undefined") return null;
+  return serverBackedStorage;
 }
 
 /**

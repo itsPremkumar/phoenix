@@ -51,27 +51,37 @@ export async function transcribeAudio(blob: Blob, filename = "dictation.webm"): 
 }
 
 // ---------------------------------------------------------------------------
-// Speaker autoplay preference (localStorage; consumed by autoplaySpeak for
-// replies created after page load — history is never replayed). Default OFF:
-// absent storage ⇔ disabled, so playback never fires without an explicit opt-in.
+// Speaker autoplay preference (SurrealDB-backed via /api/preferences/voice.autoplay;
+// consumed by autoplaySpeak for replies created after page load — history is never
+// replayed). Default OFF: absent preference ⇔ disabled.
 // ---------------------------------------------------------------------------
 
+import { getServerPreference, saveServerPreference } from "./preferences";
+
 export const AUTOPLAY_STORAGE_KEY = "alpha_voice_autoplay";
+const AUTOPLAY_PREF_NS = "voice.autoplay";
+let cachedAutoplayEnabled = false;
+let autoplayHydrated = false;
+
+export async function hydrateAutoplayEnabled(): Promise<boolean> {
+  autoplayHydrated = true;
+  const pref = await getServerPreference<{ enabled?: boolean }>(AUTOPLAY_PREF_NS);
+  cachedAutoplayEnabled = pref?.enabled === true;
+  return cachedAutoplayEnabled;
+}
 
 export function readAutoplayEnabled(): boolean {
-  try {
-    return typeof localStorage !== "undefined" && localStorage.getItem(AUTOPLAY_STORAGE_KEY) === "1";
-  } catch {
-    return false;
+  if (!autoplayHydrated && typeof window !== "undefined") {
+    autoplayHydrated = true;
+    void hydrateAutoplayEnabled();
   }
+  return cachedAutoplayEnabled;
 }
 
 export function writeAutoplayEnabled(enabled: boolean): void {
-  try {
-    if (typeof localStorage !== "undefined") localStorage.setItem(AUTOPLAY_STORAGE_KEY, enabled ? "1" : "0");
-  } catch {
-    // Storage unavailable (private mode) — the toggle simply won't persist.
-  }
+  cachedAutoplayEnabled = enabled;
+  autoplayHydrated = true;
+  void saveServerPreference(AUTOPLAY_PREF_NS, { enabled });
 }
 
 // ---------------------------------------------------------------------------

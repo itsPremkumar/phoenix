@@ -6,6 +6,7 @@ pub mod policy;
 pub mod self_status;
 pub mod sessions;
 pub mod threads;
+pub mod unification;
 pub mod usage;
 
 use crate::AppState;
@@ -15,6 +16,7 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .merge(auth::router())
         .merge(threads::router())
+        .merge(unification::router())
         .merge(sessions::router())
         .merge(policy::router())
         .merge(usage::router())

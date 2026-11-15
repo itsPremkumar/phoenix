@@ -88,220 +88,69 @@ fn history_filepath(config: &HistoryConfig) -> PathBuf {
     config.codex_home.join(HISTORY_FILENAME)
 }
 
-/// Append a `text` entry associated with `conversation_id` to the history file.
-///
-/// Uses advisory file locking (`File::try_lock`) with a retry loop to ensure
-/// concurrent writes from multiple TUI processes do not interleave. The lock
-/// acquisition and write are performed inside `spawn_blocking` so the caller's
-/// async runtime is not blocked.
-///
-/// The entry is silently skipped when `config.history.persistence` is
-/// [`HistoryPersistence::None`].
-///
-/// # Errors
-///
-/// Returns an I/O error if the history file cannot be opened/created, the
-/// system clock is before the Unix epoch, or the exclusive lock cannot be
-/// acquired after [`MAX_RETRIES`] attempts.
+/// Pluggable backend for prompt history (SurrealDB `prompt_history` in host runtimes).
+pub trait PromptHistoryBackend: Send + Sync {
+    fn append(&self, entry: &HistoryEntry) -> Result<()>;
+    fn metadata(&self) -> (u64, usize);
+    fn lookup(&self, log_id: u64, offset: usize) -> Option<HistoryEntry>;
+}
+
+static HISTORY_BACKEND: std::sync::OnceLock<std::sync::Arc<dyn PromptHistoryBackend>> =
+    std::sync::OnceLock::new();
+static MEMORY_HISTORY: std::sync::OnceLock<std::sync::RwLock<Vec<HistoryEntry>>> =
+    std::sync::OnceLock::new();
+
+pub fn set_prompt_history_backend(backend: std::sync::Arc<dyn PromptHistoryBackend>) {
+    let _ = HISTORY_BACKEND.set(backend);
+}
+
+fn memory_entries() -> &'static std::sync::RwLock<Vec<HistoryEntry>> {
+    MEMORY_HISTORY.get_or_init(|| std::sync::RwLock::new(Vec::new()))
+}
+
 pub async fn append_entry(
     text: &str,
     conversation_id: impl std::fmt::Display,
     config: &HistoryConfig,
 ) -> Result<()> {
     match config.persistence {
-        HistoryPersistence::SaveAll => {
-            // Save everything: proceed.
-        }
-        HistoryPersistence::None => {
-            // No history persistence requested.
-            return Ok(());
-        }
+        HistoryPersistence::SaveAll => {}
+        HistoryPersistence::None => return Ok(()),
     }
 
-    // TODO: check `text` for sensitive patterns
-
-    // Resolve `~/.phoenix/history.jsonl` and ensure the parent directory exists.
-    let path = history_filepath(config);
-    if let Some(parent) = path.parent() {
-        tokio::fs::create_dir_all(parent).await?;
-    }
-
-    // Compute timestamp (seconds since the Unix epoch).
     let ts = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|e| std::io::Error::other(format!("system clock before Unix epoch: {e}")))?
         .as_secs();
 
-    // Construct the JSON line first so we can write it in a single syscall.
     let entry = HistoryEntry {
         session_id: conversation_id.to_string(),
         ts,
         text: text.to_string(),
     };
-    let mut line = serde_json::to_string(&entry)
-        .map_err(|e| std::io::Error::other(format!("failed to serialise history entry: {e}")))?;
-    line.push('\n');
-
-    // Open the history file for read/write access (append-only on Unix).
-    let mut options = OpenOptions::new();
-    options.read(true).write(true).create(true);
-    #[cfg(unix)]
-    {
-        options.append(true);
-        options.mode(0o600);
+    if let Some(backend) = HISTORY_BACKEND.get() {
+        return backend.append(&entry);
     }
-
-    let mut history_file = options.open(&path)?;
-
-    // Ensure permissions.
-    ensure_owner_only_permissions(&history_file).await?;
-
-    let history_max_bytes = config.max_bytes;
-
-    // Perform a blocking write under an advisory write lock using std::fs.
-    tokio::task::spawn_blocking(move || -> Result<()> {
-        // Retry a few times to avoid indefinite blocking when contended.
-        for _ in 0..MAX_RETRIES {
-            match history_file.try_lock() {
-                Ok(()) => {
-                    // While holding the exclusive lock, write the full line.
-                    // We do not open the file with `append(true)` on Windows, so ensure the
-                    // cursor is positioned at the end before writing.
-                    history_file.seek(SeekFrom::End(0))?;
-                    history_file.write_all(line.as_bytes())?;
-                    history_file.flush()?;
-                    enforce_history_limit(&mut history_file, history_max_bytes)?;
-                    return Ok(());
-                }
-                Err(std::fs::TryLockError::WouldBlock) => {
-                    std::thread::sleep(RETRY_SLEEP);
-                }
-                Err(e) => return Err(e.into()),
-            }
-        }
-
-        Err(std::io::Error::new(
-            std::io::ErrorKind::WouldBlock,
-            "could not acquire exclusive lock on history file after multiple attempts",
-        ))
-    })
-    .await??;
-
+    if let Ok(mut guard) = memory_entries().write() {
+        guard.push(entry);
+    }
     Ok(())
 }
-
-/// Trim the history file to honor `max_bytes`, dropping the oldest lines while holding
-/// the write lock so the newest entry is always retained. When the file exceeds the
-/// hard cap, it rewrites the remaining tail to a soft cap to avoid trimming again
-/// immediately on the next write.
-fn enforce_history_limit(file: &mut File, max_bytes: Option<usize>) -> Result<()> {
-    let Some(max_bytes) = max_bytes else {
-        return Ok(());
-    };
-
-    if max_bytes == 0 {
-        return Ok(());
+/// Asynchronously fetch the history store's identifier and current entry count.
+pub async fn history_metadata(_config: &HistoryConfig) -> (u64, usize) {
+    if let Some(backend) = HISTORY_BACKEND.get() {
+        return backend.metadata();
     }
-
-    let max_bytes = match u64::try_from(max_bytes) {
-        Ok(value) => value,
-        Err(_) => return Ok(()),
-    };
-
-    let mut current_len = file.metadata()?.len();
-
-    if current_len <= max_bytes {
-        return Ok(());
-    }
-
-    let mut reader_file = file.try_clone()?;
-    reader_file.seek(SeekFrom::Start(0))?;
-
-    let mut buf_reader = BufReader::new(reader_file);
-    let mut line_lengths = Vec::new();
-    let mut line_buf = String::new();
-
-    loop {
-        line_buf.clear();
-
-        let bytes = buf_reader.read_line(&mut line_buf)?;
-
-        if bytes == 0 {
-            break;
-        }
-
-        line_lengths.push(bytes as u64);
-    }
-
-    if line_lengths.is_empty() {
-        return Ok(());
-    }
-
-    let last_index = line_lengths.len() - 1;
-    let trim_target = trim_target_bytes(max_bytes, line_lengths[last_index]);
-
-    let mut drop_bytes = 0u64;
-    let mut idx = 0usize;
-
-    while current_len > trim_target && idx < last_index {
-        current_len = current_len.saturating_sub(line_lengths[idx]);
-        drop_bytes += line_lengths[idx];
-        idx += 1;
-    }
-
-    if drop_bytes == 0 {
-        return Ok(());
-    }
-
-    let mut reader = buf_reader.into_inner();
-    reader.seek(SeekFrom::Start(drop_bytes))?;
-
-    let capacity = usize::try_from(current_len).unwrap_or(0);
-    let mut tail = Vec::with_capacity(capacity);
-
-    reader.read_to_end(&mut tail)?;
-
-    file.set_len(0)?;
-    file.seek(SeekFrom::Start(0))?;
-    file.write_all(&tail)?;
-    file.flush()?;
-
-    Ok(())
+    let count = memory_entries().read().map(|g| g.len()).unwrap_or(0);
+    (1, count)
 }
 
-fn trim_target_bytes(max_bytes: u64, newest_entry_len: u64) -> u64 {
-    let soft_cap_bytes = ((max_bytes as f64) * HISTORY_SOFT_CAP_RATIO)
-        .floor()
-        .clamp(1.0, max_bytes as f64) as u64;
-
-    soft_cap_bytes.max(newest_entry_len)
-}
-
-/// Asynchronously fetch the history file's *identifier* and current entry count.
-///
-/// The identifier is the file's inode on Unix or creation time on Windows.
-/// The entry count is derived by counting newline bytes in the file. Returns
-/// `(0, 0)` when the file does not exist or its metadata cannot be read. If
-/// metadata succeeds but the file cannot be opened or scanned, returns
-/// `(log_id, 0)` so callers can still detect that a history file exists.
-pub async fn history_metadata(config: &HistoryConfig) -> (u64, usize) {
-    let path = history_filepath(config);
-    history_metadata_for_file(&path).await
-}
-
-/// Look up a single history entry by file identity and zero-based offset.
-///
-/// Returns `Some(entry)` when the current history file's identifier (inode on
-/// Unix, creation time on Windows) matches `log_id` **and** a valid JSON
-/// record exists at `offset`. Returns `None` on any mismatch, I/O error, or
-/// parse failure, all of which are logged at `warn` level.
-///
-/// This function is synchronous because it acquires a shared advisory file lock
-/// via `File::try_lock_shared`. Callers on an async runtime should wrap it in
-/// `spawn_blocking`.
-pub fn lookup(log_id: u64, offset: usize, config: &HistoryConfig) -> Option<HistoryEntry> {
-    let path = history_filepath(config);
-    lookup_history_entry(&path, log_id, offset)
+/// Look up a single history entry by store identity and zero-based offset.
+pub fn lookup(log_id: u64, offset: usize, _config: &HistoryConfig) -> Option<HistoryEntry> {
+    if let Some(backend) = HISTORY_BACKEND.get() {
+        return backend.lookup(log_id, offset);
+    }
+    memory_entries().read().ok()?.get(offset).cloned()
 }
 
 /// On Unix systems, ensure the file permissions are `0o600` (rw-------). If the

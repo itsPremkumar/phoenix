@@ -419,11 +419,10 @@ test("a model switch re-resolves the effort instead of carrying a dead rung acro
 
 test("a stored effort is only restored when the serving model declares that rung", () => {
   assert.match(chatView, /reconcileEffortForModel\(savedEffort, target\)/);
-  // A rung that no longer applies must be cleared, not left in storage to be
-  // re-read on every load.
+  // A rung that no longer applies must be cleared in SurrealDB preferences.
   assert.match(
     chatView,
-    /localStorage\.removeItem\("alpha_reasoning_effort"\)/,
+    /reasoning_effort:\s*null/,
   );
 });
 

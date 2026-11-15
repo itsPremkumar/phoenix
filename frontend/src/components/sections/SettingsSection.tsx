@@ -38,7 +38,9 @@ import {
 } from "@/lib/api";
 import { fetchOpsStatus, fetchOpsVersion, fetchFeatures, FeatureFlags, fetchEvolutionIdentity, EvolutionIdentity } from "@/lib/workspace";
 import { probeAll, Probe } from "@/lib/system";
-import { applyThemeMode, isThemeMode, THEME_STORAGE_KEY } from "@/lib/theme";
+import { applyThemeMode, isThemeMode } from "@/lib/theme";
+import { getServerPreference, saveServerPreference } from "@/lib/preferences";
+import { clearLocalStore } from "@/lib/history-store";
 import { FALLBACK_LABELS, modelEffortLadder } from "@/lib/reasoning-effort";
 import { ModelCapabilityBadges } from "@/components/ModelCapabilityBadges";
 import { ContextWindowsPanel } from "@/components/sections/ContextWindowsPanel";
@@ -230,27 +232,20 @@ export function SettingsSection({
     window.setTimeout(() => setNotice(null), 4000);
   };
 
-  // Load preferences from localStorage - theme resolves exactly the way
-  // ThemeController does (stored value, else "system"), so the checked card
-  // always matches what is actually applied to the document.
+  // Load preferences from SurrealDB (`/api/preferences/*`).
   useEffect(() => {
-    try {
-      const storedTheme = localStorage.getItem(THEME_STORAGE_KEY);
+    void Promise.all([
+      getServerPreference<{ mode?: string }>("ui.theme"),
+      getServerPreference<{ density?: string }>("ui.density"),
+      getServerPreference<{ selected_model?: string | null }>("composer.model"),
+    ]).then(([themePref, densityPref, modelPref]) => {
+      const storedTheme = themePref?.mode;
       setThemeMode(isThemeMode(storedTheme) ? storedTheme : "system");
-      const savedDensity = localStorage.getItem("alpha_density") === "compact";
-      const savedModel = localStorage.getItem("alpha_selected_model");
-      setCompactDensity(savedDensity);
-      // The suggestions flag is no longer read from here: the Gateway owns it.
-      // A stale `alpha_suggestions_auto` from an older build is cleared rather
-      // than left to be re-read, so it cannot be mistaken for a live setting.
-      localStorage.removeItem("alpha_suggestions_auto");
-      if (savedModel) {
-        setSelectedModel(savedModel);
+      setCompactDensity(densityPref?.density === "compact");
+      if (modelPref?.selected_model) {
+        setSelectedModel(modelPref.selected_model);
       }
-    } catch {
-      /* storage unavailable - ThemeController still applies "system" */
-      setThemeMode("system");
-    }
+    });
   }, []);
 
   // Ask the Gateway for the real follow-up-suggestions setting. A failure
@@ -272,25 +267,17 @@ export function SettingsSection({
   const handleThemeChange = (mode: string) => {
     const nextMode = isThemeMode(mode) ? mode : "system";
     setThemeMode(nextMode);
-    try {
-      localStorage.setItem(THEME_STORAGE_KEY, nextMode);
-    } catch {
-      /* ignore */
+    void saveServerPreference("ui.theme", { mode: nextMode });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("phoenix:theme-changed", { detail: { mode: nextMode } }));
     }
-    // Single source of truth: the shared resolver handles system-preference
-    // resolution, the classList toggle AND colorScheme - the old hand-rolled
-    // toggle skipped both, fighting the theme system's default.
     applyThemeMode(nextMode);
     flash(`Theme switched to ${nextMode === "system" ? "System (match OS)" : `${nextMode} mode`}.`);
   };
 
   const handleDensityChange = (compact: boolean) => {
     setCompactDensity(compact);
-    try {
-      localStorage.setItem("alpha_density", compact ? "compact" : "normal");
-    } catch {
-      /* ignore */
-    }
+    void saveServerPreference("ui.density", { density: compact ? "compact" : "normal" });
     flash(`Interface density set to ${compact ? "Compact" : "Comfortable"}.`);
   };
 
@@ -822,9 +809,7 @@ export function SettingsSection({
                                   type="button"
                                   onClick={() => {
                                     setSelectedModel(dm.id);
-                                    try {
-                                      localStorage.setItem("alpha_selected_model", dm.id);
-                                    } catch {}
+                                    void saveServerPreference("composer.model", { selected_model: dm.id });
                                     if (onModelChange) onModelChange(dm.id);
                                     flash(`Switched active model to ${dm.name}`);
                                   }}
@@ -1055,9 +1040,7 @@ export function SettingsSection({
                     const targetId = customModelId.trim();
                     flash(`✅ Added custom model ${targetId}!`);
                     setSelectedModel(targetId);
-                    try {
-                      localStorage.setItem("alpha_selected_model", targetId);
-                    } catch {}
+                    void saveServerPreference("composer.model", { selected_model: targetId });
                     if (onModelChange) onModelChange(targetId);
                     setCustomModelId("");
                     setCustomDisplayName("");
@@ -1183,9 +1166,7 @@ export function SettingsSection({
                         ariaLabel={`Select model ${m.name}`}
                         onSelect={() => {
                           setSelectedModel(m.id);
-                          try {
-                            localStorage.setItem("alpha_selected_model", m.id);
-                          } catch {}
+                          void saveServerPreference("composer.model", { selected_model: m.id });
                           if (onModelChange) onModelChange(m.id);
                           flash(`Switched primary model to ${m.name}`);
                         }}
@@ -1484,12 +1465,9 @@ export function SettingsSection({
               <Btn
                 variant="ghost"
                 onClick={() => {
-                  try {
-                    localStorage.removeItem("alpha_history");
-                    flash("Cleared local temporary thread cache.");
-                  } catch (e) {
-                    flash("Unable to clear local cache.");
-                  }
+                  void clearLocalStore()
+                    .then(() => flash("Cleared local temporary thread cache."))
+                    .catch(() => flash("Unable to clear local cache."));
                 }}
               >
                 Clear Local Session Cache

@@ -30,6 +30,7 @@ import { TranscriptSearch } from "@/components/TranscriptSearch";
 import { WorkspaceSheet } from "@/components/WorkspaceSheet";
 import { findTranscriptMatches, toSearchable } from "@/lib/transcript-search";
 import { DEFAULT_DELEGATION_MODE } from "@/lib/delegation-preference";
+import { getServerPreference, saveServerPreference } from "@/lib/preferences";
 import { readStoredSwarmPreference } from "@/lib/swarm-preference";
 import { buildSwarmSendRequest, SWARM_RUN_ASYNC_BODY } from "@/lib/swarm-send";
 import { exportTranscript, exportFilename } from "@/lib/transcript-export";
@@ -1627,26 +1628,27 @@ export default function ChatView({
         setEffortLadder(effortCatalog.reasoningEffortLevels);
       if (Object.keys(effortCatalog.reasoningEffortLabels).length > 0)
         setEffortLabels(effortCatalog.reasoningEffortLabels);
-      let savedModel: string | null = null;
-      try {
-        savedModel = localStorage.getItem("alpha_selected_model");
-      } catch {}
+      const composerPrefs = await getServerPreference<{
+        selected_model?: string | null;
+        reasoning_effort?: string | null;
+      }>("composer.model");
+      const savedModel = composerPrefs?.selected_model ?? null;
       const initialModel = initialSelectedModel(savedModel, mList);
       setSelectedModel(initialModel);
       // A stored effort is only restored when the model that will serve it
-      // actually declares that rung. Restoring it blindly would show a level in
-      // the picker that the factory clamps server-side, which is exactly the
-      // mismatch this control must not have.
+      // actually declares that rung.
       let initialEffort: EffortChoice = DEFAULT_EFFORT;
-      try {
-        const savedEffort = localStorage.getItem("alpha_reasoning_effort");
-        if (savedEffort) {
-          const target = mList.find((m) => m.id === initialModel) ?? null;
-          initialEffort = reconcileEffortForModel(savedEffort, target);
-          if (initialEffort === DEFAULT_EFFORT)
-            localStorage.removeItem("alpha_reasoning_effort");
+      const savedEffort = composerPrefs?.reasoning_effort ?? null;
+      if (savedEffort) {
+        const target = mList.find((m) => m.id === initialModel) ?? null;
+        initialEffort = reconcileEffortForModel(savedEffort, target);
+        if (initialEffort === DEFAULT_EFFORT) {
+          void saveServerPreference("composer.model", {
+            selected_model: initialModel,
+            reasoning_effort: null,
+          });
         }
-      } catch {}
+      }
       setReasoningEffort(initialEffort);
       setActiveThreadId(
         (prev) => runGenerationRef.current === selectionGeneration
@@ -4141,9 +4143,10 @@ export default function ChatView({
                       }
                       return next;
                     });
-                    try {
-                      localStorage.setItem("alpha_selected_model", m);
-                    } catch {}
+                    void saveServerPreference("composer.model", {
+                      selected_model: m,
+                      reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
+                    });
                   }}
                   onModelsUpdated={async () => {
                     const mList = await fetchAvailableModels();
@@ -4794,27 +4797,18 @@ export default function ChatView({
                             }
                             return m;
                           });
-                          // Persist so the choice survives a reload. The Settings path
-                          // already wrote this key, but a composer-only switch used to
-                          // be session-scoped and silently reverted on the next load.
-                          try {
-                            localStorage.setItem("alpha_selected_model", m);
-                          } catch {
-                            /* a full or blocked store must not fail the selection */
-                          }
+                          void saveServerPreference("composer.model", {
+                            selected_model: m,
+                            reasoning_effort: reasoningEffort === DEFAULT_EFFORT ? null : reasoningEffort,
+                          });
                         }}
                         effort={reasoningEffort}
                         onEffortChange={(next) => {
                           setReasoningEffort(next);
-                          try {
-                            if (next === DEFAULT_EFFORT)
-                              localStorage.removeItem("alpha_reasoning_effort");
-                            else
-                              localStorage.setItem(
-                                "alpha_reasoning_effort",
-                                next,
-                              );
-                          } catch {}
+                          void saveServerPreference("composer.model", {
+                            selected_model: selectedModel,
+                            reasoning_effort: next === DEFAULT_EFFORT ? null : next,
+                          });
                         }}
                         effortLadder={effortLadder}
                         effortLabels={effortLabels}

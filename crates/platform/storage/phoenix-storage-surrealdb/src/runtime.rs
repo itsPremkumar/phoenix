@@ -112,6 +112,8 @@ pub struct SurrealRepositories {
     pub goal_contracts: Arc<dyn GoalContractRepository>,
     /// Owner-bound tool invocation ledger.
     pub tool_ledger: Arc<dyn ToolLedgerRepository>,
+    /// Unified SurrealDB 4.0 repository for skills, souls, prompt history, preferences, and cursors.
+    pub unification: Arc<crate::SurrealUnificationRepository>,
     /// Owner-bound approval persistence.
     pub approvals: Arc<dyn ApprovalRepository>,
     /// Cursor-addressable audit event reads from the same engine.
@@ -245,6 +247,7 @@ impl SurrealRepositories {
             swarms: self.swarms.clone(),
             tasks: self.tasks.clone(),
             tool_ledger: self.tool_ledger.clone(),
+            unification: self.unification.clone(),
             usage: self.usage.clone(),
             war_rooms: self.war_rooms.clone(),
             workflows: self.workflows.clone(),
@@ -446,6 +449,7 @@ impl SurrealRepositories {
                 engine.clone(),
                 owner_id.clone(),
             )),
+            unification: Arc::new(crate::SurrealUnificationRepository::new(engine.clone())),
         }
     }
 
@@ -622,6 +626,7 @@ impl SurrealRepositories {
                 self.engine.clone(),
                 owner_id.clone(),
             )),
+            unification: self.unification.clone(),
             mcp_tasks: Arc::new(SurrealMcpTaskRepository::new(
                 self.engine.clone(),
                 owner_id.clone(),

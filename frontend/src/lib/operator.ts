@@ -128,31 +128,45 @@ export function landingGreeting(identity: OperatorIdentity, returning: boolean):
   return "Welcome to Phoenix!";
 }
 
-/** Read the configured name. Returns `null` when absent or unreadable. */
-export function readOperatorName(): string | null {
-  try {
-    if (typeof window === "undefined") return null;
-    return normalizeOperatorName(window.localStorage.getItem(NAME_STORAGE_KEY));
-  } catch {
-    // A blocked or full localStorage is a real state, not a licence to invent
-    // a name. The UI degrades to the anonymous identity.
-    return null;
+import { getServerPreference, saveServerPreference } from "./preferences";
+
+const OPERATOR_PREF_NS = "operator.identity";
+let cachedOperatorName: string | null = null;
+let operatorHydrated = false;
+
+/** Hydrate the operator name from SurrealDB (`/api/preferences/operator.identity`). */
+export async function hydrateOperatorName(): Promise<string | null> {
+  operatorHydrated = true;
+  const pref = await getServerPreference<{ name?: string | null }>(OPERATOR_PREF_NS);
+  const next = normalizeOperatorName(pref?.name ?? null);
+  if (next !== cachedOperatorName) {
+    cachedOperatorName = next;
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
+    }
   }
+  return cachedOperatorName;
 }
 
-/** Persist (or clear, with `null`) the operator's own name. */
-export function writeOperatorName(name: string | null): boolean {
-  try {
-    if (typeof window === "undefined") return false;
-    const normalized = normalizeOperatorName(name);
-    if (normalized === null) window.localStorage.removeItem(NAME_STORAGE_KEY);
-    else window.localStorage.setItem(NAME_STORAGE_KEY, normalized);
-    // Tell this tab too, not just the others.
-    window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
-    return true;
-  } catch {
-    return false;
+/** Read the configured name from the SurrealDB-backed in-memory cache. */
+export function readOperatorName(): string | null {
+  if (!operatorHydrated && typeof window !== "undefined") {
+    operatorHydrated = true;
+    void hydrateOperatorName();
   }
+  return cachedOperatorName;
+}
+
+/** Persist (or clear, with `null`) the operator's own name to SurrealDB. */
+export function writeOperatorName(name: string | null): boolean {
+  const normalized = normalizeOperatorName(name);
+  cachedOperatorName = normalized;
+  operatorHydrated = true;
+  void saveServerPreference(OPERATOR_PREF_NS, { name: normalized });
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(OPERATOR_NAME_CHANGED_EVENT));
+  }
+  return true;
 }
 
 /** Read the full identity from storage. Safe to call during render. */

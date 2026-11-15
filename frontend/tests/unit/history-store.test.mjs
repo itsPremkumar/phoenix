@@ -4,14 +4,10 @@ import test from "node:test";
 
 const read = (path) => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("local history uses durable IndexedDB without application-level truncation caps", () => {
+test("session history store has no application-level truncation caps and no legacy IndexedDB/localStorage", () => {
   const source = read("../../src/lib/history-store.ts");
-  assert.match(source, /indexedDB\.open/);
-  assert.match(source, /alpha-chat-history/);
-  assert.match(source, /LEGACY_KEY = "alpha\.chatstore\.v1"/);
-  assert.match(source, /migrateLegacyStore/);
-  assert.match(source, /legacy_migration/);
-  assert.match(source, /prevent.*overwrite|prevents a repeated overwrite/i);
+  assert.doesNotMatch(source, /indexedDB\.open/);
+  assert.doesNotMatch(source, /localStorage/);
   assert.doesNotMatch(source, /MAX_THREADS|MAX_MSGS_PER_THREAD|MAX_CONTENT_CHARS/);
   assert.doesNotMatch(source, /\.slice\(-MAX_/);
   assert.match(source, /if \(typeof message\.content === "string"\) content = message\.content/);

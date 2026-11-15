@@ -289,29 +289,7 @@ test("Vite document metadata escapes markup and replaces rather than duplicates 
   assert.throws(() => documentBranding('<body></body>', branding), /title and head/);
 });
 
-test("chat history storage key, content and export identity work properly", async (t) => {
-  const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
-  const storage = new Map();
-  Object.defineProperty(globalThis, "localStorage", {
-    configurable: true,
-    value: {
-      getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
-      removeItem: (key) => storage.delete(key),
-    },
-  });
-  const windowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "window");
-  Object.defineProperty(globalThis, "window", {
-    configurable: true,
-    value: { indexedDB: createFakeIndexedDB() },
-  });
-  t.after(() => {
-    if (localStorageDescriptor) Object.defineProperty(globalThis, "localStorage", localStorageDescriptor);
-    else delete globalThis.localStorage;
-    if (windowDescriptor) Object.defineProperty(globalThis, "window", windowDescriptor);
-    else delete globalThis.window;
-  });
-
+test("chat history storage key, content and export identity work properly", async () => {
   const fixture = {
     app: "alpha-chat-history",
     version: 1,
@@ -319,16 +297,6 @@ test("chat history storage key, content and export identity work properly", asyn
     messages: { "alpha-thread": [{ id: "alpha-message", role: "assistant", content: "Alpha saved message" }] },
     meta: { "alpha-thread": { botName: "lead_agent", goal: null } },
   };
-  storage.set("alpha.chatstore.v1", JSON.stringify(fixture));
-
-  // The first open imports the legacy localStorage archive into IndexedDB and
-  // then consumes the legacy key, leaving the durable migration marker behind.
-  const migrated = await history.loadStore();
-  assert.deepEqual(migrated.threads, fixture.threads);
-  assert.deepEqual(migrated.messages, fixture.messages);
-  assert.deepEqual(migrated.meta, fixture.meta);
-  assert.equal(storage.get("alpha.chat-history.migrated.v1"), "alpha-chat-history");
-  assert.deepEqual([...storage.keys()], ["alpha.chat-history.migrated.v1"]);
 
   await history.clearLocalStore();
   assert.deepEqual((await history.loadStore()).threads, []);
@@ -345,11 +313,6 @@ test("chat history storage key, content and export identity work properly", asyn
   assert.deepEqual([importedThread], fixture.threads);
   assert.deepEqual(exported.messages, fixture.messages);
   assert.deepEqual(exported.meta, fixture.meta);
-  assert.deepEqual(
-    [...storage.keys()],
-    ["alpha.chat-history.migrated.v1"],
-    "an import never resurrects the legacy localStorage key",
-  );
   assert.deepEqual(await history.importStoreJson(JSON.stringify(exported)), { threads: 0, messages: 0 });
 });
 

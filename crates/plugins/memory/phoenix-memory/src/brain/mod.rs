@@ -737,14 +737,20 @@ pub fn templates() -> Vec<(&'static str, &'static str, &'static str)> {
         .collect()
 }
 
-/// Seed the brain directory with the default templates.
-///
-/// Seeding never overwrites: a file the operator has edited is left exactly as it is. The
-/// report says which files were created and which were preserved.
+/// Returns `true` when a brain file belongs in SurrealDB (`soul_doc`) rather than on disk.
+pub fn is_surreal_soul_file(name: &str) -> bool {
+    name.eq_ignore_ascii_case("SOUL.md") || name.eq_ignore_ascii_case("USER.md")
+}
+
+/// Seed the brain directory with the default disk templates (`AGENTS.md`, etc.).
+/// `SOUL.md` and `USER.md` are owned by SurrealDB (`soul_doc`) via [`seed_souls_to_surreal`].
 pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
     let mut report = SeedReport::default();
     std::fs::create_dir_all(root)?;
     for template in TEMPLATES {
+        if is_surreal_soul_file(template.name) {
+            continue;
+        }
         let path = root.join(template.name);
         if path.exists() {
             report.preserved.push(template.name.to_string());
@@ -759,6 +765,64 @@ pub fn seed_templates(root: &Path) -> Result<SeedReport, BrainError> {
         report.created.push(template.name.to_string());
     }
     Ok(report)
+}
+
+/// Seed default `SOUL.md` and `USER.md` documents into SurrealDB (`soul_doc` table)
+/// without overwriting any existing operator-edited rows.
+pub async fn seed_souls_to_surreal(
+    repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
+    owner_id: &str,
+) -> Result<SeedReport, BrainError> {
+    let mut report = SeedReport::default();
+    for template in TEMPLATES {
+        if !is_surreal_soul_file(template.name) {
+            continue;
+        }
+        let (kind, scope_id) = if template.name.eq_ignore_ascii_case("SOUL.md") {
+            ("agent", "default")
+        } else {
+            ("user", "default")
+        };
+        if repo
+            .get_soul_doc(owner_id, kind, scope_id)
+            .await
+            .map_err(|e| BrainError::InvalidName(e.to_string()))?
+            .is_some()
+        {
+            report.preserved.push(template.name.to_string());
+            continue;
+        }
+        let content = format!(
+            "> **Owns:** {}\n\n{}",
+            template.owns,
+            template.body.trim_start_matches('\n')
+        );
+        repo.upsert_soul_doc(owner_id, kind, scope_id, &content)
+            .await
+            .map_err(|e| BrainError::InvalidName(e.to_string()))?;
+        report.created.push(template.name.to_string());
+    }
+    Ok(report)
+}
+
+/// Load a soul document (`SOUL.md` or `USER.md`) from SurrealDB (`soul_doc`).
+pub async fn load_soul_from_surreal(
+    repo: &phoenix_storage_surrealdb::SurrealUnificationRepository,
+    owner_id: &str,
+    name: &str,
+) -> Result<Option<String>, BrainError> {
+    let (kind, scope_id) = if name.eq_ignore_ascii_case("SOUL.md") {
+        ("agent", "default")
+    } else if name.eq_ignore_ascii_case("USER.md") {
+        ("user", "default")
+    } else {
+        return Ok(None);
+    };
+    let doc = repo
+        .get_soul_doc(owner_id, kind, scope_id)
+        .await
+        .map_err(|e| BrainError::InvalidName(e.to_string()))?;
+    Ok(doc.map(|d| d.body_md))
 }
 
 /// The SHA-256 of a brain file's contents, used to detect an out-of-date edit.
@@ -914,19 +978,23 @@ mod tests {
     #[test]
     fn seeding_creates_the_templates_and_never_overwrites_an_edited_file() {
         let root = temp_root();
-        fs::write(root.join("SOUL.md"), "MY OWN SOUL\n").unwrap();
+        fs::write(root.join("AGENTS.md"), "MY OWN AGENTS\n").unwrap();
 
         let first = seed_templates(&root).expect("seeded");
-        assert!(first.created.contains(&"AGENTS.md".to_string()));
-        assert!(first.preserved.contains(&"SOUL.md".to_string()));
+        assert!(first.preserved.contains(&"AGENTS.md".to_string()));
+        assert!(!root.join("SOUL.md").exists());
+        assert!(!root.join("USER.md").exists());
         assert_eq!(
-            fs::read_to_string(root.join("SOUL.md")).unwrap(),
-            "MY OWN SOUL\n"
+            fs::read_to_string(root.join("AGENTS.md")).unwrap(),
+            "MY OWN AGENTS\n"
         );
 
         let second = seed_templates(&root).expect("seeded again");
         assert!(second.created.is_empty());
-        assert_eq!(second.preserved.len(), TEMPLATES.len());
+        assert_eq!(
+            second.preserved.len(),
+            TEMPLATES.iter().filter(|t| !is_surreal_soul_file(t.name)).count()
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

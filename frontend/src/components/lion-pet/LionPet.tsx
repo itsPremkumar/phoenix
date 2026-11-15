@@ -117,13 +117,27 @@ function desktopBridge(): DesktopBridge | null {
   return candidate || null;
 }
 
+import { saveServerPreference } from "@/lib/preferences";
+
+const lionPetMemory = new Map<string, string>();
+const lionPetStorageAdapter = {
+  get length() { return lionPetMemory.size; },
+  clear() { lionPetMemory.clear(); },
+  key(index: number) { return Array.from(lionPetMemory.keys())[index] ?? null; },
+  getItem(key: string) { return lionPetMemory.get(key) ?? null; },
+  setItem(key: string, value: string) {
+    lionPetMemory.set(key, value);
+    void saveServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory));
+  },
+  removeItem(key: string) {
+    lionPetMemory.delete(key);
+    void saveServerPreference("ui.lionpet", Object.fromEntries(lionPetMemory));
+  },
+} satisfies Storage;
+
 function browserStorage(): Storage | null {
   if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage;
-  } catch {
-    return null;
-  }
+  return lionPetStorageAdapter;
 }
 
 function stateLabel(state: LionPetState): string {

@@ -623,21 +623,30 @@ export async function previewRoomRules(name: string): Promise<{ rules: RulePrevi
   };
 }
 
-/* ---------------- Read tracking (local; backend marks read on fetch) ---------------- */
+/* ---------------- Read tracking (SurrealDB read_cursor via /api/cursors/comm) ---------------- */
 
-const SEEN_KEY = "alpha.msgseen.v1";
+import { listReadCursors, saveReadCursor } from "./preferences";
 
-function loadSeen(): Record<string, string> {
-  try {
-    return JSON.parse(localStorage.getItem(SEEN_KEY) || "{}") as Record<string, string>;
-  } catch {
-    return {};
+const seenCache: Record<string, string> = {};
+let seenHydrated = false;
+
+export async function hydrateSeenCursors(): Promise<void> {
+  seenHydrated = true;
+  const cursors = await listReadCursors("comm");
+  for (const c of cursors) {
+    if (c.scope_id && c.seen_at) {
+      seenCache[c.scope_id] = c.seen_at;
+    }
   }
 }
 
 export function unreadCount(convId: string, messages?: ChatMsg[] | null): number {
+  if (!seenHydrated && typeof window !== "undefined") {
+    seenHydrated = true;
+    void hydrateSeenCursors();
+  }
   if (!messages || !Array.isArray(messages) || messages.length === 0) return 0;
-  const seen = loadSeen()[convId];
+  const seen = seenCache[convId];
   if (!seen) return Math.min(messages.length, 99);
   const idx = messages.findIndex((m) => m.id === seen);
   return idx < 0 ? 0 : messages.length - idx - 1;
@@ -645,13 +654,10 @@ export function unreadCount(convId: string, messages?: ChatMsg[] | null): number
 
 export function markSeen(convId: string, messages?: ChatMsg[] | null): void {
   if (!messages || !Array.isArray(messages) || messages.length === 0) return;
-  try {
-    const seen = loadSeen();
-    seen[convId] = messages[messages.length - 1].id;
-    localStorage.setItem(SEEN_KEY, JSON.stringify(seen));
-  } catch {
-    /* ignore */
-  }
+  const lastId = messages[messages.length - 1].id;
+  seenCache[convId] = lastId;
+  seenHydrated = true;
+  void saveReadCursor("comm", convId, lastId);
 }
 
 /* ---------------- Message kinds (structured A2A layer) ---------------- */

@@ -265,9 +265,11 @@ async fn update_skill(
     Json(json!({"name": skill_name, "updated": true})).into_response()
 }
 
-async fn reload(State(state): State<AppState>) -> Response {
+async fn reload(State(state): State<AppState>, principal: crate::Principal) -> Response {
     let discovered = discover(&state);
     let mut registered = 0usize;
+    let owner = principal.id.to_string();
+    let unification = &state.store.repositories().unification;
     for skill in &discovered {
         if state
             .skills()
@@ -277,6 +279,17 @@ async fn reload(State(state): State<AppState>) -> Response {
         {
             registered += 1;
         }
+        let _ = unification
+            .upsert_skill_doc(
+                &owner,
+                &skill.name,
+                &skill.name,
+                &skill.description,
+                &skill.body,
+                "observed",
+                None,
+            )
+            .await;
     }
     Json(json!({"discovered": discovered.len(), "registered": registered})).into_response()
 }
@@ -373,7 +386,11 @@ async fn skill_graph(State(state): State<AppState>) -> Response {
     .into_response()
 }
 
-async fn install_skill(State(state): State<AppState>, Json(body): Json<InstallSkill>) -> Response {
+async fn install_skill(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Json(body): Json<InstallSkill>,
+) -> Response {
     let name = body.name.trim();
     if name.is_empty() {
         return api_error(StatusCode::BAD_REQUEST, "the skill name must not be empty");
@@ -407,6 +424,20 @@ async fn install_skill(State(state): State<AppState>, Json(body): Json<InstallSk
     let _ = state
         .skills()
         .set_skill_tier(name, SkillTier::Candidate, Some("installed"))
+        .await;
+    let _ = state
+        .store
+        .repositories()
+        .unification
+        .upsert_skill_doc(
+            &principal.id.to_string(),
+            name,
+            name,
+            body.description.as_deref().unwrap_or(""),
+            body.body.as_deref().unwrap_or(""),
+            "candidate",
+            None,
+        )
         .await;
     (
         StatusCode::CREATED,
@@ -500,14 +531,41 @@ async fn review_proposal(
     }
 }
 
-async fn retrieve(State(state): State<AppState>, Query(query): Query<RetrieveQuery>) -> Response {
+async fn retrieve(
+    State(state): State<AppState>,
+    principal: crate::Principal,
+    Query(query): Query<RetrieveQuery>,
+) -> Response {
     let needle = query.q.trim().to_lowercase();
     let limit = query.limit.unwrap_or(20).clamp(1, 100);
+    let mut data = Vec::new();
+    if !needle.is_empty() {
+        if let Ok(bm25_hits) = state
+            .store
+            .repositories()
+            .unification
+            .search_skills_bm25(&principal.id.to_string(), &query.q, limit)
+            .await
+        {
+            for hit in bm25_hits {
+                data.push(json!({
+                    "name": hit.name,
+                    "description": hit.description,
+                    "tier": hit.tier,
+                }));
+            }
+        }
+    }
     let discovered = discover(&state);
     let tiers = state.skills().list_skill_tiers().await.unwrap_or_default();
     let installed = state.skills().list_skills().await.unwrap_or_default();
-    let mut data = Vec::new();
     for skill in &discovered {
+        if data.len() >= limit {
+            break;
+        }
+        if data.iter().any(|item| item.get("name").and_then(Value::as_str) == Some(skill.name.as_str())) {
+            continue;
+        }
         if needle.is_empty()
             || skill.name.to_lowercase().contains(&needle)
             || skill.description.to_lowercase().contains(&needle)
@@ -530,6 +588,9 @@ async fn retrieve(State(state): State<AppState>, Query(query): Query<RetrieveQue
     // An installed skill that is not on disk is still retrievable.
     if data.len() < limit {
         for row in &installed {
+            if data.iter().any(|item| item.get("name").and_then(Value::as_str) == Some(row.name.as_str())) {
+                continue;
+            }
             if discovered.iter().any(|skill| skill.name == row.name) {
                 continue;
             }
@@ -668,6 +729,7 @@ async fn get_custom(State(state): State<AppState>, Path(skill_name): Path<String
 
 async fn put_custom(
     State(state): State<AppState>,
+    principal: crate::Principal,
     Path(skill_name): Path<String>,
     Json(body): Json<PutCustom>,
 ) -> Response {
@@ -695,6 +757,20 @@ async fn put_custom(
     if let Err(error) = state.skills().insert_skill_revision(&revision).await {
         return api_error(StatusCode::INTERNAL_SERVER_ERROR, &error.to_string());
     }
+    let _ = state
+        .store
+        .repositories()
+        .unification
+        .upsert_skill_doc(
+            &principal.id.to_string(),
+            &skill_name,
+            &skill_name,
+            body.description.as_deref().unwrap_or(""),
+            &body.body,
+            "custom",
+            None,
+        )
+        .await;
     (StatusCode::CREATED, Json(revision_json(&revision))).into_response()
 }
 

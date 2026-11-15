@@ -365,16 +365,48 @@ fn version_is_newer(candidate: &str, current: &str) -> bool {
     false
 }
 
+/// Durable store abstraction for plugin registry state (backed by SurrealDB in host runtimes).
+pub trait PluginStateStore: Send + Sync + std::fmt::Debug {
+    fn load(&self) -> Result<RegistryState, RegistryError>;
+    fn save(&self, state: &RegistryState) -> Result<(), RegistryError>;
+}
+
+#[derive(Debug, Default)]
+struct MemoryPluginStateStore {
+    inner: std::sync::Mutex<RegistryState>,
+}
+
+impl PluginStateStore for MemoryPluginStateStore {
+    fn load(&self) -> Result<RegistryState, RegistryError> {
+        Ok(self.inner.lock().map_err(|e| RegistryError::Io(e.to_string()))?.clone())
+    }
+
+    fn save(&self, state: &RegistryState) -> Result<(), RegistryError> {
+        *self.inner.lock().map_err(|e| RegistryError::Io(e.to_string()))? = state.clone();
+        Ok(())
+    }
+}
+
 /// A directory of plugin packages.
 #[derive(Debug, Clone)]
 pub struct Registry {
     root: PathBuf,
+    state_store: std::sync::Arc<dyn PluginStateStore>,
 }
 
 impl Registry {
     /// Open a registry at the given root.
     pub fn new(root: impl Into<PathBuf>) -> Self {
-        Self { root: root.into() }
+        Self {
+            root: root.into(),
+            state_store: std::sync::Arc::new(MemoryPluginStateStore::default()),
+        }
+    }
+
+    /// Attach a durable state store (e.g., SurrealDB `plugin_state`).
+    pub fn with_state_store(mut self, store: std::sync::Arc<dyn PluginStateStore>) -> Self {
+        self.state_store = store;
+        self
     }
 
     /// The registry root.
@@ -387,30 +419,19 @@ impl Registry {
         self.root.join("packages")
     }
 
-    /// The path of the state file.
+    /// The path of the state file (retained for diagnostic display only).
     pub fn state_path(&self) -> PathBuf {
         self.root.join(STATE_FILE)
     }
 
-    /// Read the persisted state.
+    /// Read the persisted state from the configured store.
     pub fn state(&self) -> Result<RegistryState, RegistryError> {
-        let path = self.state_path();
-        if !path.exists() {
-            return Ok(RegistryState::default());
-        }
-        let text =
-            std::fs::read_to_string(&path).map_err(|error| RegistryError::Io(error.to_string()))?;
-        serde_json::from_str(&text).map_err(|error| RegistryError::Corrupt(error.to_string()))
+        self.state_store.load()
     }
 
-    /// Write the persisted state.
+    /// Write the persisted state to the configured store.
     pub fn write_state(&self, state: &RegistryState) -> Result<(), RegistryError> {
-        std::fs::create_dir_all(&self.root)
-            .map_err(|error| RegistryError::Io(error.to_string()))?;
-        let text = serde_json::to_string_pretty(state)
-            .map_err(|error| RegistryError::Corrupt(error.to_string()))?;
-        std::fs::write(self.state_path(), text)
-            .map_err(|error| RegistryError::Io(error.to_string()))
+        self.state_store.save(state)
     }
 
     /// List the installed packages.

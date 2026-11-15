@@ -136,5 +136,9 @@ pub use recall::{
 pub use repositories::{
     automation, autopilot_repository, batch_repository, conversation, core, effects_repository,
     file_intents, graph_repository, job_repository, memory, proactive_repository,
-    scheduled_repository, session_search, swarm_repository, war_room_repository,
+    scheduled_repository, session_search, swarm_repository, unification, war_room_repository,
+};
+pub use repositories::unification::{
+    OperatorPrefRecord, PluginStateRecord, PromptHistoryRecord, ReadCursorRecord, SkillDocRecord,
+    SoulDocRecord, SurrealUnificationRepository,
 };

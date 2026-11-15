@@ -26,6 +26,7 @@ import {
   type WorkingStatus,
 } from "@/lib/bot-working-status";
 import { fetchBotRoster, type BotRosterRow } from "@/lib/bots";
+import { getServerPreference, saveServerPreference } from "@/lib/preferences";
 import {
   activeFilterCount,
   activeFilterLabels,
@@ -129,25 +130,9 @@ export function BotGallery({
   const [previews, setPreviews] = useState<
     Record<string, { from: string; snippet: string; at: string } | undefined>
   >({});
-  /** Bots hidden from the roster (eye toggle), persisted locally. */
-  const [hiddenBots, setHiddenBots] = useState<string[]>(() => {
-    try {
-      return JSON.parse(window.localStorage.getItem("alpha.bots.hidden") ?? "[]") as string[];
-    } catch {
-      return [];
-    }
-  });
-  /** bot name -> user-made section; persisted locally, like Hermes's filing. */
-  const [sections, setSections] = useState<Record<string, string>>(() => {
-    try {
-      return JSON.parse(window.localStorage.getItem("alpha.bots.sections") ?? "{}") as Record<
-        string,
-        string
-      >;
-    } catch {
-      return {};
-    }
-  });
+  const [hiddenBots, setHiddenBots] = useState<string[]>([]);
+  const [sections, setSections] = useState<Record<string, string>>({});
+  const [galleryPrefsLoaded, setGalleryPrefsLoaded] = useState(false);
   const [sectionFilter, setSectionFilter] = useState<string>("all");
   const [showHidden, setShowHidden] = useState(false);
 
@@ -299,11 +284,17 @@ export function BotGallery({
   }, [bots.length]);
 
   useEffect(() => {
-    window.localStorage.setItem("alpha.bots.hidden", JSON.stringify(hiddenBots));
-  }, [hiddenBots]);
+    void getServerPreference<{ hidden?: string[]; sections?: Record<string, string> }>("bots.gallery").then((pref) => {
+      if (Array.isArray(pref?.hidden)) setHiddenBots(pref.hidden);
+      if (pref?.sections && typeof pref.sections === "object") setSections(pref.sections);
+      setGalleryPrefsLoaded(true);
+    });
+  }, []);
+
   useEffect(() => {
-    window.localStorage.setItem("alpha.bots.sections", JSON.stringify(sections));
-  }, [sections]);
+    if (!galleryPrefsLoaded) return;
+    void saveServerPreference("bots.gallery", { hidden: hiddenBots, sections });
+  }, [galleryPrefsLoaded, hiddenBots, sections]);
 
   const sectionNames = useMemo(
     () => [...new Set(Object.values(sections))].sort((a, b) => a.localeCompare(b)),

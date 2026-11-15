@@ -153,49 +153,18 @@ function serverPriority(value: string | null): Priority | null {
   }
 }
 
+let inMemoryCards: Card[] = [];
+
 export function loadCards(): Card[] {
-  try {
-    const raw = localStorage.getItem(KEY);
-    if (!raw) return [];
-    const list = JSON.parse(raw) as Card[];
-    if (!Array.isArray(list)) return [];
-    return list
-      .filter((c) => c && typeof c.id === "string")
-      .map((c) => ({
-        ...emptyCard(),
-        ...c,
-        id: String(c.id),
-        status: normalizeStatus(String(c.status || "backlog")),
-        // A board written before `progress` became nullable stored a real
-        // number; that number is a value the operator entered, so it is kept.
-        // Anything else (absent, a string, a non-finite number) is "not
-        // recorded" — not a measured zero.
-        progress:
-          typeof c.progress === "number" && Number.isFinite(c.progress) ? c.progress : null,
-        history: Array.isArray(c.history) ? c.history : [],
-        dependencies: Array.isArray(c.dependencies) ? c.dependencies : [],
-        files: Array.isArray(c.files) ? c.files : [],
-      }))
-      .slice(0, MAX_CARDS);
-  } catch {
-    return [];
-  }
+  return inMemoryCards.slice(0, MAX_CARDS);
 }
 
 function write(cards: Card[]): void {
-  try {
-    localStorage.setItem(KEY, JSON.stringify(cards.slice(0, MAX_CARDS)));
-  } catch {
-    try {
-      localStorage.setItem(KEY, JSON.stringify(cards.slice(0, 80)));
-    } catch {
-      /* storage unavailable */
-    }
-  }
+  inMemoryCards = cards.slice(0, MAX_CARDS);
 }
 
 export function saveCard(card: Card, note?: string): Card[] {
-  const cards = loadCards();
+  const cards = [...loadCards()];
   const now = new Date().toISOString();
   const next: Card = {
     ...card,
@@ -216,11 +185,7 @@ export function deleteCard(id: string): Card[] {
 }
 
 export function clearBoard(): void {
-  try {
-    localStorage.removeItem(KEY);
-  } catch {
-    /* ignore */
-  }
+  inMemoryCards = [];
 }
 
 /**
