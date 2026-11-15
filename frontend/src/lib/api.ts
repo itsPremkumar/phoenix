@@ -78,13 +78,21 @@ async function fetchThreadPage(path: string, init: RequestInit): Promise<Respons
 const THREAD_PAGE_SIZE = 200;
 
 function threadFromResponse(thread: any): Thread {
-  if (!thread || typeof thread.thread_id !== "string" || !thread.thread_id) {
+  // The Gateway names a thread's identifier `id`; `thread_id` is the older
+  // spelling. Both are accepted so a mixed-runtime list still reads.
+  const threadId =
+    typeof thread?.thread_id === "string" && thread.thread_id
+      ? thread.thread_id
+      : typeof thread?.id === "string" && thread.id
+        ? thread.id
+        : "";
+  if (!threadId) {
     throw new Error("The server returned an invalid thread record.");
   }
   const metadata = thread.metadata && typeof thread.metadata === "object" ? thread.metadata : {};
   const values = thread.values && typeof thread.values === "object" ? thread.values : {};
   const mapped: Thread = {
-    thread_id: thread.thread_id,
+    thread_id: threadId,
     // Empty optional strings let mergeThreads preserve a known local value
     // when an older Gateway omits the field entirely.
     title: metadata.title || values.title || thread.title || "",
@@ -119,12 +127,15 @@ export async function fetchThreadsResult(limit?: number): Promise<FetchResult<Th
       const res = await fetchThreadPage(`/threads/search`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: pageSize, offset }),
+        // The search contract takes a query; an empty needle lists every
+        // thread, which is what this surface wants. Omitting it is a 422.
+        body: JSON.stringify({ q: "", limit: pageSize, offset }),
       });
       if (!res.ok) throw new Error(`Thread list failed (HTTP ${res.status}).`);
       const data = await res.json();
       let list: any[];
       if (Array.isArray(data)) list = data;
+      else if (data && typeof data === "object" && Array.isArray(data.data)) list = data.data;
       else if (data && typeof data === "object" && Array.isArray(data.threads)) list = data.threads;
       else throw new Error("The server returned an unreadable thread list.");
       const mapped = list.map(threadFromResponse);
@@ -134,7 +145,13 @@ export async function fetchThreadsResult(limit?: number): Promise<FetchResult<Th
       }
       previousBoundary = boundary;
       for (const thread of mapped) byId.set(thread.thread_id, thread);
-      if (list.length < pageSize || (cap !== null && byId.size >= cap)) break;
+      // The server states whether another page exists; fall back to the
+      // short-page rule only when it does not say.
+      const hasMore =
+        data && typeof data === "object" && typeof data.has_more === "boolean"
+          ? data.has_more
+          : list.length >= pageSize;
+      if (!hasMore || (cap !== null && byId.size >= cap)) break;
       offset += list.length;
     } catch (error) {
       const value = Array.from(byId.values());
