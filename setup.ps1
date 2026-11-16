@@ -240,6 +240,35 @@ function Resolve-BuildTargetDir {
            "Tried: " + ($candidates -join ', ') + ". Set CARGO_TARGET_DIR to one and retry.")
 }
 
+# How many crates may be compiled at the same time.
+#
+# The release profile optimizes with `codegen-units = 1`, and optimizing a
+# crate this size peaks at roughly 2 GB of LLVM memory. On a small machine
+# two of those at once exhaust the page file and the build is killed without a
+# compile error: the Windows event log shows "Windows successfully diagnosed
+# a low virtual memory condition" and cargo simply stops. The build then
+# looks like a mysterious crash rather than an out-of-memory kill.
+#
+# So the job count follows the memory, not the core count. Two gigabytes are
+# reserved for the desktop and the toolchain itself, and each concurrent
+# compile is given two and a half.
+function Get-SafeJobCount {
+    $ramBytes = 0
+    try {
+        $computer = Get-CimInstance Win32_ComputerSystem
+        $ramBytes = [double]$computer.TotalPhysicalMemory
+    }
+    catch {
+        $ramBytes = 0
+    }
+    if ($ramBytes -le 0) { return 1 }
+    $ramGb = $ramBytes / 1GB
+    $jobs = [int][Math]::Floor(($ramGb - 2) / 2.5)
+    if ($jobs -lt 1) { $jobs = 1 }
+    if ($jobs -gt 16) { $jobs = 16 }
+    return $jobs
+}
+
 # ---------------------------------------------------------------------------
 # SurrealDB
 # ---------------------------------------------------------------------------
@@ -531,10 +560,13 @@ if (-not $NoBuild) {
     $env:CARGO_INCREMENTAL = '0'
     Write-Info "Build target: $targetDir"
 
-    cargo install --path crates/hosts/phoenix-cli --locked --force
+    $jobs = Get-SafeJobCount
+    Write-Info "Compiling with $jobs job(s); the release profile needs about 2 GB of memory per concurrent crate."
+
+    cargo install --path crates/hosts/phoenix-cli --locked --force -j $jobs
     if ($LASTEXITCODE -ne 0) {
         Write-Note "The locked install failed (Cargo.lock may be stale); retrying without --locked."
-        cargo install --path crates/hosts/phoenix-cli --force
+        cargo install --path crates/hosts/phoenix-cli --force -j $jobs
         if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITCODE" }
     }
 
