@@ -60,26 +60,11 @@ engine = "surreal"
 namespace = "phoenix"
 database = "phoenix"
 
-# Choose ONE location, not both.
-#
-# Embedded (single process):
-#   Phoenix owns a SurrealKV directory. The engine takes an exclusive lock, so exactly
-#   one Phoenix process may open it: `phoenix serve` and its supervisor. A CLI command
-#   that opens it while the server is running reports "the local datastore is in use by
-#   another process" and tells you to stop the server first. Phoenix waits a few seconds
-#   for a stopping process to release the lock, so restarts do not crash-loop.
-path = "phoenix.surrealdb"
-#
-# Shared server (several Phoenix processes, containers, or a hosted database):
-#   A SurrealDB server owns the datastore and every Phoenix process connects over
-#   WebSocket. This is the recommended production shape, because the server, the CLI
-#   and scheduled work can all use one database at the same time. Uncomment these and
-#   remove `path` above.
-# endpoint = "ws://127.0.0.1:8000"
-# The user to sign in as. `root` owns the schema; a scoped user needs the same rights.
-# username = "root"
-# The password. Use an environment or file reference, never a literal in this file.
-# password = "env:PHOENIX_SURREAL_PASSWORD"
+# Phoenix connects to a separately running SurrealDB server over WebSocket.
+endpoint = "ws://127.0.0.1:8000"
+username = "root"
+# Store this secret in the environment or in a file and reference it here.
+password = "env:PHOENIX_SURREAL_PASSWORD"
 #
 # A non-loopback endpoint requires `wss://`, a username and a password; a plaintext
 # remote connection is refused. Inline credentials, query strings and fragments in

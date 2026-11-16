@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# One-command local PC setup for Phoenix (frontend + backend + embedded SurrealDB).
+# One-command local PC setup for Phoenix (frontend + backend + standalone SurrealDB).
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,11 +53,11 @@ if [ "$SKIP_FRONTEND" -eq 0 ]; then
   pnpm --dir frontend build
 fi
 
-step "Building & installing Phoenix backend (embedded SurrealDB)"
+step "Building & installing Phoenix backend (standalone SurrealDB server)"
 mkdir -p "$REPO_ROOT/.tmp"
 export TMPDIR="$REPO_ROOT/.tmp"
 export CARGO_TARGET_DIR="$REPO_ROOT/target"
-cargo install --path crates/hosts/phoenix-cli --features embedded-db --locked --force
+cargo install --path crates/hosts/phoenix-cli --locked --force
 
 step "Running health check (phoenix doctor)"
 phoenix doctor || true

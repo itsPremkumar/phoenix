@@ -1,13 +1,13 @@
 #!/usr/bin/env pwsh
 <#
 .SYNOPSIS
-  One-command local PC setup for Phoenix (frontend + backend + embedded SurrealDB).
+  One-command local PC setup for Phoenix (frontend + backend + standalone SurrealDB).
 .DESCRIPTION
   Sets up Phoenix from source on Windows with zero external database installation:
     1. Verifies Rust (cargo), Node.js, and pnpm
     2. Copies .env.example, phoenix.toml.example, and llm.example.yaml if missing
     3. Installs and builds the frontend (frontend/dist)
-    4. Builds and installs phoenix-cli with --features embedded-db
+    4. Builds and installs phoenix-cli without the embedded-db feature
     5. Runs `phoenix doctor` and optionally launches Phoenix on http://127.0.0.1:8181
 #>
 [CmdletBinding()]
@@ -65,14 +65,14 @@ if (-not $SkipFrontend) {
     if ($LASTEXITCODE -ne 0) { throw "pnpm build failed with exit code $LASTEXITCODE" }
 }
 
-Write-Step "Building & installing Phoenix backend (embedded SurrealDB)"
+Write-Step "Building & installing Phoenix backend (standalone SurrealDB server)"
 $tmpDir = Join-Path $RepoRoot ".tmp"
 New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
 $env:TEMP = $tmpDir
 $env:TMP = $tmpDir
 $env:CARGO_TARGET_DIR = Join-Path $RepoRoot "target"
 
-cargo install --path crates/hosts/phoenix-cli --features embedded-db --locked --force
+cargo install --path crates/hosts/phoenix-cli --locked --force
 if ($LASTEXITCODE -ne 0) { throw "cargo install failed with exit code $LASTEXITCODE" }
 
 Write-Step "Running health check (phoenix doctor)"
