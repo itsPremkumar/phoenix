@@ -9,7 +9,7 @@ use crate::usage;
 use futures_util::FutureExt;
 use phoenix_config::{Config, DatabaseEngine};
 
-pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
+pub async fn run(mut config: Config) -> Result<(), Box<dyn std::error::Error>> {
     let address = format!("{}:{}", config.server.bind, config.server.port);
     let resolved = address.to_socket_addrs()?.collect::<Vec<_>>();
     if resolved.is_empty() || resolved.iter().any(|socket| !socket.ip().is_loopback()) {
@@ -29,6 +29,9 @@ pub async fn run(config: Config) -> Result<(), Box<dyn std::error::Error>> {
     if config.database.engine != DatabaseEngine::Surreal {
         return Err("Phoenix's runtime requires database.engine = \"surreal\"; the SQLite fallback has been removed".into());
     }
+    // In release builds, the host owns the external loopback database process and
+    // rewrites only this in-memory connection setting. The guard lives until serve exits.
+    let _surreal_sidecar = super::surreal_sidecar::start(&mut config)?;
     let surreal =
         phoenix_storage_surrealdb::SurrealConfig::from_settings(&config.database.surreal)?;
     let database = surreal.database.clone();

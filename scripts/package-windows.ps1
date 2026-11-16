@@ -3,7 +3,7 @@
     Build the full Phoenix Windows Desktop App installer (.exe + .msi)
 .DESCRIPTION
     1. Builds frontend/dist
-    2. Builds phoenix.exe (release, --features embedded-db)
+    2. Builds phoenix.exe (release, remote-only SurrealDB client)
     3. Stages phoenix.exe as Tauri externalBin sidecar
     4. Runs `pnpm --dir frontend tauri build` to output native Windows installers
 #>
@@ -60,20 +60,20 @@ if ($LASTEXITCODE -ne 0) { throw "pnpm install failed" }
 pnpm --dir frontend build
 if ($LASTEXITCODE -ne 0) { throw "pnpm build failed" }
 
-Write-Host "`n2. Building Phoenix backend (embedded SurrealDB)..." -ForegroundColor Yellow
+Write-Host "`n2. Building Phoenix backend (remote SurrealDB client)..." -ForegroundColor Yellow
 $backendBuildLog = Join-Path $tmpDir "phoenix-backend-release-build.log"
 if ($useSccache) {
-    cargo build --release --locked -p phoenix-cli --bin phoenix --features embedded-db -j 1 2>&1 | Tee-Object -FilePath $backendBuildLog
+    cargo build --release --locked -p phoenix-cli --bin phoenix -j 1 2>&1 | Tee-Object -FilePath $backendBuildLog
     $backendBuildExitCode = $LASTEXITCODE
     if ($backendBuildExitCode -ne 0 -and (Select-String -Path $backendBuildLog -Pattern 'sccache:.*failed to spawn|failed to spawn.*rustc' -Quiet)) {
         Write-Warning "sccache failed while launching rustc; retrying the backend build directly with Cargo."
         Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-        cargo --config 'build.rustc-wrapper=""' build --release --locked -p phoenix-cli --bin phoenix --features embedded-db -j 1
+        cargo --config 'build.rustc-wrapper=""' build --release --locked -p phoenix-cli --bin phoenix -j 1
         $backendBuildExitCode = $LASTEXITCODE
     }
 } else {
     Remove-Item Env:RUSTC_WRAPPER -ErrorAction SilentlyContinue
-    cargo --config 'build.rustc-wrapper=""' build --release --locked -p phoenix-cli --bin phoenix --features embedded-db -j 1
+    cargo --config 'build.rustc-wrapper=""' build --release --locked -p phoenix-cli --bin phoenix -j 1
     $backendBuildExitCode = $LASTEXITCODE
 }
 if ($backendBuildExitCode -ne 0) { throw "cargo build failed (exit code $backendBuildExitCode)" }

@@ -1,0 +1,147 @@
+//! Lifecycle for the separately installed SurrealDB server used by remote-only builds.
+//!
+//! Development builds can still opt into `embedded-db`. Packaged builds omit that feature,
+//! so the CLI owns a loopback SurrealDB child and connects through the normal WebSocket SDK.
+
+use std::net::{SocketAddr, TcpListener};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::time::{Duration, Instant};
+
+use phoenix_config::Config;
+
+const DATABASE_VERSION: &str = "4.0.1";
+const STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub struct SurrealSidecar(Child);
+
+impl Drop for SurrealSidecar {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.kill() {
+            tracing::debug!(%error, "SurrealDB sidecar stop request returned");
+        }
+        if let Err(error) = self.0.wait() {
+            tracing::warn!(%error, "could not reap SurrealDB sidecar");
+        }
+    }
+}
+
+/// Start a local SurrealDB server only for a non-embedded build configured with a local path.
+/// A remote endpoint remains operator-managed and is never spawned or changed.
+#[cfg(not(feature = "embedded-db"))]
+pub fn start(config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
+    let settings = &mut config.database.surreal;
+    if settings.endpoint.is_some() {
+        return Ok(None);
+    }
+    let data_path = settings
+        .path
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("phoenix.surrealdb"));
+    if settings.username.is_some() || settings.password.is_some() {
+        return Err("managed local SurrealDB runs unauthenticated on loopback; remove database.surreal credentials or configure database.surreal.endpoint to use an external authenticated server".into());
+    }
+
+    let executable = match find_surreal_executable() {
+        Some(executable) => executable,
+        None if std::env::var_os("PHOENIX_SURREAL_INSTALLER").is_some() => install_surrealdb()?,
+        None => return Err("SurrealDB is not installed. Install it with `iwr https://windows.surrealdb.com -useb | iex`, then restart Phoenix.".into()),
+    };
+    verify_version(&executable)?;
+
+    std::fs::create_dir_all(&data_path)?;
+    let port = reserve_loopback_port()?;
+    let endpoint = format!("ws://127.0.0.1:{port}");
+    let mut command = Command::new(&executable);
+    command.arg("db").arg("start")
+        .env("SURREAL_BIND", format!("127.0.0.1:{port}"))
+        .env("SURREAL_PATH", format!("surrealkv://{}", data_path.to_string_lossy().replace('\\', "/")))
+        .env("SURREAL_UNAUTHENTICATED", "true")
+        .env("SURREAL_LOG", "warn")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000);
+    }
+    let mut child = command.spawn()?;
+    let address: SocketAddr = format!("127.0.0.1:{port}").parse()?;
+    let deadline = Instant::now() + STARTUP_TIMEOUT;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return Err(format!("SurrealDB exited before it became ready ({status}); check that its data directory is not already open by another Phoenix process").into());
+        }
+        if TcpListener::bind(address).is_err() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("SurrealDB did not listen on loopback within {} seconds", STARTUP_TIMEOUT.as_secs()).into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    // Keep the path as the durable configuration value so backups and CLI commands
+    // continue to refer to the same store. Only the in-memory connection endpoint changes.
+    settings.endpoint = Some(endpoint);
+    settings.path = None;
+    tracing::info!(database = %executable.display(), "started managed loopback SurrealDB");
+    Ok(Some(SurrealSidecar(child)))
+}
+
+#[cfg(feature = "embedded-db")]
+pub fn start(_config: &mut Config) -> Result<Option<SurrealSidecar>, Box<dyn std::error::Error>> {
+    Ok(None)
+}
+
+fn reserve_loopback_port() -> std::io::Result<u16> {
+    let listener = TcpListener::bind(("127.0.0.1", 0))?;
+    Ok(listener.local_addr()?.port())
+}
+
+fn find_surreal_executable() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("PHOENIX_SURREAL_EXE").map(PathBuf::from).filter(|p| p.is_file()) {
+        return Some(path);
+    }
+    if let Some(path) = std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths).map(|dir| dir.join(if cfg!(windows) { "surreal.exe" } else { "surreal" })).find(|path| path.is_file())
+    }) {
+        return Some(path);
+    }
+    [
+        std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
+        std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SurrealDB/surreal.exe")),
+    ].into_iter().flatten().find(|path| path.is_file())
+}
+
+fn install_surrealdb() -> Result<PathBuf, Box<dyn std::error::Error>> {
+    let installer = std::env::var_os("PHOENIX_SURREAL_INSTALLER").map(PathBuf::from)
+        .filter(|path| path.is_file())
+        .ok_or("bundled SurrealDB installer is unavailable")?;
+    #[cfg(not(windows))]
+    return Err("automatic SurrealDB installation is currently supported only on Windows".into());
+    #[cfg(windows)]
+    {
+        let status = Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-File"])
+            .arg(installer).arg("-Version").arg(DATABASE_VERSION)
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
+            .creation_flags(0x08000000).status()?;
+        if !status.success() {
+            return Err(format!("SurrealDB installer failed ({status})").into());
+        }
+        find_surreal_executable().ok_or_else(|| "SurrealDB installer completed but surreal.exe was not found".into())
+    }
+}
+
+fn verify_version(executable: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let output = Command::new(executable).args(["db", "--version"]).output()?;
+    let version = String::from_utf8_lossy(&output.stdout);
+    if !output.status.success() || !version.contains(DATABASE_VERSION) {
+        return Err(format!("SurrealDB {DATABASE_VERSION} is required; found {}", version.trim()).into());
+    }
+    Ok(())
+}

@@ -9626,6 +9626,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "futures-util",
+ "hex",
  "parking_lot",
  "phoenix-core",
  "phoenix-plugin-sdk",

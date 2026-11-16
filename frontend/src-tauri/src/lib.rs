@@ -27,6 +27,8 @@ use tauri::{
 const RUNTIME_URL: &str = "http://127.0.0.1:8181";
 const RUNTIME_ADDR: &str = "127.0.0.1:8181";
 const FRONTEND_DIR_ENV: &str = "PHOENIX_FRONTEND_DIR";
+const SURREAL_INSTALLER_ENV: &str = "PHOENIX_SURREAL_INSTALLER";
+const BACKEND_STARTUP_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[cfg(target_os = "windows")]
 const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
@@ -247,6 +249,9 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         .ok()
         .map(|d| d.join("dist"))
         .filter(|d| d.is_dir());
+    let resource_installer = app.path().resource_dir().ok()
+        .map(|dir| dir.join("install-surrealdb.ps1"))
+        .filter(|path| path.is_file());
 
     for program in candidate_binaries(app) {
         let mut cmd = Command::new(&program);
@@ -259,6 +264,9 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         }
         if let Some(dist) = &resource_dist {
             cmd.env(FRONTEND_DIR_ENV, dist);
+        }
+        if let Some(installer) = &resource_installer {
+            cmd.env(SURREAL_INSTALLER_ENV, installer);
         }
         #[cfg(target_os = "windows")]
         {
@@ -279,7 +287,8 @@ fn spawn_backend(app: &tauri::AppHandle, state: &Arc<Mutex<Option<Child>>>) -> b
         if let Ok(mut guard) = state.lock() {
             *guard = Some(child);
         }
-        for _ in 0..60 {
+        let readiness_deadline = std::time::Instant::now() + BACKEND_STARTUP_TIMEOUT;
+        while std::time::Instant::now() < readiness_deadline {
             if runtime_is_ready() {
                 log::info!("Phoenix backend is ready at {RUNTIME_URL}");
                 return true;
