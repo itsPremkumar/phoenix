@@ -299,6 +299,27 @@ opt-level = 0
 [profile.release.package.surrealdb]
 opt-level = 0
 
+# `phoenix-storage-surrealdb` is the adapter between the Phoenix storage layer
+# and the SurrealDB engine, and it monomorphizes a large part of the engine's
+# generic query surface. At `opt-level = 3` with the release profile's single
+# codegen unit its LLVM phase peaks above 1.7 GB, which a small developer
+# machine cannot supply -- the build is killed by the out-of-memory manager
+# and the log shows no compile error at all, only a build that stops in the
+# middle of "Compiling phoenix-storage-surrealdb". This is the same adapter
+# case as the two crates above, and the same remedy: optimizing the adapter
+# buys nothing measurable, because the hot code lives in `surrealdb-core`,
+# which keeps the full release settings.
+[profile.release.package.phoenix-storage-surrealdb]
+opt-level = 0
+
+# `phoenix-api` holds the HTTP surface: a large graph of route modules that
+# share one codegen unit, so the same single-unit LLVM peak applies. Unlike
+# the crates above it is the layer every request passes through, so it keeps
+# `opt-level = 3`; splitting its codegen units divides the peak instead of
+# trading the optimization away.
+[profile.release.package.phoenix-api]
+codegen-units = 16
+
 [profile.dev]
 opt-level = 0
 debug = "line-tables-only"
